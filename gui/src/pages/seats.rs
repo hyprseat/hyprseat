@@ -47,8 +47,14 @@ pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
     let screens = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.append(&screens);
 
-    // the filters stay while the list under them is rebuilt
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    // the filters stay while the list under them is rebuilt; the search goes under them in a
+    // narrow window
+    let bar = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .max_children_per_line(2)
+        .column_spacing(12)
+        .row_spacing(12)
+        .build();
     let tabs_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tabs_box.add_css_class("linked");
     let mut tabs = Vec::new();
@@ -64,13 +70,20 @@ pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
         tabs_box.append(&b);
         tabs.push((f, b));
     }
+    tabs_box.set_halign(gtk::Align::Start);
     bar.append(&tabs_box);
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Find a seat or person"));
     search.set_hexpand(true);
-    search.set_halign(gtk::Align::End);
-    search.set_width_chars(22);
+    search.set_halign(gtk::Align::Fill);
+    search.set_width_chars(16);
     bar.append(&search);
+    // the children are not buttons of the flow box: nothing to focus or activate there
+    let mut child = bar.first_child();
+    while let Some(c) = child {
+        c.set_focusable(false);
+        child = c.next_sibling();
+    }
     let all = gtk::Box::new(gtk::Orientation::Vertical, 12);
     all.append(&bar);
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
