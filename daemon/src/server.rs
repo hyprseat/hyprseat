@@ -1,12 +1,14 @@
 //! The daemon: recovery at startup, the API socket, one thread per client and per seat.
 
 use crate::api::{self, Device, ErrorKind, Op, Request, Response, SeatStatus};
-use crate::input::{self, Removable, UsbId};
+use crate::broker;
+use crate::input::{self, Claim};
 use crate::policy::{Policy, Role};
 use crate::provider::Providers;
 use crate::seat::{self, Config, Live, Seat, Spec, User};
+use crate::storage;
 use crate::unix;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -49,12 +51,14 @@ struct Port {
     id: String,
     name: String,
     owner: u32,
-    output: String,
+    outputs: Vec<String>,
 }
 
 impl seat::Daemon for Port {
     fn new_agent(&self) -> io::Result<OwnedFd> {
-        self.d.providers.lease(self.owner, &self.output, &self.name)
+        self.d
+            .providers
+            .lease(self.owner, &self.outputs, &self.name)
     }
 
     fn claim(&self, user: &str) -> Result<User, String> {
@@ -106,23 +110,60 @@ pub struct Daemon {
     quitting: AtomicBool,
     /// One device move at a time.
     assigning: Mutex<()>,
+    /// Devices shared among seats, in the daemon's own seat (`SHARED`).
+    shares: Mutex<Vec<Share>>,
+    /// Nodes of shared devices granted to users (by ACL): the node as it was, and to whom.
+    granted: Mutex<BTreeMap<PathBuf, (input::NodeIdentity, BTreeSet<u32>)>>,
+    /// Held while the audio is recomputed: a computation must not undo a later one.
+    audio_sync: Mutex<()>,
+}
+
+/// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
+/// root's (`Some(0)`), for the daemon to grant the users it is shared with.
+const SHARED: &str = input::SHARED_SEAT;
+const SHARED_USER: Option<u32> = Some(0);
+const SETFACL: &str = "/usr/bin/setfacl";
+
+/// A device shared among seats.
+#[derive(Clone, Debug)]
+struct Share {
+    claim: Claim,
+    /// Who shared it: `seat0` is their own session.
+    owner: u32,
+    /// Seat ids (or `seat0`), and whether read-only.
+    with: Vec<(String, bool)>,
+}
+
+impl Share {
+    fn describe(&self) -> Vec<String> {
+        self.with
+            .iter()
+            .map(|(s, ro)| {
+                format!(
+                    "{}{}",
+                    s.trim_start_matches("seat-hyprseat-"),
+                    if *ro { ":ro" } else { "" }
+                )
+            })
+            .collect()
+    }
 }
 
 fn log(msg: impl AsRef<str>) {
     eprintln!("hyprseatd: {}", msg.as_ref());
 }
 
-fn parse_device(s: &str) -> Option<UsbId> {
-    let mut it = s.splitn(3, ':');
-    Some(UsbId {
-        port: it.next()?.into(),
-        vendor: it.next()?.into(),
-        product: it.next()?.into(),
-    })
+fn parse_device(s: &str) -> Option<Claim> {
+    Claim::parse(s)
 }
 
-fn device_string(id: &UsbId) -> String {
-    format!("{}:{}:{}", id.port, id.vendor, id.product)
+fn device_string(c: &Claim) -> String {
+    c.to_string()
+}
+
+/// Whether `c` holds the device `d`: it is on the claimed port and of the claimed kind, or below.
+fn holds(c: &Claim, d: &input::UsbDevice) -> bool {
+    c.covers(&d.id.port) && (d.id.port != c.port || c.matches(d))
 }
 
 fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
@@ -139,7 +180,7 @@ impl Daemon {
     pub fn new(mut cfg: Config, policy: Policy, policy_path: Option<PathBuf>) -> Arc<Self> {
         // root's by hand: a change needs a restart
         cfg.host.allow_ports = policy.allow_ports.clone();
-        Arc::new(Daemon {
+        let d = Arc::new(Daemon {
             cfg,
             policy: RwLock::new(policy),
             policy_path,
@@ -148,7 +189,235 @@ impl Daemon {
             gone: Condvar::new(),
             quitting: AtomicBool::new(false),
             assigning: Mutex::new(()),
-        })
+            shares: Mutex::new(Vec::new()),
+            granted: Mutex::new(BTreeMap::new()),
+            audio_sync: Mutex::new(()),
+        });
+        Self::watch(Arc::downgrade(&d));
+        d
+    }
+
+    /// Every 2 s: follows where the outputs' audio is (a monitor plugged, switched on, moved to
+    /// another connector) and who hears it (`sync_audio`), and mounts what seats
+    /// and shares should have (a stick plugged, a user logged in). Ends with the daemon.
+    fn watch(d: std::sync::Weak<Daemon>) {
+        thread::spawn(move || {
+            let mut last = Vec::new();
+            loop {
+                let Some(d) = d.upgrade() else { return };
+                if d.quitting.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(broker) = &d.cfg.audio {
+                    let now = broker.outputs();
+                    if now != last && (!last.is_empty() || !now.is_empty()) {
+                        log(format!("audio of the outputs: {now:?}"));
+                    }
+                    last = now;
+                    // also a seat's user logging in or out: bridges that did not change are left be
+                    d.sync_audio();
+                }
+                // not while a device moves: the move holds what it replugs
+                if let Ok(_one) = d.assigning.try_lock() {
+                    d.sync_storage();
+                    d.sync_shared();
+                }
+                drop(d);
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+
+    /// The doors seats and shares should have now: a seat's devices for its user, a share's for
+    /// the users of the seats it is shared with (`seat0`: its owner, while their session is up).
+    fn wanted_storage(&self) -> storage::Wanted {
+        let mut out = Vec::new();
+        {
+            let seats = self.seats.lock().unwrap();
+            for e in seats.values() {
+                let State::Running { live, .. } = &e.state else {
+                    continue;
+                };
+                let Some(u) = live
+                    .user
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .and_then(|n| User::by_name(&n))
+                else {
+                    continue;
+                };
+                for c in &e.spec.devices {
+                    out.push((
+                        c.clone(),
+                        vec![storage::Door {
+                            user: u.clone(),
+                            readonly: false,
+                        }],
+                    ));
+                }
+            }
+        }
+        for (sh, users) in self.share_users() {
+            let doors = users
+                .into_iter()
+                .map(|(user, readonly)| storage::Door { user, readonly })
+                .collect();
+            out.push((sh.claim, doors));
+        }
+        out
+    }
+
+    /// The users each share is for now: its seats' users, `seat0` its owner while their session
+    /// is up; and whether read-only.
+    fn share_users(&self) -> Vec<(Share, Vec<(User, bool)>)> {
+        // never `shares` while holding `seats`: `share` takes them the other way round
+        let shares = self.shares.lock().unwrap().clone();
+        let admins = self.providers.users();
+        let seats = self.seats.lock().unwrap();
+        shares
+            .into_iter()
+            .map(|sh| {
+                let users = sh
+                    .with
+                    .iter()
+                    .filter_map(|(s, ro)| {
+                        let user = if s == "seat0" {
+                            admins
+                                .contains(&sh.owner)
+                                .then(|| User::name_of(sh.owner).and_then(|n| User::by_name(&n)))
+                                .flatten()
+                        } else {
+                            match &seats.get(s)?.state {
+                                State::Running { live, .. } => {
+                                    User::by_name(&live.user.lock().unwrap().clone()?)
+                                }
+                                State::Starting => None,
+                            }
+                        }?;
+                        Some((user, *ro))
+                    })
+                    .collect();
+                (sh, users)
+            })
+            .collect()
+    }
+
+    /// Gives the users of each share what is not storage: its sound cards' audio through the
+    /// broker (into their own PipeWire), its other nodes systemd would grant a seat's user by ACL
+    /// (a webcam: whoever opens it first streams). A user who is no longer among them loses it;
+    /// if they still hold a node, the device is replugged. Input is never shared.
+    fn sync_shared(&self) {
+        let host = &self.cfg.host;
+        let shares = self.share_users();
+        if let Some(broker) = &self.cfg.audio {
+            let mut per_user: BTreeMap<u32, Vec<broker::Endpoint>> = BTreeMap::new();
+            for (sh, users) in &shares {
+                let cards: Vec<u32> = input::with_peer(host, &sh.claim)
+                    .iter()
+                    .filter_map(|c| input::present(host, c))
+                    .flat_map(|d| crate::audio::usb_cards(&d.sysfs))
+                    .collect();
+                let eps = broker.device_endpoints(&sh.claim.port, &cards);
+                for (u, _) in users {
+                    per_user
+                        .entry(u.uid)
+                        .or_default()
+                        .extend(eps.iter().map(|e| broker::Endpoint {
+                            description: format!("{} (shared)", e.description),
+                            ..e.clone()
+                        }));
+                }
+            }
+            for (uid, eps) in &per_user {
+                if let Err(e) = broker.bridge(&format!("share-{uid}"), *uid, eps) {
+                    log(format!("shared audio of {uid}: {e}"));
+                }
+            }
+            broker.unbridge_others(|k| {
+                k.strip_prefix("share-")
+                    .and_then(|u| u.parse::<u32>().ok())
+                    .is_some_and(|u| !per_user.get(&u).is_some_and(|e| !e.is_empty()))
+            });
+        }
+
+        // the nodes to grant, and to whom
+        let mut want: BTreeMap<PathBuf, (input::NodeIdentity, BTreeSet<u32>, Claim)> =
+            BTreeMap::new();
+        for (sh, users) in &shares {
+            for c in input::with_peer(host, &sh.claim) {
+                let Some(dev) = input::present(host, &c) else {
+                    continue;
+                };
+                for n in input::nodes(host, &dev).unwrap_or_default() {
+                    if matches!(
+                        n.kind,
+                        input::NodeKind::Evdev | input::NodeKind::Mouse | input::NodeKind::Joystick
+                    ) {
+                        continue;
+                    }
+                    let rec = input::udev_record(host, &n);
+                    let marked = |k: &str| rec.props.get(k).map(String::as_str) == Some("1");
+                    if !marked(input::USER_NODE) || marked(input::BROKER_NODE) {
+                        continue;
+                    }
+                    let Ok(id) = input::NodeIdentity::of(&n.path) else {
+                        continue;
+                    };
+                    want.insert(
+                        n.path.clone(),
+                        (
+                            id,
+                            users.iter().map(|(u, _)| u.uid).collect(),
+                            sh.claim.clone(),
+                        ),
+                    );
+                }
+            }
+        }
+        let mut granted = self.granted.lock().unwrap();
+        let mut replug: Vec<Claim> = Vec::new();
+        // a node gone, or not the same any more (replugged): what we granted went with it
+        granted.retain(|p, (id, _)| want.get(p).is_some_and(|(w, _, _)| w == id));
+        for (path, (id, users, claim)) in &want {
+            let had = granted
+                .get(path)
+                .map(|(_, u)| u.clone())
+                .unwrap_or_default();
+            let lost: Vec<u32> = had.difference(users).copied().collect();
+            for uid in users.difference(&had) {
+                setfacl(&["-m", &format!("u:{uid}:rw")], path);
+            }
+            for uid in &lost {
+                setfacl(&["-x", &format!("u:{uid}")], path);
+            }
+            if !lost.is_empty() {
+                let held = input::holders(host, &BTreeSet::from([*id]));
+                let still = held.keys().any(|pid| {
+                    std::fs::metadata(host.proc_.join(pid.to_string()))
+                        .is_ok_and(|m| lost.contains(&std::os::unix::fs::MetadataExt::uid(&m)))
+                });
+                if still && !replug.contains(claim) {
+                    replug.push(claim.clone());
+                }
+            }
+            granted.insert(path.clone(), (*id, users.clone()));
+        }
+        drop(granted);
+        for c in replug {
+            log(format!(
+                "{c}: replugged, someone it is no longer shared with held it"
+            ));
+            if let Err(e) = input::replug(host, &c) {
+                log(format!("{c}: {e}"));
+            }
+        }
+    }
+
+    fn sync_storage(&self) {
+        if let Some(st) = &self.cfg.storage {
+            st.reconcile(&self.wanted_storage());
+        }
     }
 
     /// Releases input that seats of a previous run left isolated: none of them runs any more (their
@@ -240,6 +509,25 @@ impl Daemon {
                 .unwrap()
                 .0;
         }
+        drop(seats);
+        // and the shared devices back to their owners
+        let _one = self.assigning.lock().unwrap();
+        let claims: Vec<Claim> = self
+            .shares
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|s| s.claim)
+            .collect();
+        if !claims.is_empty() {
+            let _hold = self.cfg.storage.as_ref().map(|s| s.hold(&claims));
+            if let Err(e) = input::release(&self.cfg.host, SHARED, &claims) {
+                log(format!("giving the shared devices back: {e}"));
+            }
+        }
+        if let Some(st) = &self.cfg.storage {
+            st.stop();
+        }
     }
 
     fn client(self: Arc<Self>, sock: OwnedFd) {
@@ -278,8 +566,16 @@ impl Daemon {
             if provide {
                 // from now on the daemon asks and the provider answers, on this connection
                 log(format!("display provider of {} connected", peer.uid));
-                self.providers.add(peer.uid, sock);
+                let d = Arc::downgrade(&self);
+                let uid = peer.uid;
+                self.providers.add(peer.uid, sock, move || {
+                    log(format!("display provider of {uid} gone"));
+                    if let Some(d) = d.upgrade() {
+                        d.sync_audio();
+                    }
+                });
                 self.wake(peer.uid);
+                self.sync_audio();
                 return;
             }
         }
@@ -297,6 +593,37 @@ impl Daemon {
 
     fn may_provide(&self, peer: unix::Peer) -> Result<(), String> {
         self.is_admin(peer)
+    }
+
+    /// Where the outputs' audio goes, through the broker: each logged-in seat its own output's and
+    /// what was detached to it; the admins' own sessions (those with a display provider) every
+    /// output no seat holds and what was detached to them (`seat0`) or to a seat nobody is logged
+    /// in to. A session whose provider is gone gets none.
+    fn sync_audio(&self) {
+        let Some(broker) = &self.cfg.audio else {
+            return;
+        };
+        let _one = self.audio_sync.lock().unwrap();
+        broker.sync_seats();
+        let holders: BTreeMap<String, String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|(id, e)| e.spec.outputs.iter().map(move |o| (o.clone(), id.clone())))
+            .collect();
+        let sinks = broker.admin_sinks(&holders);
+        let users = self.providers.users();
+        for uid in &users {
+            if let Err(e) = broker.bridge(&format!("admin-{uid}"), *uid, &sinks) {
+                log(format!("audio of {uid}: {e}"));
+            }
+        }
+        broker.unbridge_others(|key| {
+            key.strip_prefix("admin-")
+                .and_then(|u| u.parse::<u32>().ok())
+                .is_some_and(|u| !users.contains(&u))
+        });
     }
 
     /// Tells the seats of `uid` waiting for their output that a provider is there.
@@ -333,19 +660,363 @@ impl Daemon {
             Op::Start {
                 seat,
                 user,
-                output,
+                outputs,
                 devices,
-            } => self.start(peer, &seat, user.as_deref(), &output, &devices),
+            } => self.start(peer, &seat, user.as_deref(), &outputs, &devices),
             Op::Stop { seat } => self.stop(peer, &seat),
             Op::Assign { device, seat } => match self.assign(peer, &device, seat.as_deref()) {
                 Ok(()) => Response::ok(),
                 Err((kind, m)) => Response::err(kind, m),
             },
+            Op::Share { device, with } => match self.share(peer, &device, &with) {
+                Ok(()) => {
+                    let _one = self.assigning.lock().unwrap();
+                    self.sync_storage();
+                    self.sync_shared();
+                    Response::ok()
+                }
+                Err((kind, m)) => Response::err(kind, m),
+            },
+            Op::Eject { device } => self.eject(peer, &device),
+            Op::Media => Response {
+                media: Some(self.media(peer)),
+                ..Response::ok()
+            },
+            Op::Audio { output, to } => match self.audio(peer, output.as_deref(), to.as_deref()) {
+                Ok(a) => Response {
+                    audio: Some(a),
+                    ..Response::ok()
+                },
+                Err((kind, m)) => Response::err(kind, m),
+            },
         }
     }
 
+    /// `audio` (see `Op::Audio`).
+    fn audio(
+        &self,
+        peer: unix::Peer,
+        output: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<api::Audio>, (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        if peer.uid != 0 {
+            self.is_admin(peer).map_err(refused)?;
+        }
+        let broker = self
+            .cfg
+            .audio
+            .as_ref()
+            .ok_or_else(|| refused("no audio broker".into()))?;
+        if let Some(output) = output {
+            if !broker.outputs().iter().any(|(o, _)| o == output) {
+                return Err(refused(format!("{output} has no audio")));
+            }
+            let to = match to {
+                None => None,
+                Some("seat0") => Some("seat0".to_string()),
+                Some(name) => {
+                    let id = seat::seat_id(name)
+                        .ok_or_else(|| refused(format!("bad seat name {name:?}")))?;
+                    let seats = self.seats.lock().unwrap();
+                    let e = seats
+                        .get(&id)
+                        .ok_or_else(|| refused(format!("no seat {name}")))?;
+                    if peer.uid != 0 && peer.uid != e.spec.owner {
+                        return Err(refused(format!("seat {name} belongs to someone else")));
+                    }
+                    Some(id)
+                }
+            };
+            log(format!(
+                "audio of {output}: {} (by uid {})",
+                to.as_deref().unwrap_or("follows its monitor"),
+                peer.uid
+            ));
+            broker.route(output, to);
+            self.sync_audio();
+        }
+        let holders: BTreeMap<String, String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|(id, e)| e.spec.outputs.iter().map(move |o| (o.clone(), id.clone())))
+            .collect();
+        let routes = broker.routes();
+        Ok(broker
+            .outputs()
+            .into_iter()
+            .map(|(o, node)| {
+                let route = routes.get(&o).map(String::as_str);
+                let to = match broker::route_of(route, holders.get(&o).map(String::as_str), |s| {
+                    broker.logged_in(s)
+                }) {
+                    broker::Target::Seat(s) => s.trim_start_matches("seat-hyprseat-").to_string(),
+                    broker::Target::Admins => "seat0".into(),
+                    broker::Target::Nobody => "nobody".into(),
+                };
+                api::Audio {
+                    detached: route.is_some(),
+                    output: o,
+                    node,
+                    to,
+                }
+            })
+            .collect())
+    }
+
+    /// Shares `device` with `with` (see `Op::Share`); an empty `with` ends its share.
+    fn share(
+        &self,
+        peer: unix::Peer,
+        device: &str,
+        with: &[String],
+    ) -> Result<(), (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        let failed = |m: String| (ErrorKind::Failed, m);
+        if peer.uid != 0 {
+            self.is_admin(peer).map_err(refused)?;
+        }
+        let id = parse_device(device).ok_or_else(|| refused(format!("bad device {device:?}")))?;
+        input::resolve_claim(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
+        let mut targets: Vec<(String, bool)> = Vec::new();
+        for w in with {
+            let (name, ro) = match w.strip_suffix(":ro") {
+                Some(n) => (n, true),
+                None => (w.as_str(), false),
+            };
+            let t = if name == "seat0" {
+                "seat0".to_string()
+            } else {
+                seat::seat_id(name).ok_or_else(|| refused(format!("bad seat name {name:?}")))?
+            };
+            if targets.iter().any(|(x, _)| *x == t) {
+                return Err(refused(format!("{name} named twice")));
+            }
+            targets.push((t, ro));
+        }
+        let _one = self.assigning.lock().unwrap();
+        {
+            let seats = self.seats.lock().unwrap();
+            for (t, _) in &targets {
+                if t == "seat0" {
+                    continue;
+                }
+                let e = seats
+                    .get(t)
+                    .ok_or_else(|| refused(format!("no seat {t}")))?;
+                if peer.uid != 0 && peer.uid != e.spec.owner {
+                    return Err(refused(format!("seat {t} belongs to someone else")));
+                }
+            }
+        }
+        let host = &self.cfg.host;
+        let overlap = |a: &Claim, b: &Claim| {
+            let (a, b) = (input::with_peer(host, a), input::with_peer(host, b));
+            a.iter().any(|x| b.iter().any(|y| x.overlaps(y)))
+        };
+        let mut shares = self.shares.lock().unwrap();
+        if let Some(o) = shares
+            .iter()
+            .find(|s| s.claim != id && overlap(&s.claim, &id))
+        {
+            return Err(refused(format!(
+                "{id} overlaps {}, which is shared: unshare it first",
+                o.claim
+            )));
+        }
+        if let Some(sh) = shares.iter_mut().find(|s| s.claim == id) {
+            if peer.uid != 0 && peer.uid != sh.owner {
+                return Err(refused(format!("{id} is shared by someone else")));
+            }
+            if targets.is_empty() {
+                let rest: Vec<Claim> = shares
+                    .iter()
+                    .filter(|s| s.claim != id)
+                    .map(|s| s.claim.clone())
+                    .collect();
+                drop(shares);
+                return self.unshare(&id, &rest).map_err(failed);
+            }
+            sh.with = targets;
+            log(format!("share {id}: {}", sh.describe().join(" ")));
+            return Ok(());
+        }
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // a seat's device leaves it first
+        let held = {
+            let seats = self.seats.lock().unwrap();
+            if let Some((c, e)) = seats.values().find_map(|e| {
+                e.spec
+                    .devices
+                    .iter()
+                    .find(|c| **c != id && overlap(c, &id))
+                    .map(|c| (c.clone(), e.spec.name.clone()))
+            }) {
+                return Err(refused(format!(
+                    "{id} overlaps {c} of seat {e}: unassign it first"
+                )));
+            }
+            seats
+                .values()
+                .find(|e| e.spec.devices.contains(&id))
+                .map(|e| -> Result<_, (ErrorKind, String)> {
+                    if peer.uid != 0 && peer.uid != e.spec.owner {
+                        return Err(refused(format!(
+                            "seat {} belongs to someone else",
+                            e.spec.name
+                        )));
+                    }
+                    match &e.state {
+                        State::Running { control, live, .. } => Ok((
+                            e.spec.name.clone(),
+                            Arc::clone(live),
+                            control.try_clone().map_err(|e| failed(e.to_string()))?,
+                        )),
+                        State::Starting => {
+                            Err(refused(format!("seat {} is still starting", e.spec.name)))
+                        }
+                    }
+                })
+                .transpose()?
+        };
+        if let Some((k, live, control)) = &held {
+            ask(live, control, seat::Request::GiveBack(id.clone()))
+                .map_err(|m| failed(format!("taking it off {k}: {m}")))?;
+            if let Some(e) = self.seats.lock().unwrap().get_mut(k) {
+                e.spec.devices.retain(|d| *d != id);
+            }
+        }
+        let _hold = self
+            .cfg
+            .storage
+            .as_ref()
+            .map(|s| s.hold(std::slice::from_ref(&id)));
+        let mut all: Vec<Claim> = shares.iter().map(|s| s.claim.clone()).collect();
+        all.push(id.clone());
+        let r = if all.len() == 1 {
+            input::isolate(host, SHARED, &all, SHARED_USER)
+        } else {
+            input::take(host, SHARED, &all, &id, SHARED_USER)
+        };
+        r.map_err(|e| failed(format!("{e} (it is back with its owner)")))?;
+        let sh = Share {
+            claim: id.clone(),
+            owner: peer.uid,
+            with: targets,
+        };
+        log(format!(
+            "share {id}: {} (by uid {})",
+            sh.describe().join(" "),
+            peer.uid
+        ));
+        shares.push(sh);
+        Ok(())
+    }
+
+    /// Ends the share of `id` (`rest`: the shares that stay): it goes back to its owner's seat.
+    /// Holds `assigning`; `shares` still lists it.
+    fn unshare(&self, id: &Claim, rest: &[Claim]) -> Result<(), String> {
+        let _hold = self
+            .cfg
+            .storage
+            .as_ref()
+            .map(|s| s.hold(std::slice::from_ref(id)));
+        let r = if rest.is_empty() {
+            input::release(&self.cfg.host, SHARED, std::slice::from_ref(id))
+        } else {
+            input::give_back(&self.cfg.host, SHARED, rest, id, SHARED_USER)
+        };
+        self.shares.lock().unwrap().retain(|s| s.claim != *id);
+        log(format!("share {id}: ended"));
+        r.map_err(|e| e.to_string())
+    }
+
+    fn eject(&self, peer: unix::Peer, device: &str) -> Response {
+        let Some(st) = &self.cfg.storage else {
+            return Response::err(ErrorKind::Refused, "no storage here");
+        };
+        let Some(id) = parse_device(device) else {
+            return Response::err(ErrorKind::Refused, format!("bad device {device:?}"));
+        };
+        match st.eject(std::slice::from_ref(&id), peer.uid) {
+            Ok(closed) => {
+                log(format!(
+                    "eject {id} for uid {}: {}",
+                    peer.uid,
+                    closed
+                        .iter()
+                        .map(|(d, last)| format!(
+                            "{}{}",
+                            d.display(),
+                            if *last { " (unmounted)" } else { "" }
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                Response {
+                    unplug: Some(
+                        closed
+                            .iter()
+                            .filter(|(_, last)| *last)
+                            .map(|(d, _)| d.display().to_string())
+                            .collect(),
+                    ),
+                    ..Response::ok()
+                }
+            }
+            Err(m) => Response::err(ErrorKind::Refused, m),
+        }
+    }
+
+    /// What is mounted: everything for admins and root, the caller's own doors for anyone else.
+    fn media(&self, peer: unix::Peer) -> Vec<api::Media> {
+        let Some(st) = &self.cfg.storage else {
+            return Vec::new();
+        };
+        let all = peer.uid == 0 || self.is_admin(peer).is_ok();
+        let claims: Vec<Claim> = self.wanted_storage().into_iter().map(|(c, _)| c).collect();
+        st.media()
+            .into_iter()
+            .filter_map(|m| {
+                let doors: Vec<api::MediaDoor> = m
+                    .doors
+                    .iter()
+                    .filter(|(uid, _, _)| all || *uid == peer.uid)
+                    .map(|(uid, p, ro)| api::MediaDoor {
+                        user: User::name_of(*uid).unwrap_or_else(|| uid.to_string()),
+                        path: p.display().to_string(),
+                        readonly: *ro,
+                    })
+                    .collect();
+                if !all && doors.is_empty() {
+                    return None;
+                }
+                let device = claims
+                    .iter()
+                    .find(|c| {
+                        storage::claim_filesystems(&self.cfg.host, c)
+                            .iter()
+                            .any(|f| f.dev == m.dev)
+                    })
+                    .map(device_string)
+                    .unwrap_or_default();
+                Some(api::Media {
+                    device,
+                    dev: m.dev.display().to_string(),
+                    fstype: m.fstype,
+                    label: m.label,
+                    doors,
+                })
+            })
+            .collect()
+    }
+
     fn devices(&self) -> Response {
-        let held: BTreeMap<UsbId, String> = {
+        let held: Vec<(Claim, String)> = {
             let seats = self.seats.lock().unwrap();
             seats
                 .values()
@@ -353,24 +1024,36 @@ impl Daemon {
                     e.spec
                         .devices
                         .iter()
-                        .map(|d| (d.clone(), e.spec.name.clone()))
+                        .flat_map(|d| input::with_peer(&self.cfg.host, d))
+                        .map(|d| (d, e.spec.name.clone()))
                 })
                 .collect()
         };
+        let shares = self.shares.lock().unwrap().clone();
         match input::list(&self.cfg.host) {
             Ok(list) => Response {
                 devices: Some(
                     list.into_iter()
                         .map(|d| Device {
-                            id: device_string(&d.id),
+                            id: device_string(&Claim::device(&d.id)),
                             name: d.name.clone(),
                             removable: format!("{:?}", d.removable).to_lowercase(),
-                            selectable: d.removable == Removable::Removable
-                                || (d.removable == Removable::Unknown
-                                    && self.cfg.host.allow_ports.contains(&d.id.port)),
+                            selectable: input::resolve_claim(&self.cfg.host, &Claim::device(&d.id))
+                                .is_ok(),
+                            hub: d.hub,
                             seat: held
-                                .get(&d.id)
-                                .map(|s| s.trim_start_matches("seat-hyprseat-").to_string()),
+                                .iter()
+                                .find(|(c, _)| holds(c, &d))
+                                .map(|(_, s)| s.trim_start_matches("seat-hyprseat-").to_string()),
+                            shared: shares
+                                .iter()
+                                .find(|sh| {
+                                    input::with_peer(&self.cfg.host, &sh.claim)
+                                        .iter()
+                                        .any(|c| holds(c, &d))
+                                })
+                                .map(Share::describe)
+                                .unwrap_or_default(),
                         })
                         .collect(),
                 ),
@@ -387,7 +1070,7 @@ impl Daemon {
             .map(|e| SeatStatus {
                 seat: e.spec.name.trim_start_matches("seat-hyprseat-").to_string(),
                 user: e.user().unwrap_or_else(|| "-".into()),
-                output: e.spec.output.clone(),
+                outputs: e.spec.outputs.clone(),
                 devices: e.spec.devices.iter().map(device_string).collect(),
                 state: match &e.state {
                     State::Starting => "starting".into(),
@@ -419,7 +1102,7 @@ impl Daemon {
         peer: unix::Peer,
         name: &str,
         user: Option<&str>,
-        output: &str,
+        outputs: &[String],
         devices: &[String],
     ) -> Result<Spec, String> {
         if self.quitting.load(Ordering::SeqCst) {
@@ -443,26 +1126,33 @@ impl Daemon {
             }
         };
         let id = seat::seat_id(name).ok_or(format!("bad seat name {name:?}"))?;
-        if !seat::valid_output(output) {
-            return Err(format!("bad output name {output:?}"));
-        }
+        seat::check_outputs(outputs)?;
         if devices.is_empty() {
             return Err("a seat needs at least one input device".into());
         }
-        let ids: Vec<UsbId> = devices
+        let ids: Vec<Claim> = devices
             .iter()
             .map(|d| parse_device(d).ok_or(format!("bad device {d:?}")))
             .collect::<Result<_, _>>()?;
-        for id in &ids {
-            input::resolve(&self.cfg.host, id).map_err(|e| e.to_string())?;
+        let host = &self.cfg.host;
+        // a port claim holds its connector: both its ports
+        let overlap = |a: &Claim, b: &Claim| {
+            let (a, b) = (input::with_peer(host, a), input::with_peer(host, b));
+            a.iter().any(|x| b.iter().any(|y| x.overlaps(y)))
+        };
+        for (i, id) in ids.iter().enumerate() {
+            input::resolve_claim(host, id).map_err(|e| e.to_string())?;
+            if let Some(o) = ids[..i].iter().find(|o| overlap(o, id)) {
+                return Err(format!("{id} and {o} overlap"));
+            }
         }
         let mut seats = self.seats.lock().unwrap();
         if seats.contains_key(&id) {
             return Err(format!("seat {name} already exists"));
         }
         for e in seats.values() {
-            if e.spec.output == output {
-                return Err(format!("{output} already belongs to seat {}", e.spec.name));
+            if let Some(o) = outputs.iter().find(|o| e.spec.outputs.contains(o)) {
+                return Err(format!("{o} already belongs to seat {}", e.spec.name));
             }
             if let Some(u) = user
                 .as_ref()
@@ -470,7 +1160,10 @@ impl Daemon {
             {
                 return Err(format!("{} already runs seat {}", u.name, e.spec.name));
             }
-            if let Some(d) = ids.iter().find(|d| e.spec.devices.contains(d)) {
+            if let Some(d) = ids
+                .iter()
+                .find(|d| e.spec.devices.iter().any(|c| overlap(c, d)))
+            {
                 return Err(format!(
                     "{} already belongs to seat {}",
                     device_string(d),
@@ -481,7 +1174,7 @@ impl Daemon {
         let spec = Spec {
             name: id.clone(),
             user,
-            output: output.into(),
+            outputs: outputs.to_vec(),
             devices: ids,
             owner: peer.uid,
         };
@@ -517,15 +1210,15 @@ impl Daemon {
         peer: unix::Peer,
         name: &str,
         user: Option<&str>,
-        output: &str,
+        outputs: &[String],
         devices: &[String],
     ) -> Response {
-        let spec = match self.authorize(peer, name, user, output, devices) {
+        let spec = match self.authorize(peer, name, user, outputs, devices) {
             Ok(s) => s,
             Err(m) => return Response::err(ErrorKind::Refused, m),
         };
         let id = spec.name.clone();
-        let agent = match self.providers.lease(peer.uid, output, name) {
+        let agent = match self.providers.lease(peer.uid, outputs, name) {
             Ok(a) => a,
             Err(e) => {
                 self.seats.lock().unwrap().remove(&id);
@@ -534,8 +1227,9 @@ impl Daemon {
             }
         };
         log(format!(
-            "{id}: starting for {} on {output} {}",
+            "{id}: starting for {} on {} {}",
             peer.uid,
+            outputs.join(","),
             user.map_or("with a login screen".into(), |u| format!("as {u}"))
         ));
         let greeter = if user.is_none() {
@@ -580,21 +1274,26 @@ impl Daemon {
             };
         }
         log(format!("{id}: running"));
+        self.sync_audio();
         let d = Arc::clone(self);
         let port = Port {
             d: Arc::clone(self),
             id: id.clone(),
             name: name.to_string(),
             owner: peer.uid,
-            output: output.to_string(),
+            outputs: outputs.to_vec(),
         };
         thread::spawn(move || {
             let why = seat.run(&d.cfg, &stop_r, &wake_r, &control_r, &port);
             log(format!("{id}: ending: {why}"));
             seat.stop(&d.cfg);
             d.seats.lock().unwrap().remove(&id);
+            if let Some(b) = &d.cfg.audio {
+                b.unroute_seat(&id);
+            }
             d.gone.notify_all();
             log(format!("{id}: ended"));
+            d.sync_audio();
         });
         Response::ok()
     }
@@ -613,7 +1312,7 @@ impl Daemon {
             self.is_admin(peer).map_err(refused)?;
         }
         let id = parse_device(device).ok_or_else(|| refused(format!("bad device {device:?}")))?;
-        input::resolve(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
+        input::resolve_claim(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
         let to = match to {
             Some(n) => {
                 Some(seat::seat_id(n).ok_or_else(|| refused(format!("bad seat name {n:?}")))?)
@@ -621,6 +1320,34 @@ impl Daemon {
             None => None,
         };
         let _one = self.assigning.lock().unwrap();
+        // a shared device stops being shared, and is its owner's again, before it moves
+        {
+            let shares = self.shares.lock().unwrap();
+            if let Some(sh) = shares.iter().find(|s| s.claim == id) {
+                if peer.uid != 0 && peer.uid != sh.owner {
+                    return Err(refused(format!("{id} is shared by someone else")));
+                }
+                let rest: Vec<Claim> = shares
+                    .iter()
+                    .filter(|s| s.claim != id)
+                    .map(|s| s.claim.clone())
+                    .collect();
+                drop(shares);
+                self.unshare(&id, &rest)
+                    .map_err(|m| (ErrorKind::Failed, format!("ending its share: {m}")))?;
+            } else if let Some(o) = shares.iter().find(|s| {
+                input::with_peer(&self.cfg.host, &s.claim).iter().any(|x| {
+                    input::with_peer(&self.cfg.host, &id)
+                        .iter()
+                        .any(|y| x.overlaps(y))
+                })
+            }) {
+                return Err(refused(format!(
+                    "{id} overlaps {}, which is shared: unshare it first",
+                    o.claim
+                )));
+            }
+        }
         let handle = |e: &Entry| -> Result<(Arc<Live>, OwnedFd), (ErrorKind, String)> {
             if peer.uid != 0 && peer.uid != e.spec.owner {
                 return Err(refused(format!(
@@ -644,6 +1371,26 @@ impl Daemon {
                 .iter()
                 .find(|(_, e)| e.spec.devices.contains(&id))
                 .map(|(k, _)| k.clone());
+            // a hub around a seat's device, or a port inside a seat's hub: one claim at a time
+            if let Some((c, e)) = seats.values().find_map(|e| {
+                e.spec
+                    .devices
+                    .iter()
+                    .find(|c| {
+                        **c != id
+                            && input::with_peer(&self.cfg.host, c).iter().any(|x| {
+                                input::with_peer(&self.cfg.host, &id)
+                                    .iter()
+                                    .any(|y| x.overlaps(y))
+                            })
+                    })
+                    .map(|c| (c, e))
+            }) {
+                return Err(refused(format!(
+                    "{id} overlaps {c} of seat {}: unassign it first",
+                    e.spec.name
+                )));
+            }
             if from == to {
                 return Ok(());
             }
@@ -769,11 +1516,17 @@ impl Daemon {
                 return Response::err(ErrorKind::Refused, m);
             }
         }
+        // no device moves meanwhile; the shares' seat is in use while there are shares
+        let _one = self.assigning.lock().unwrap();
+        let shared = !self.shares.lock().unwrap().is_empty();
         let seats = self.seats.lock().unwrap();
         if seats.values().any(|e| matches!(e.state, State::Starting)) {
             return Response::err(ErrorKind::Refused, "a seat is starting: try again");
         }
-        let running: Vec<String> = seats.keys().cloned().collect();
+        let mut running: Vec<String> = seats.keys().cloned().collect();
+        if shared {
+            running.push(SHARED.to_string());
+        }
         // holding the lock: no seat starts meanwhile
         let done = self.recover_except(&running);
         Response {
@@ -827,6 +1580,15 @@ fn ask(live: &Live, control: &OwnedFd, req: seat::Request) -> Result<(), String>
     }
 }
 
+fn setfacl(args: &[&str], path: &std::path::Path) {
+    let _ = std::process::Command::new(SETFACL)
+        .args(args)
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 fn write_byte(fd: &OwnedFd) -> io::Result<()> {
     // SAFETY: writing one byte from a live buffer to our own pipe.
     if unsafe { libc::write(fd.as_raw_fd(), b"x".as_ptr().cast(), 1) } == 1 {
@@ -851,5 +1613,7 @@ pub fn default_config() -> Config {
         greeter: PathBuf::from("/usr/bin/sddm-greeter-qt6"),
         sddm: crate::greeter::SddmConfig::system(),
         polkit_rules: Some(PathBuf::from(crate::polkit::PATH)),
+        audio: None,
+        storage: None,
     }
 }

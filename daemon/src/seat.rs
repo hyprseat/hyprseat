@@ -1,4 +1,4 @@
-//! A secondary seat: isolated input, a lease of one of the primary session's outputs, and a
+//! A secondary seat: isolated input, a lease of some of the primary session's outputs, and a
 //! supervised compositor that gets both as descriptors: the login screen (as the greeter account),
 //! then the desktop of the user who logged in (B); or directly a user's desktop (`start --user`).
 //!
@@ -9,7 +9,7 @@
 
 use crate::channels::{Agent, AgentEvent, Supervisor};
 use crate::greeter::{self, SddmConfig};
-use crate::input::{self, Host, NodeIdentity, UsbId};
+use crate::input::{self, Claim, Host, NodeIdentity};
 use crate::sddm::{self, DaemonMessage, GreeterMessage};
 use crate::secret::Secret;
 use crate::unix;
@@ -73,6 +73,10 @@ pub struct Config {
     pub sddm: SddmConfig,
     /// The polkit rule that keeps seat users from stopping the computer; None: not written (tests).
     pub polkit_rules: Option<PathBuf>,
+    /// The audio broker, if the daemon runs one.
+    pub audio: Option<std::sync::Arc<crate::broker::Broker>>,
+    /// Mounts the filesystems of seats and shares; None: none are mounted (tests without it).
+    pub storage: Option<std::sync::Arc<crate::storage::Storage>>,
 }
 
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the
@@ -85,8 +89,10 @@ pub struct Spec {
     pub name: String,
     /// None: the seat shows a login screen.
     pub user: Option<User>,
-    pub output: String,
-    pub devices: Vec<UsbId>,
+    /// Leased together: those connected now, the others as they are connected.
+    pub outputs: Vec<String>,
+    /// What the seat holds of the USB tree (devices, hubs, ports).
+    pub devices: Vec<Claim>,
     /// Who asked: only they (or root) may stop it.
     pub owner: u32,
 }
@@ -145,6 +151,10 @@ fn lookup(
 
 /// A seat name as the API uses it: `[a-z0-9-]`, which makes the logind seat `seat-hyprseat-<name>`.
 pub fn seat_id(name: &str) -> Option<String> {
+    // the daemon's own: where shared devices are
+    if name == "shared" {
+        return None;
+    }
     let id = format!("seat-hyprseat-{name}");
     input::valid_seat(&id).then_some(id)
 }
@@ -156,11 +166,33 @@ pub fn valid_output(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The most outputs a seat can have (the lease agent's limit).
+pub const MAX_OUTPUTS: usize = 16;
+
+/// A seat's outputs: at least one, at most `MAX_OUTPUTS`, each named once.
+pub fn check_outputs(outputs: &[String]) -> std::result::Result<(), String> {
+    if outputs.is_empty() {
+        return Err("a seat needs an output".into());
+    }
+    if outputs.len() > MAX_OUTPUTS {
+        return Err(format!("a seat has {MAX_OUTPUTS} outputs at most"));
+    }
+    for (i, o) in outputs.iter().enumerate() {
+        if !valid_output(o) {
+            return Err(format!("bad output name {o:?}"));
+        }
+        if outputs[..i].contains(o) {
+            return Err(format!("{o} is named twice"));
+        }
+    }
+    Ok(())
+}
+
 /// One input device given to a compositor: our copy of its descriptor, so we can revoke it.
 struct GivenInput {
     id: u32,
     fd: OwnedFd,
-    device: UsbId,
+    device: Claim,
     node: NodeIdentity,
 }
 
@@ -180,9 +212,9 @@ struct Compositor {
 #[derive(Debug)]
 pub enum Request {
     /// The device becomes the seat's: isolated, replugged, given to the compositor.
-    Take(UsbId),
+    Take(Claim),
     /// The device goes back to seat0: taken from the compositor, released, replugged.
-    GiveBack(UsbId),
+    GiveBack(Claim),
 }
 
 pub type Reply = mpsc::Sender<std::result::Result<(), String>>;
@@ -262,7 +294,8 @@ impl Seat {
     /// `agent` is our end of the agent's channel.
     pub fn start(cfg: &Config, spec: Spec, agent: OwnedFd, greeter: Option<User>) -> Result<Seat> {
         // all or nothing by itself
-        input::isolate(&cfg.host, &spec.name, &spec.devices)?;
+        let uid = spec.user.as_ref().map(|u| u.uid);
+        input::isolate(&cfg.host, &spec.name, &spec.devices, uid)?;
         let live = Arc::new(Live::default());
         *live.user.lock().unwrap() = spec.user.as_ref().map(|u| u.name.clone());
         let mut seat = Seat {
@@ -281,7 +314,9 @@ impl Seat {
         let started = match (&seat.spec.user, greeter) {
             (Some(u), _) => {
                 let u = u.clone();
-                spawn(cfg, &seat.spec.name, &u, Role::Desktop).and_then(|c| seat.bring_up(cfg, c))
+                spawn(cfg, &seat.spec.name, &u, Role::Desktop)
+                    .and_then(|c| seat.bring_up(cfg, c))
+                    .inspect(|_| seat.audio_follows_user(cfg, Some(u.uid)))
             }
             (None, Some(account)) => seat.show_greeter(cfg, account),
             (None, None) => Err(Error::Refused("no greeter account in the policy".into())),
@@ -334,10 +369,12 @@ impl Seat {
         c.supervisor
             .hello(Duration::from_secs(10))
             .map_err(failed("the compositor did not start"))?;
-        let agent = self
-            .agent
-            .as_ref()
-            .ok_or_else(|| Error::Failed(format!("{} is not available now", self.spec.output)))?;
+        let agent = self.agent.as_ref().ok_or_else(|| {
+            Error::Failed(format!(
+                "{} is not available now",
+                self.spec.outputs.join(",")
+            ))
+        })?;
         agent.request().map_err(failed("the agent"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -351,14 +388,14 @@ impl Seat {
                 Some(AgentEvent::Denied) => {
                     return Err(Error::Refused(format!(
                         "the primary session refused to lease {}",
-                        self.spec.output
+                        self.spec.outputs.join(",")
                     )))
                 }
                 Some(AgentEvent::Finished) => continue,
                 None => {
                     return Err(Error::Failed(format!(
                         "no lease of {} within 15 s",
-                        self.spec.output
+                        self.spec.outputs.join(",")
                     )))
                 }
             }
@@ -399,7 +436,7 @@ impl Seat {
     fn give_input(
         &mut self,
         path: &std::path::Path,
-        device: &UsbId,
+        device: &Claim,
         node: NodeIdentity,
     ) -> Result<bool> {
         let c = CString::new(path.as_os_str().as_encoded_bytes())
@@ -479,7 +516,8 @@ impl Seat {
                         Ok(None) | Err(_) => {
                             eprintln!(
                                 "hyprseatd: {}: the lease of {} did not end within 5 s",
-                                self.spec.name, self.spec.output
+                                self.spec.name,
+                                self.spec.outputs.join(",")
                             );
                             break;
                         }
@@ -497,7 +535,7 @@ impl Seat {
         let Some(c) = &mut self.compositor else {
             return;
         };
-        let now: Vec<(UsbId, input::Node, NodeIdentity)> = self
+        let now: Vec<(Claim, input::Node, NodeIdentity)> = self
             .spec
             .devices
             .iter()
@@ -551,19 +589,20 @@ impl Seat {
         }
     }
 
-    fn take(&mut self, cfg: &Config, id: &UsbId) -> std::result::Result<(), String> {
+    fn take(&mut self, cfg: &Config, id: &Claim) -> std::result::Result<(), String> {
         if self.spec.devices.contains(id) {
             return Ok(());
         }
         let mut all = self.spec.devices.clone();
         all.push(id.clone());
-        input::take(&cfg.host, &self.spec.name, &all, id).map_err(|e| e.to_string())?;
+        input::take(&cfg.host, &self.spec.name, &all, id, self.user_uid())
+            .map_err(|e| e.to_string())?;
         self.spec.devices = all;
         self.reconcile(cfg);
         Ok(())
     }
 
-    fn give_back(&mut self, cfg: &Config, id: &UsbId) -> std::result::Result<(), String> {
+    fn give_back(&mut self, cfg: &Config, id: &Claim) -> std::result::Result<(), String> {
         if let Some(c) = &mut self.compositor {
             let (mine, rest): (Vec<_>, Vec<_>) = c.inputs.drain(..).partition(|g| g.device == *id);
             c.inputs = rest;
@@ -572,8 +611,60 @@ impl Seat {
             }
         }
         self.spec.devices.retain(|d| d != id);
-        input::give_back(&cfg.host, &self.spec.name, &self.spec.devices, id)
-            .map_err(|e| e.to_string())
+        // unmounted before it is replugged, and not mounted again meanwhile
+        let _hold = cfg
+            .storage
+            .as_ref()
+            .map(|s| s.hold(std::slice::from_ref(id)));
+        input::give_back(
+            &cfg.host,
+            &self.spec.name,
+            &self.spec.devices,
+            id,
+            self.user_uid(),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// The uid of the user logged in on the seat (or named at start), who owns what systemd would
+    /// grant a seat's user.
+    fn user_uid(&self) -> Option<u32> {
+        let name = self.live.user.lock().unwrap().clone()?;
+        User::by_name(&name).map(|u| u.uid)
+    }
+
+    /// The seat's devices follow its user: at login what systemd would grant them becomes theirs;
+    /// at logout it goes back to root, and devices the old user had nodes of are replugged, which
+    /// ends every descriptor their processes (their PipeWire, say) still hold.
+    /// The audio of the seat's output (from the broker) follows its user into their own PipeWire.
+    fn audio_follows_user(&self, cfg: &Config, uid: Option<u32>) {
+        if let Some(broker) = &cfg.audio {
+            broker.seat_user(&self.spec.name, &self.spec.outputs, uid);
+        }
+    }
+
+    fn devices_follow_user(&mut self, cfg: &Config, uid: Option<u32>) {
+        let had: Vec<Claim> = if uid.is_none() {
+            self.spec
+                .devices
+                .iter()
+                .filter(|c| input::has_user_nodes(&cfg.host, c))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Err(e) = input::set_user(&cfg.host, &self.spec.name, &self.spec.devices, uid) {
+            eprintln!(
+                "hyprseatd: {}: devices to the new user: {e}",
+                self.spec.name
+            );
+        }
+        for c in had {
+            if let Err(e) = input::replug(&cfg.host, &c) {
+                eprintln!("hyprseatd: {}: {c}: {e}", self.spec.name);
+            }
+        }
     }
 
     /// The compositor loses its output (the lease ended, or its agent is gone): it runs headless
@@ -598,7 +689,8 @@ impl Seat {
                     Ok(()) => {
                         eprintln!(
                             "hyprseatd: {}: asking for {} again",
-                            self.spec.name, self.spec.output
+                            self.spec.name,
+                            self.spec.outputs.join(",")
                         );
                         self.agent = Some(agent);
                     }
@@ -607,7 +699,8 @@ impl Seat {
             }
             Err(e) => eprintln!(
                 "hyprseatd: {}: waiting for {}: {e}",
-                self.spec.name, self.spec.output
+                self.spec.name,
+                self.spec.outputs.join(",")
             ),
         }
     }
@@ -644,6 +737,8 @@ impl Seat {
                     );
                     self.retire();
                     self.close_greeter();
+                    self.devices_follow_user(cfg, None);
+                    self.audio_follows_user(cfg, None);
                     if let Err(e) = self.show_greeter(cfg, account) {
                         return format!("the login screen: {e}");
                     }
@@ -756,7 +851,8 @@ impl Seat {
                 // the primary session is gone (or its agent): wait for it
                 eprintln!(
                     "hyprseatd: {}: lost {}: {e}",
-                    self.spec.name, self.spec.output
+                    self.spec.name,
+                    self.spec.outputs.join(",")
                 );
                 self.agent = None;
                 self.lose_output()?;
@@ -935,6 +1031,8 @@ impl Seat {
         // retire before grant: nothing of the login screen keeps the screen or the input
         self.retire();
         self.close_greeter();
+        self.devices_follow_user(cfg, Some(user.uid));
+        self.audio_follows_user(cfg, Some(user.uid));
         if unix::send(&login, b"go", &[]).is_err() {
             stop_child(&mut c.child);
             return Some(Event::CompositorGone("the session helper exited".into()));
@@ -962,6 +1060,7 @@ impl Seat {
     pub fn stop(&mut self, cfg: &Config) {
         // nobody will carry out what is still asked: whoever waits hears so
         self.live.requests.lock().unwrap().clear();
+        self.audio_follows_user(cfg, None);
         self.retire();
         if let Some(agent) = self.agent.take() {
             let _ = agent.release();
@@ -971,6 +1070,7 @@ impl Seat {
             let _ = fs::remove_file(&g.socket);
         }
         if self.isolated {
+            let _hold = cfg.storage.as_ref().map(|s| s.hold(&self.spec.devices));
             if let Err(e) = input::release(&cfg.host, &self.spec.name, &self.spec.devices) {
                 eprintln!("hyprseatd: {}: releasing input: {e}", self.spec.name);
             }

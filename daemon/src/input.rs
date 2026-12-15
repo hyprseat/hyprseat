@@ -1,15 +1,18 @@
-//! Physical input groups: a USB device on a removable port, with every node the kernel gives it
-//! (usbfs, evdev, legacy mouse/joystick, hidraw).
+//! What a seat claims of the USB tree (`Claim`): a port, and optionally the kind of device that
+//! must be on it; the claim covers the whole subtree (a hub and everything plugged into it), with
+//! every node the kernel gives it, of any subsystem (usbfs, input, hidraw, sound, video, block...).
+//! See docs/design/m4.md.
 //!
-//! A group is isolated for a seat by a runtime udev rule that makes its nodes root-only and moves
-//! them off seat0, followed by a software unplug of its port: the device enumerates again as a new
-//! device, so every descriptor opened before (by the desktop, or anyone else) belongs to a device
-//! that no longer exists. Releasing it removes the rule and unplugs the port again. The physical
-//! device never needs to be reconnected, and nothing above its port (hub, controller) is touched.
+//! A claim is isolated for a seat by a runtime udev rule that moves its nodes off seat0 and makes
+//! them root's (or, for what systemd would grant a seat's user, `uaccess`, the seat user's),
+//! followed by a software unplug of its port: the device enumerates again as a new device, so every
+//! descriptor opened before (by the desktop, or anyone else) belongs to a device that no longer
+//! exists. Releasing it removes the rule and unplugs the port again. The physical device never
+//! needs to be reconnected, and nothing above its port (hub, controller) is touched.
 //!
-//! Only devices the firmware reports as removable are selected: integrated keyboards, touchpads,
-//! cameras and the like are reported fixed and always refused. A port the firmware says nothing
-//! about ("unknown") is refused unless root's policy names it.
+//! Built-in devices are never claimed: a claim must sit below a removable device (an external
+//! hub), or be a removable device or a hot-plug port itself. A port the firmware says nothing about
+//! ("unknown") is refused unless root's policy names it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
@@ -36,6 +39,39 @@ pub struct Host {
     pub udevadm: Option<PathBuf>,
     /// Ports root allows although the firmware does not report them removable (never fixed ones).
     pub allow_ports: Vec<String>,
+    /// The audio broker's uid: the sound cards of shared devices are its own.
+    pub broker: Option<u32>,
+}
+
+/// The daemon's own seat, where shared devices are.
+pub const SHARED_SEAT: &str = "seat-hyprseat-shared";
+
+/// Who owns the nodes systemd would grant a seat's user (`uaccess`): the seat's user (nobody:
+/// root's); of sound cards, the audio broker instead if set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Owners {
+    pub user: Option<u32>,
+    pub sound: Option<u32>,
+}
+
+impl From<Option<u32>> for Owners {
+    fn from(user: Option<u32>) -> Owners {
+        Owners { user, sound: None }
+    }
+}
+
+impl Owners {
+    /// The owners of `seat`'s nodes: shared devices' sound cards are the broker's.
+    fn of(host: &Host, seat: &str, user: Option<u32>) -> Owners {
+        Owners {
+            user,
+            sound: if seat == SHARED_SEAT {
+                host.broker
+            } else {
+                None
+            },
+        }
+    }
 }
 
 impl Host {
@@ -48,6 +84,7 @@ impl Host {
             rules_dir: "/run/udev/rules.d".into(),
             udevadm: Some("/usr/bin/udevadm".into()),
             allow_ports: Vec::new(),
+            broker: None,
         }
     }
 }
@@ -99,6 +136,73 @@ impl fmt::Display for UsbId {
     }
 }
 
+/// What a seat claims: the USB subtree at `port`; with `kind` (vendor, product), only while that
+/// kind of device is on the port. Written `3-7` (a port) or `3-7:1532:0098` (a device, or a hub
+/// with everything plugged into it).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Claim {
+    pub port: String,
+    pub kind: Option<(String, String)>,
+}
+
+impl Claim {
+    pub fn parse(s: &str) -> Option<Claim> {
+        let mut it = s.split(':');
+        let port = it.next()?.to_string();
+        let kind = match (it.next(), it.next(), it.next()) {
+            (None, ..) => None,
+            (Some(v), Some(p), None) => Some((v.to_string(), p.to_string())),
+            _ => return None,
+        };
+        let c = Claim { port, kind };
+        check_claim(&c).ok().map(|_| c)
+    }
+
+    pub fn device(id: &UsbId) -> Claim {
+        Claim {
+            port: id.port.clone(),
+            kind: Some((id.vendor.clone(), id.product.clone())),
+        }
+    }
+
+    /// The port is this claim's or below it.
+    pub fn covers(&self, port: &str) -> bool {
+        port == self.port
+            || port
+                .strip_prefix(self.port.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+    }
+
+    /// Two claims that could hold the same device. Two kinds of device on one port never can: only
+    /// one is plugged there at a time (a Yeti for one seat, a webcam for another).
+    pub fn overlaps(&self, other: &Claim) -> bool {
+        if let (Some(a), Some(b)) = (&self.kind, &other.kind) {
+            if self.port == other.port && a != b {
+                return false;
+            }
+        }
+        self.covers(&other.port) || other.covers(&self.port)
+    }
+
+    /// The device on the port, if one is there and it is of the claimed kind.
+    pub fn matches(&self, dev: &UsbDevice) -> bool {
+        dev.id.port == self.port
+            && self
+                .kind
+                .as_ref()
+                .is_none_or(|(v, p)| dev.id.vendor == *v && dev.id.product == *p)
+    }
+}
+
+impl fmt::Display for Claim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kind {
+            Some((v, p)) => write!(f, "{}:{v}:{p}", self.port),
+            None => write!(f, "{}", self.port),
+        }
+    }
+}
+
 /// The kernel's `removable` attribute, from the firmware's description of the port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removable {
@@ -113,6 +217,7 @@ pub struct UsbDevice {
     pub name: String,
     pub removable: Removable,
     pub sysfs: PathBuf,
+    pub hub: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,6 +227,8 @@ pub enum NodeKind {
     Mouse,
     Joystick,
     Hidraw,
+    /// Anything else with a device node: sound, video, block, tty...
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,11 +262,15 @@ fn valid_hex4(s: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn check_id(id: &UsbId) -> Result<()> {
-    if valid_port(&id.port) && valid_hex4(&id.vendor) && valid_hex4(&id.product) {
+fn check_claim(c: &Claim) -> Result<()> {
+    let kind_ok = c
+        .kind
+        .as_ref()
+        .is_none_or(|(v, p)| valid_hex4(v) && valid_hex4(p));
+    if valid_port(&c.port) && kind_ok {
         Ok(())
     } else {
-        Err(Error::Refused(format!("malformed device {id}")))
+        Err(Error::Refused(format!("malformed claim {c}")))
     }
 }
 
@@ -191,21 +302,18 @@ fn device_at(host: &Host, port: &str) -> Option<UsbDevice> {
             Some("fixed") => Removable::Fixed,
             _ => Removable::Unknown,
         },
+        hub: read_trim(&link.join("bDeviceClass")).as_deref() == Some("09"),
         sysfs: fs::canonicalize(&link).unwrap_or(link),
     })
 }
 
-/// Every USB device that is not a hub, sorted by port.
+/// Every USB device, hubs included, sorted by port.
 pub fn list(host: &Host) -> io::Result<Vec<UsbDevice>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(host.sys.join("bus/usb/devices"))? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         if !valid_port(&name) {
             continue; // root hubs (usbN) and interfaces (3-7:1.0)
-        }
-        let link = host.sys.join("bus/usb/devices").join(&name);
-        if read_trim(&link.join("bDeviceClass")).as_deref() == Some("09") {
-            continue;
         }
         if let Some(d) = device_at(host, &name) {
             out.push(d);
@@ -215,29 +323,98 @@ pub fn list(host: &Host) -> io::Result<Vec<UsbDevice>> {
     Ok(out)
 }
 
-/// Resolves a request against the live devices: the port must hold a device of that kind, on a
-/// removable port (or an unknown one root allows).
-pub fn resolve(host: &Host, id: &UsbId) -> Result<UsbDevice> {
-    check_id(id)?;
-    let dev = device_at(host, &id.port)
-        .ok_or_else(|| Error::Refused(format!("no device at {}", id.port)))?;
-    if dev.id != *id {
-        return Err(Error::Refused(format!(
-            "{} holds {}:{}, not {}:{}",
-            id.port, dev.id.vendor, dev.id.product, id.vendor, id.product
-        )));
-    }
-    match dev.removable {
-        Removable::Removable => {}
-        Removable::Unknown if host.allow_ports.contains(&id.port) => {}
-        Removable::Unknown => {
-            return Err(Error::Refused(format!(
-                "{id}: the firmware does not say whether its port is removable"
-            )))
+/// The port's own directory under its hub (`.../usb3-port7`, `.../3-1-port2`), present with or
+/// without a device on it.
+fn port_dir(host: &Host, port: &str) -> Option<PathBuf> {
+    let (parent, n) = match port.rsplit_once('.') {
+        Some((parent, n)) => (parent.to_string(), n),
+        None => {
+            let (bus, n) = port.split_once('-')?;
+            (format!("usb{bus}"), n)
         }
-        Removable::Fixed => return Err(Error::Refused(format!("{id} is built in"))),
+    };
+    let hub = host.sys.join("bus/usb/devices").join(&parent);
+    let iface = match parent.strip_prefix("usb") {
+        Some(bus) => format!("{bus}-0:1.0"),
+        None => format!("{parent}:1.0"),
+    };
+    let dir = hub.join(iface).join(format!("{parent}-port{n}"));
+    dir.exists().then_some(dir)
+}
+
+/// The port a port shares its connector with: a USB 3 connector is a USB 2 port and a USB 3 port,
+/// on two buses (`usb3-port6` and `usb4-port2`), and what is plugged there shows up on either.
+pub fn peer_port(host: &Host, port: &str) -> Option<String> {
+    let peer = fs::canonicalize(port_dir(host, port)?.join("peer")).ok()?;
+    let name = peer.file_name()?.to_str()?;
+    let (parent, n) = name.rsplit_once("-port")?;
+    let p = match parent.strip_prefix("usb") {
+        Some(bus) => format!("{bus}-{n}"),
+        None => format!("{parent}.{n}"),
+    };
+    valid_port(&p).then_some(p)
+}
+
+/// A claim and what else it means: a port claim holds its connector, so its peer port too.
+pub fn with_peer(host: &Host, c: &Claim) -> Vec<Claim> {
+    let mut out = vec![c.clone()];
+    if c.kind.is_none() {
+        if let Some(p) = peer_port(host, &c.port) {
+            out.push(Claim {
+                port: p,
+                kind: None,
+            });
+        }
     }
-    Ok(dev)
+    out
+}
+
+/// `claims` with their peers, once each.
+pub fn with_peers(host: &Host, claims: &[Claim]) -> Vec<Claim> {
+    let mut out: Vec<Claim> = Vec::new();
+    for c in claims.iter().flat_map(|c| with_peer(host, c)) {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Whether a claim may be taken: below a removable device (an external hub), or itself a
+/// removable device or a hot-plug port; an unknown one only if root's policy allows it.
+pub fn resolve_claim(host: &Host, c: &Claim) -> Result<()> {
+    check_claim(c)?;
+    let here = device_at(host, &c.port);
+    // a device claim may name a device not plugged in now (another may be on its port): what is
+    // judged then is the port, as for a port claim
+    if here.is_none() && port_dir(host, &c.port).is_none() {
+        return Err(Error::Refused(format!("no port {}", c.port)));
+    }
+    // inside an external hub: everything below it can be plugged and unplugged
+    let mut up = c.port.as_str();
+    while let Some((parent, _)) = up.rsplit_once('.') {
+        if device_at(host, parent).is_some_and(|d| d.removable == Removable::Removable) {
+            return Ok(());
+        }
+        up = parent;
+    }
+    let allowed = || host.allow_ports.contains(&c.port);
+    match here.map(|d| d.removable) {
+        Some(Removable::Removable) => return Ok(()),
+        Some(Removable::Fixed) => return Err(Error::Refused(format!("{c} is built in"))),
+        _ => {}
+    }
+    let connect = port_dir(host, &c.port).and_then(|d| read_trim(&d.join("connect_type")));
+    match connect.as_deref() {
+        Some("hotplug") => Ok(()),
+        Some("hardwired") | Some("not used") => {
+            Err(Error::Refused(format!("{c}: a built-in port")))
+        }
+        _ if allowed() => Ok(()),
+        _ => Err(Error::Refused(format!(
+            "{c}: the firmware does not say whether its port is removable"
+        ))),
+    }
 }
 
 fn parse_uevent(p: &Path) -> BTreeMap<String, String> {
@@ -286,7 +463,8 @@ fn kind_of(name: &str) -> Option<NodeKind> {
     }
 }
 
-/// Every device node of a USB device: its usbfs node and those of its interfaces.
+/// Every device node of a USB device and of whatever is plugged into it (a hub's subtree): usbfs
+/// nodes, and every node of every subsystem below them.
 pub fn nodes(host: &Host, dev: &UsbDevice) -> io::Result<Vec<Node>> {
     let mut out = Vec::new();
     if let Some(n) = node_from(host, &dev.sysfs, NodeKind::Usbfs) {
@@ -300,18 +478,30 @@ pub fn nodes(host: &Host, dev: &UsbDevice) -> io::Result<Vec<Node>> {
                 continue; // symlinks (subsystem, driver, port...) lead out of the device
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            // a hub's child devices are groups of their own
-            if valid_port(&name) {
-                continue;
+            let kind = if valid_port(&name) {
+                Some(NodeKind::Usbfs) // a device plugged into a hub
+            } else {
+                kind_of(&name)
+            };
+            if entry.path().join("dev").exists() {
+                out.extend(node_from(
+                    host,
+                    &entry.path(),
+                    kind.unwrap_or(NodeKind::Other),
+                ));
             }
-            match kind_of(&name) {
-                Some(kind) => out.extend(node_from(host, &entry.path(), kind)),
-                None => stack.push(entry.path()),
-            }
+            stack.push(entry.path());
         }
     }
     out.sort();
+    out.dedup();
     Ok(out)
+}
+
+/// The devices of a claim that are there now: the claimed device (or whatever is on a claimed
+/// port), the root of the claimed subtree.
+pub fn present(host: &Host, c: &Claim) -> Option<UsbDevice> {
+    device_at(host, &c.port).filter(|d| c.matches(d))
 }
 
 /// udev's view of a node: its properties and current tags.
@@ -439,7 +629,9 @@ pub fn judge_isolated(
     rec: &UdevRecord,
     seat: &str,
     foreign_holders: &[u32],
+    owners: impl Into<Owners>,
 ) -> Vec<String> {
+    let owner = expected_owner(rec, owners.into());
     let p = node.path.display();
     let mut v = Vec::new();
     if !st.char_device || st.rdev != (node.major, node.minor) {
@@ -448,9 +640,9 @@ pub fn judge_isolated(
             node.major, node.minor
         ));
     }
-    if st.uid != 0 || st.gid != 0 {
+    if st.uid != owner || st.gid != 0 {
         v.push(format!(
-            "{p}: owned by {}:{}, not root:root",
+            "{p}: owned by {}:{}, not {owner}:0",
             st.uid, st.gid
         ));
     }
@@ -474,6 +666,19 @@ pub fn judge_isolated(
     v
 }
 
+/// Who must own a node: what systemd grants a seat's user is the seat user's (root's while nobody
+/// is logged in), a shared sound card the broker's, anything else root's.
+fn expected_owner(rec: &UdevRecord, owners: Owners) -> u32 {
+    let marked = |k: &str| rec.props.get(k).map(String::as_str) == Some("1");
+    if marked(BROKER_NODE) {
+        owners.sound.unwrap_or(0)
+    } else if marked(USER_NODE) {
+        owners.user.unwrap_or(0)
+    } else {
+        0
+    }
+}
+
 /// The release postcondition: the node is no longer assigned to `seat`.
 pub fn judge_released(node: &Node, rec: &UdevRecord, seat: &str) -> Vec<String> {
     match rec.props.get("ID_SEAT") {
@@ -482,47 +687,80 @@ pub fn judge_released(node: &Node, rec: &UdevRecord, seat: &str) -> Vec<String> 
     }
 }
 
-/// The udev rules isolating `devices` for `seat`. They match the port and the kind of device, so
-/// they keep applying across re-enumerations and never to another device plugged in that port.
-pub fn rules(seat: &str, devices: &[UsbId]) -> Result<String> {
+/// The udev property marking a node the seat's user owns (systemd tagged it `uaccess`).
+pub const USER_NODE: &str = "HYPRSEAT_USER_NODE";
+
+/// The udev property marking a shared sound card's node, the audio broker's.
+pub const BROKER_NODE: &str = "HYPRSEAT_BROKER_NODE";
+
+/// The udev rules isolating `claims` for `seat`: every node of every subsystem in a claimed subtree
+/// leaves seat0 and becomes root's, 0600; with `user`, those systemd would grant a seat's user
+/// (`uaccess`) become theirs. They match by port (and the kind of device on it), so they keep
+/// applying across re-enumerations and never to another device plugged into a device claim's port.
+pub fn rules(seat: &str, claims: &[Claim], owners: impl Into<Owners>) -> Result<String> {
+    let owners = owners.into();
     if !valid_seat(seat) {
         return Err(Error::Refused(format!("bad seat name {seat:?}")));
     }
     let tail = format!(
         "ENV{{ID_SEAT}}=\"{seat}\", TAG-=\"seat\", TAG-=\"seat0\", TAG-=\"uaccess\", TAG-=\"master-of-seat\", \
-         TAG-=\"power-switch\", OWNER:=\"root\", GROUP:=\"root\", MODE:=\"0600\""
+         TAG-=\"power-switch\", ENV{{UDISKS_IGNORE}}=\"1\", OWNER:=\"root\", GROUP:=\"root\", \
+         MODE:=\"0600\""
     );
     let mut out =
-        format!("# hyprseat: input isolated for {seat}. Written and removed by hyprseatd.\n");
-    for id in devices {
-        check_id(id)?;
-        let (p, v, pr) = (&id.port, &id.vendor, &id.product);
-        let parent =
-            format!("KERNELS==\"{p}\", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{pr}\"");
-        out += &format!("SUBSYSTEM==\"usb\", ENV{{DEVTYPE}}==\"usb_device\", KERNEL==\"{p}\", ATTR{{idVendor}}==\"{v}\", ATTR{{idProduct}}==\"{pr}\", {tail}\n");
-        out += &format!("SUBSYSTEM==\"input\", {parent}, {tail}\n");
-        out += &format!("SUBSYSTEM==\"hidraw\", {parent}, {tail}\n");
+        format!("# hyprseat: devices isolated for {seat}. Written and removed by hyprseatd.\n");
+    for c in claims {
+        check_claim(c)?;
+        let mut parent = format!("KERNELS==\"{}\"", c.port);
+        if let Some((v, p)) = &c.kind {
+            parent += &format!(", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{p}\"");
+        }
+        // the first OWNER:= wins: the broker's sound cards, then the user's nodes, then root's
+        if let Some(uid) = owners.sound {
+            out += &format!(
+                "ACTION!=\"remove\", {parent}, SUBSYSTEM==\"sound\", TAG==\"uaccess\", ENV{{{BROKER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
+            );
+        }
+        if let Some(uid) = owners.user {
+            out += &format!(
+                "ACTION!=\"remove\", {parent}, TAG==\"uaccess\", ENV{{{USER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
+            );
+        }
+        out += &format!("ACTION!=\"remove\", {parent}, {tail}\n");
     }
     Ok(out)
 }
 
-/// The devices named by a rules file we wrote, from its `usb` lines.
-pub fn parse_rules(text: &str) -> Vec<UsbId> {
+/// The claims of a rules file we wrote (and of the M2 format, one device per `usb` line).
+pub fn parse_rules(text: &str) -> Vec<Claim> {
     let field = |line: &str, key: &str| -> Option<String> {
         let start = line.find(key)? + key.len();
         let rest = &line[start..];
         Some(rest[..rest.find('"')?].to_string())
     };
-    let mut out: Vec<UsbId> = text
+    let mut out: Vec<Claim> = text
         .lines()
-        .filter(|l| l.starts_with("SUBSYSTEM==\"usb\""))
         .filter_map(|l| {
-            let id = UsbId {
-                port: field(l, "KERNEL==\"")?,
-                vendor: field(l, "ATTR{idVendor}==\"")?,
-                product: field(l, "ATTR{idProduct}==\"")?,
+            let (port, v, p) = if l.starts_with("SUBSYSTEM==\"usb\"") {
+                (
+                    field(l, "KERNEL==\"")?,
+                    field(l, "ATTR{idVendor}==\""),
+                    field(l, "ATTR{idProduct}==\""),
+                )
+            } else if l.contains("KERNELS==\"") && l.contains("ENV{ID_SEAT}") {
+                (
+                    field(l, "KERNELS==\"")?,
+                    field(l, "ATTRS{idVendor}==\""),
+                    field(l, "ATTRS{idProduct}==\""),
+                )
+            } else {
+                return None;
             };
-            check_id(&id).ok().map(|_| id)
+            let c = Claim {
+                port,
+                kind: v.zip(p),
+            };
+            check_claim(&c).ok().map(|_| c)
         })
         .collect();
     out.sort();
@@ -532,7 +770,7 @@ pub fn parse_rules(text: &str) -> Vec<UsbId> {
 
 /// Seats with isolated input, as the rules files in place say: what a daemon that just started
 /// has to release unless it runs them.
-pub fn isolated_seats(host: &Host) -> io::Result<BTreeMap<String, Vec<UsbId>>> {
+pub fn isolated_seats(host: &Host) -> io::Result<BTreeMap<String, Vec<Claim>>> {
     let mut out = BTreeMap::new();
     let entries = match fs::read_dir(&host.rules_dir) {
         Ok(e) => e,
@@ -589,16 +827,16 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// A software unplug and replug of the port holding `id`: the device is removed and enumerates
+/// A software unplug and replug of the claim's port: the device there is removed and enumerates
 /// again. Returns once it is back and udev has processed its events.
-pub fn replug(host: &Host, id: &UsbId) -> Result<()> {
-    check_id(id)?;
-    let port = fs::canonicalize(host.sys.join("bus/usb/devices").join(&id.port).join("port"))?;
-    let present = || device_at(host, &id.port).is_some_and(|d| d.id == *id);
+pub fn replug(host: &Host, c: &Claim) -> Result<()> {
+    check_claim(c)?;
+    let port = fs::canonicalize(host.sys.join("bus/usb/devices").join(&c.port).join("port"))?;
+    let present = || present(host, c).is_some();
 
     // a port left disabled is a dead device until someone replugs it: should we die in between,
     // the next start finds this and enables the port again (enable_pending_ports)
-    let pending = pending_path(host, &id.port);
+    let pending = pending_path(host, &c.port);
     let rel = port
         .strip_prefix(&host.sys)
         .map_err(|_| Error::Refused(format!("{}: port outside sysfs", port.display())))?;
@@ -607,12 +845,12 @@ pub fn replug(host: &Host, id: &UsbId) -> Result<()> {
     if !wait_until(Duration::from_secs(5), || !present()) {
         let _ = fs::write(port.join("disable"), "0");
         let _ = fs::remove_file(&pending);
-        return Err(Error::Timeout(format!("{id} did not go away")));
+        return Err(Error::Timeout(format!("{c} did not go away")));
     }
     fs::write(port.join("disable"), "0")?;
     let _ = fs::remove_file(&pending);
     if !wait_until(Duration::from_secs(10), present) {
-        return Err(Error::Timeout(format!("{id} did not come back")));
+        return Err(Error::Timeout(format!("{c} did not come back")));
     }
     udevadm(host, &["settle", "--timeout=10"])
 }
@@ -683,7 +921,9 @@ pub fn check_isolated(
     dev: &UsbDevice,
     seat: &str,
     allowed: &[u32],
+    owners: impl Into<Owners>,
 ) -> Result<Vec<String>> {
+    let owners = owners.into();
     let nodes = nodes(host, dev)?;
     if nodes.is_empty() {
         return Ok(vec![format!("{}: no device nodes", dev.id)]);
@@ -695,19 +935,26 @@ pub fn check_isolated(
     let held = holders(host, &ids.iter().flatten().copied().collect());
     let mut v = Vec::new();
     for (n, id) in nodes.iter().zip(&ids) {
+        let rec = udev_record(host, n);
+        // a node may already be open by its owner (the seat user's PipeWire, the broker, take a
+        // new sound card at once): that is where it was meant to go
+        let owner = expected_owner(&rec, owners);
+        let theirs = |pid: u32| {
+            owner != 0
+                && fs::metadata(host.proc_.join(pid.to_string()))
+                    .ok()
+                    .map(|m| m.uid())
+                    == Some(owner)
+        };
         let foreign: Vec<u32> = held
             .iter()
-            .filter(|(pid, held)| !allowed.contains(pid) && id.is_some_and(|id| held.contains(&id)))
+            .filter(|(pid, held)| {
+                !allowed.contains(pid) && !theirs(**pid) && id.is_some_and(|id| held.contains(&id))
+            })
             .map(|(pid, _)| *pid)
             .collect();
         match node_state(n) {
-            Ok(st) => v.extend(judge_isolated(
-                n,
-                &st,
-                &udev_record(host, n),
-                seat,
-                &foreign,
-            )),
+            Ok(st) => v.extend(judge_isolated(n, &st, &rec, seat, &foreign, owners)),
             Err(e) => v.push(format!("{}: {e}", n.path.display())),
         }
     }
@@ -721,48 +968,58 @@ pub fn check_released(host: &Host, dev: &UsbDevice, seat: &str) -> Result<Vec<St
         .collect())
 }
 
-/// Isolates `ids` for `seat`. All or nothing: on any failure the devices are released again.
-pub fn isolate(host: &Host, seat: &str, ids: &[UsbId]) -> Result<Vec<UsbDevice>> {
-    let text = rules(seat, ids)?;
-    for id in ids {
-        resolve(host, id)?;
+/// Isolates `claims` for `seat` (`user` owns what systemd would grant them). All or nothing: on
+/// any failure the devices are released again. Claims with nothing on them now apply when
+/// something is plugged in.
+pub fn isolate(host: &Host, seat: &str, claims: &[Claim], user: Option<u32>) -> Result<()> {
+    let claims = &with_peers(host, claims);
+    let text = rules(seat, claims, Owners::of(host, seat, user))?;
+    for c in claims {
+        resolve_claim(host, c)?;
     }
     if rules_path(host, seat).exists() {
-        return Err(Error::Refused(format!("{seat} already has isolated input")));
+        return Err(Error::Refused(format!(
+            "{seat} already has isolated devices"
+        )));
     }
     let result = (|| {
         write_rules(host, seat, &text)?;
-        let mut devs = Vec::new();
-        for id in ids {
-            replug(host, id)?;
-            devs.push(resolve(host, id)?);
+        for c in claims {
+            take_over(host, seat, c, user)?;
         }
-        let mut v = Vec::new();
-        for d in &devs {
-            v.extend(check_isolated(host, d, seat, &[])?);
-        }
-        if v.is_empty() {
-            Ok(devs)
-        } else {
-            Err(Error::Verify(v))
-        }
+        Ok(())
     })();
     if result.is_err() {
-        let _ = release(host, seat, ids);
+        let _ = release(host, seat, claims);
     }
     result
 }
 
-/// Gives `ids` back to seat0: removes the seat's rules and unplugs their ports again. Tries every
-/// device even after a failure; idempotent. Only ports holding that same kind of device are
-/// touched; a device that is gone needs nothing.
-pub fn release(host: &Host, seat: &str, ids: &[UsbId]) -> Result<()> {
+/// Replugs what is on a claim into rules already in place, and checks it came back isolated.
+fn take_over(host: &Host, seat: &str, c: &Claim, user: Option<u32>) -> Result<()> {
+    if present(host, c).is_none() {
+        return Ok(());
+    }
+    replug(host, c)?;
+    let dev = present(host, c).ok_or_else(|| Error::Timeout(format!("{c} is gone")))?;
+    let v = check_isolated(host, &dev, seat, &[], Owners::of(host, seat, user))?;
+    if v.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Verify(v))
+    }
+}
+
+/// Gives `claims` back to seat0: removes the seat's rules and unplugs their ports again. Tries
+/// every claim even after a failure; idempotent. A claim with nothing on it needs nothing.
+pub fn release(host: &Host, seat: &str, claims: &[Claim]) -> Result<()> {
     if !valid_seat(seat) {
         return Err(Error::Refused(format!("bad seat name {seat:?}")));
     }
-    for id in ids {
-        check_id(id)?;
+    for c in claims {
+        check_claim(c)?;
     }
+    let claims = &with_peers(host, claims);
     match fs::remove_file(rules_path(host, seat)) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -771,17 +1028,8 @@ pub fn release(host: &Host, seat: &str, ids: &[UsbId]) -> Result<()> {
     udevadm(host, &["control", "--reload"])?;
     let mut first_err = None;
     let mut v = Vec::new();
-    for id in ids {
-        if device_at(host, &id.port).is_none_or(|d| d.id != *id) {
-            continue;
-        }
-        let r = replug(host, id).and_then(|_| {
-            let dev =
-                device_at(host, &id.port).ok_or_else(|| Error::Timeout(format!("{id} is gone")))?;
-            v.extend(check_released(host, &dev, seat)?);
-            Ok(())
-        });
-        if let Err(e) = r {
+    for c in claims {
+        if let Err(e) = hand_back(host, seat, c, &mut v) {
             first_err.get_or_insert(e);
         }
     }
@@ -792,40 +1040,53 @@ pub fn release(host: &Host, seat: &str, ids: &[UsbId]) -> Result<()> {
     }
 }
 
-/// Adds `id` to a seat that already has isolated input: `all` (which includes it) becomes the
-/// seat's rules, and the device is replugged into them. On failure it goes back to seat0.
-pub fn take(host: &Host, seat: &str, all: &[UsbId], id: &UsbId) -> Result<UsbDevice> {
-    resolve(host, id)?;
-    let text = rules(seat, all)?;
-    let result = (|| {
-        write_rules(host, seat, &text)?;
-        replug(host, id)?;
-        let dev = resolve(host, id)?;
-        let v = check_isolated(host, &dev, seat, &[])?;
-        if v.is_empty() {
-            Ok(dev)
-        } else {
-            Err(Error::Verify(v))
-        }
-    })();
+/// Replugs what is on a claim out of rules already gone, collecting what is still the seat's.
+fn hand_back(host: &Host, seat: &str, c: &Claim, v: &mut Vec<String>) -> Result<()> {
+    if present(host, c).is_none() {
+        return Ok(());
+    }
+    replug(host, c)?;
+    let dev = present(host, c).ok_or_else(|| Error::Timeout(format!("{c} is gone")))?;
+    v.extend(check_released(host, &dev, seat)?);
+    Ok(())
+}
+
+/// Adds `c` to a seat that already has isolated devices: `all` (which includes it) becomes the
+/// seat's rules, and what is on it is replugged into them. On failure it goes back to seat0.
+pub fn take(host: &Host, seat: &str, all: &[Claim], c: &Claim, user: Option<u32>) -> Result<()> {
+    resolve_claim(host, c)?;
+    let text = rules(seat, &with_peers(host, all), Owners::of(host, seat, user))?;
+    let result = write_rules(host, seat, &text).and_then(|()| {
+        with_peer(host, c)
+            .iter()
+            .try_for_each(|c| take_over(host, seat, c, user))
+    });
     if result.is_err() {
-        let rest: Vec<UsbId> = all.iter().filter(|d| *d != id).cloned().collect();
-        let _ = give_back(host, seat, &rest, id);
+        let rest: Vec<Claim> = all.iter().filter(|d| *d != c).cloned().collect();
+        let _ = give_back(host, seat, &rest, c, user);
     }
     result
 }
 
-/// Takes `id` off a seat whose other devices stay isolated (`rest`): the rules lose it, and the
-/// device is replugged back to seat0. A device that is gone needs only the rules.
-pub fn give_back(host: &Host, seat: &str, rest: &[UsbId], id: &UsbId) -> Result<()> {
-    check_id(id)?;
-    write_rules(host, seat, &rules(seat, rest)?)?;
-    if device_at(host, &id.port).is_none_or(|d| d.id != *id) {
-        return Ok(());
+/// Takes `c` off a seat whose other claims stay isolated (`rest`): the rules lose it, and what is
+/// on it is replugged back to seat0.
+pub fn give_back(
+    host: &Host,
+    seat: &str,
+    rest: &[Claim],
+    c: &Claim,
+    user: Option<u32>,
+) -> Result<()> {
+    check_claim(c)?;
+    write_rules(
+        host,
+        seat,
+        &rules(seat, &with_peers(host, rest), Owners::of(host, seat, user))?,
+    )?;
+    let mut v = Vec::new();
+    for c in with_peer(host, c) {
+        hand_back(host, seat, &c, &mut v)?;
     }
-    replug(host, id)?;
-    let dev = device_at(host, &id.port).ok_or_else(|| Error::Timeout(format!("{id} is gone")))?;
-    let v = check_released(host, &dev, seat)?;
     if v.is_empty() {
         Ok(())
     } else {
@@ -833,10 +1094,58 @@ pub fn give_back(host: &Host, seat: &str, rest: &[UsbId], id: &UsbId) -> Result<
     }
 }
 
-/// The evdev nodes of `id` udev has isolated for `seat`, as they are now: what the seat's
-/// compositor may have. A device that is gone, or not yet processed by udev, has none.
-pub fn seat_evdev(host: &Host, seat: &str, id: &UsbId) -> Vec<(Node, NodeIdentity)> {
-    let Some(dev) = device_at(host, &id.port).filter(|d| d.id == *id) else {
+/// The seat's user changes (login, logout): the rules give what systemd would grant a seat's user
+/// to `user` (nobody: root). The nodes there now follow at once; descriptors the previous user
+/// still holds are the caller's business (`replug`).
+pub fn set_user(host: &Host, seat: &str, claims: &[Claim], user: Option<u32>) -> Result<()> {
+    let claims = &with_peers(host, claims);
+    write_rules(
+        host,
+        seat,
+        &rules(seat, claims, Owners::of(host, seat, user))?,
+    )?;
+    for c in claims {
+        if let Some(dev) = present(host, c) {
+            let sysfs = dev.sysfs.to_string_lossy().into_owned();
+            udevadm(
+                host,
+                &["trigger", "--action=change", "--parent-match", &sysfs],
+            )?;
+        }
+    }
+    udevadm(host, &["settle", "--timeout=10"])
+}
+
+/// Whether anything of the claim is the seat user's now: a node systemd granted them.
+pub fn has_user_nodes(host: &Host, c: &Claim) -> bool {
+    with_peer(host, c)
+        .iter()
+        .any(|c| has_user_nodes_here(host, c))
+}
+
+fn has_user_nodes_here(host: &Host, c: &Claim) -> bool {
+    present(host, c).is_some_and(|dev| {
+        nodes(host, &dev).unwrap_or_default().iter().any(|n| {
+            udev_record(host, n)
+                .props
+                .get(USER_NODE)
+                .map(String::as_str)
+                == Some("1")
+        })
+    })
+}
+
+/// The evdev nodes of a claim udev has isolated for `seat`, as they are now: what the seat's
+/// compositor may have. Nothing there, or not yet processed by udev: none.
+pub fn seat_evdev(host: &Host, seat: &str, c: &Claim) -> Vec<(Node, NodeIdentity)> {
+    with_peer(host, c)
+        .iter()
+        .flat_map(|c| seat_evdev_here(host, seat, c))
+        .collect()
+}
+
+fn seat_evdev_here(host: &Host, seat: &str, c: &Claim) -> Vec<(Node, NodeIdentity)> {
+    let Some(dev) = present(host, c) else {
         return Vec::new();
     };
     nodes(host, &dev)

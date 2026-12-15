@@ -2,10 +2,15 @@
 //!
 //!   hyprseat [--socket PATH] status
 //!   hyprseat [--socket PATH] devices
-//!   hyprseat [--socket PATH] start <seat> --output <output> --device <port:vendor:product>... [--user <user>]
+//!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
 //!   hyprseat [--socket PATH] stop <seat>
-//!   hyprseat [--socket PATH] assign <port:vendor:product> <seat>
-//!   hyprseat [--socket PATH] unassign <port:vendor:product>
+//!   hyprseat [--socket PATH] assign <claim> <seat>
+//!   hyprseat [--socket PATH] unassign <claim>
+//!   hyprseat [--socket PATH] share <claim> <seat>[:ro]...
+//!   hyprseat [--socket PATH] unshare <claim>
+//!   hyprseat [--socket PATH] media
+//!   hyprseat [--socket PATH] eject <claim>
+//!   hyprseat [--socket PATH] audio [<output> <seat>|seat0|follow]
 //!   hyprseat [--socket PATH] provide
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor
@@ -17,9 +22,32 @@
 //! hands the agent's channel to the daemon. `start` needs one running. The agent is
 //! $HYPRSEAT_AGENT, or /opt/hyprseat/bin/hyprseat-lease-agent.
 //!
-//! `assign` moves a device to a running seat at once, from the admin's own seat or from another
+//! A seat may have several outputs (`--output` once for each): it runs on those of them connected
+//! and takes each of the others as it is connected; it waits, without a picture, only while none
+//! is. An output belongs to one seat at a time.
+//!
+//! A claim is what a seat holds of the USB tree: `<port>:<vendor>:<product>` is that device (a hub:
+//! with everything plugged into it), `<port>` whatever is plugged into that port. `devices` lists
+//! ports with what is on them.
+//!
+//! `assign` moves a claim to a running seat at once, from the admin's own seat or from another
 //! seat, even while someone uses it; `unassign` gives it back to the admin's own seat. A device
 //! of a seat that is replugged on the same port (or comes back after a resume) stays the seat's.
+//!
+//! `share` gives a claim to the seats named, together (`seat0`: your own session; `:ro`: they may
+//! only read its storage), and to nobody else: its storage mounted for each, its sound card's
+//! headphones and microphone in each one's own audio, its webcam (or anything else a seat's user
+//! would get) open to each; never its input. `unshare` gives it back to you. A seat's storage,
+//! and a share's, is mounted by the daemon and shows up for each of its users in
+//! /run/media/<user>/<label>, their own files there. `media` lists what is mounted (yours only,
+//! unless you are an admin); `eject` closes your side of a claim's storage, and says when nobody
+//! uses it any more and it can be unplugged.
+//!
+//! `audio` lists where each output's audio goes (a seat, `seat0`: the admins' own sessions,
+//! `nobody`: its seat shows the login screen). By default it follows its monitor: the seat that
+//! holds it, else the admins. `audio <output> <seat>` detaches it to that seat (`seat0`: to the
+//! admins) until the seat ends, `audio <output> follow` lets it follow its monitor again. Audio
+//! detached to a seat nobody is logged in to goes to the admins meanwhile.
 //!
 //! `recover` releases input no seat holds (a daemon died) and enables ports a replug left disabled.
 //! `doctor` reports what a seat needs and what is missing, and changes nothing.
@@ -63,9 +91,9 @@ fn call_on(sock: &OwnedFd, op: Op) -> Result<Response, String> {
     }
 }
 
-/// Starts the lease agent for `output`, detached from us, with one end of a fresh channel; returns
+/// Starts the lease agent for `outputs`, detached from us, with one end of a fresh channel; returns
 /// the other end, for the daemon.
-fn spawn_agent(output: &str, seat: &str) -> Result<OwnedFd, String> {
+fn spawn_agent(outputs: &[String], seat: &str) -> Result<OwnedFd, String> {
     let agent = std::env::var_os("HYPRSEAT_AGENT")
         .map(PathBuf::from)
         .unwrap_or_else(|| "/opt/hyprseat/bin/hyprseat-lease-agent".into());
@@ -82,7 +110,7 @@ fn spawn_agent(output: &str, seat: &str) -> Result<OwnedFd, String> {
         None => (Stdio::null(), Stdio::null()),
     };
     let mut cmd = Command::new(&agent);
-    cmd.arg(output)
+    cmd.args(outputs)
         .env("HYPRSEAT_AGENT_FD", child_fd.to_string())
         .stdin(Stdio::null())
         .stdout(out)
@@ -155,11 +183,11 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
         }
         let resp = match serde_json::from_slice::<ProviderRequest>(&d.data) {
             Err(e) => Err(format!("bad request: {e}")),
-            Ok(r) if !seat::valid_output(&r.lease) || seat::seat_id(&r.seat).is_none() => {
-                Err("bad output or seat name".into())
+            Ok(r) if seat::check_outputs(&r.lease).is_err() || seat::seat_id(&r.seat).is_none() => {
+                Err("bad outputs or seat name".into())
             }
             Ok(r) => {
-                eprintln!("hyprseat: leasing {} for {}", r.lease, r.seat);
+                eprintln!("hyprseat: leasing {} for {}", r.lease.join(","), r.seat);
                 spawn_agent(&r.lease, &r.seat)
             }
         };
@@ -346,7 +374,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | provide | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject <device> | audio [<output> <seat>|seat0|follow] | provide | recover | doctor | policy [add|remove <role> <name>]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -359,7 +387,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     "{}\t{}\t{}\tuser {}\t{}",
                     s.seat,
                     s.state,
-                    s.output,
+                    s.outputs.join(","),
                     s.user,
                     s.devices.join(" ")
                 );
@@ -367,30 +395,40 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         "devices" => {
             for d in call(&socket, Op::Devices)?.devices.unwrap_or_default() {
-                let seat = d.seat.map(|s| format!("seat {s}")).unwrap_or_default();
+                let seat = match (d.seat, d.shared.is_empty()) {
+                    (Some(s), _) => format!("seat {s}"),
+                    (None, false) => format!("shared {}", d.shared.join(",")),
+                    (None, true) => String::new(),
+                };
                 let sel = if d.selectable { "selectable" } else { "-" };
-                println!("{}\t{}\t{}\t{}\t{}", d.id, d.removable, sel, seat, d.name);
+                let hub = if d.hub { "hub" } else { "-" };
+                println!(
+                    "{}\t{}\t{}\t{hub}\t{}\t{}",
+                    d.id, d.removable, sel, seat, d.name
+                );
             }
         }
         "start" => {
             let seat = args.next().ok_or("start needs a seat name")?;
-            let (mut user, mut output, mut devices) = (None, None, Vec::new());
+            let (mut user, mut outputs, mut devices) = (None, Vec::new(), Vec::new());
             while let Some(a) = args.next() {
                 let v = args.next().ok_or(format!("{a} needs a value"))?;
                 match a.as_str() {
                     "--user" => user = Some(v),
-                    "--output" => output = Some(v),
+                    "--output" => outputs.push(v),
                     "--device" => devices.push(v),
                     _ => return Err(format!("unknown argument {a}")),
                 }
             }
-            let output = output.ok_or("--output is required")?;
+            if outputs.is_empty() {
+                return Err("--output is required".into());
+            }
             call(
                 &socket,
                 Op::Start {
                     seat: seat.clone(),
                     user,
-                    output,
+                    outputs,
                     devices,
                 },
             )?;
@@ -417,6 +455,70 @@ fn run(args: Vec<String>) -> Result<(), String> {
             match seat {
                 Some(s) => println!("{device} assigned to seat {s}"),
                 None => println!("{device} is yours again"),
+            }
+        }
+        "share" | "unshare" => {
+            let device = args.next().ok_or(format!("{cmd} needs a device"))?;
+            let with: Vec<String> = args.by_ref().collect();
+            if cmd == "share" && with.is_empty() {
+                return Err("share needs at least one seat (seat0: your own session)".into());
+            }
+            if cmd == "unshare" && !with.is_empty() {
+                return Err("unshare takes a device only".into());
+            }
+            call(
+                &socket,
+                Op::Share {
+                    device: device.clone(),
+                    with: with.clone(),
+                },
+            )?;
+            if with.is_empty() {
+                println!("{device} is yours again");
+            } else {
+                println!("{device} shared with {}", with.join(", "));
+            }
+        }
+        "media" => {
+            for m in call(&socket, Op::Media)?.media.unwrap_or_default() {
+                println!("{}	{}	{}	{}", m.device, m.dev, m.fstype, m.label);
+                for d in m.doors {
+                    let ro = if d.readonly { "\tread-only" } else { "" };
+                    println!("\t{}\t{}{ro}", d.user, d.path);
+                }
+            }
+        }
+        "eject" => {
+            let device = args.next().ok_or("eject needs a device")?;
+            let unplug = call(
+                &socket,
+                Op::Eject {
+                    device: device.clone(),
+                },
+            )?
+            .unplug
+            .unwrap_or_default();
+            if unplug.is_empty() {
+                println!("{device} closed for you; others still use it");
+            } else {
+                println!("{device} closed: nobody uses it, it can be unplugged");
+            }
+        }
+        "audio" => {
+            let output = args.next();
+            let to = match (&output, args.next()) {
+                (None, _) => None,
+                (Some(_), None) => {
+                    return Err("audio <output> needs <seat>, seat0 or follow".into())
+                }
+                (Some(_), Some(t)) => (t != "follow").then_some(t),
+            };
+            let audio = call(&socket, Op::Audio { output, to })?
+                .audio
+                .unwrap_or_default();
+            for a in audio {
+                let how = if a.detached { "\tdetached" } else { "" };
+                println!("{}\t{}\t{}{how}", a.output, a.to, a.node);
             }
         }
         "provide" => provide(&socket)?,

@@ -1,0 +1,790 @@
+//! The audio broker (docs/design/m4.md): a PipeWire of the system user `hyprseat-audio` that owns the
+//! HDMI audio of discrete GPUs, and the bridges that bring the sinks a session is given into that
+//! session's own PipeWire.
+//!
+//! The broker's sockets live in its runtime directory (0700): nothing but the broker reaches it. A
+//! bridge is a PipeWire client process running as the broker, connected to the user's PipeWire
+//! (which the broker may reach through an ACL while the user is on a seat); its pulse tunnels each
+//! send to one node of the broker, named in its config. hyprseatd keeps every process running.
+
+use crate::input::Host;
+use crate::seat::User;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// The broker's settings.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Its system user.
+    pub user: String,
+    /// Its configuration: `pipewire.conf`, `pipewire-pulse.conf` (with their `.conf.d`), and
+    /// `wireplumber/` (WirePlumber's, as an XDG config home).
+    pub config_dir: PathBuf,
+    /// Its runtime directory (sockets, bridge configs): created 0700, the broker's.
+    pub run_dir: PathBuf,
+    /// Where the users' runtime directories are (`/run/user`).
+    pub user_runtime: PathBuf,
+    pub pipewire: PathBuf,
+    pub wireplumber: PathBuf,
+    pub pw_dump: PathBuf,
+    pub setfacl: PathBuf,
+    /// Whether it takes the HDMI cards (not in tests, which must leave the desktop's audio alone).
+    pub take_cards: bool,
+    /// Outputs whose audio is a node named here rather than found through the monitors (an output
+    /// two twin monitors confuse, or a test's null sink).
+    pub outputs: BTreeMap<String, String>,
+    /// Ports whose shared audio is the nodes named here rather than their sound cards' (tests).
+    pub devices: BTreeMap<String, Vec<String>>,
+}
+
+/// A node of the broker brought into a user's PipeWire: a sink (played into) or a source (a
+/// microphone, recorded from).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub node: String,
+    pub description: String,
+    pub source: bool,
+}
+
+impl Endpoint {
+    pub fn sink(node: impl Into<String>, description: impl Into<String>) -> Endpoint {
+        Endpoint {
+            node: node.into(),
+            description: description.into(),
+            source: false,
+        }
+    }
+}
+
+impl Config {
+    pub fn system(user: &str) -> Self {
+        Config {
+            user: user.into(),
+            config_dir: "/opt/hyprseat/share/hyprseat/audio".into(),
+            run_dir: "/run/hyprseat-audio".into(),
+            user_runtime: "/run/user".into(),
+            pipewire: "/usr/bin/pipewire".into(),
+            wireplumber: "/usr/bin/wireplumber".into(),
+            pw_dump: "/usr/bin/pw-dump".into(),
+            setfacl: "/usr/bin/setfacl".into(),
+            take_cards: true,
+            outputs: BTreeMap::new(),
+            devices: BTreeMap::new(),
+        }
+    }
+}
+
+/// A process kept running until stopped: restarted when it exits, a little later each time it
+/// exits soon after starting.
+struct Kept {
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Kept {
+    fn start(name: String, make: impl Fn() -> io::Result<Command> + Send + 'static) -> Kept {
+        let stop = Arc::new(AtomicBool::new(false));
+        let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+        let (s, c) = (Arc::clone(&stop), Arc::clone(&child));
+        let thread = thread::spawn(move || {
+            let mut backoff = Duration::from_millis(200);
+            while !s.load(Ordering::SeqCst) {
+                let started = Instant::now();
+                match make().and_then(|mut c| c.spawn()) {
+                    Ok(ch) => *c.lock().unwrap() = Some(ch),
+                    Err(e) => eprintln!("hyprseatd: audio: {name}: {e}"),
+                }
+                // wait for it without holding the lock for long; told to stop, it ends it (a child
+                // spawned while `stop` ran is ended too, never left behind)
+                loop {
+                    if s.load(Ordering::SeqCst) {
+                        if let Some(mut ch) = c.lock().unwrap().take() {
+                            terminate(&mut ch);
+                        }
+                        return;
+                    }
+                    let mut g = c.lock().unwrap();
+                    match g.as_mut().map(|ch| ch.try_wait()) {
+                        Some(Ok(None)) => {}
+                        Some(Ok(Some(st))) => {
+                            eprintln!("hyprseatd: audio: {name} ended ({st})");
+                            *g = None;
+                            break;
+                        }
+                        _ => {
+                            *g = None;
+                            break;
+                        }
+                    }
+                    drop(g);
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if started.elapsed() > Duration::from_secs(30) {
+                    backoff = Duration::from_millis(200);
+                } else {
+                    backoff = (backoff * 2).min(Duration::from_secs(10));
+                }
+                let until = Instant::now() + backoff;
+                while Instant::now() < until && !s.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        });
+        Kept {
+            stop,
+            child,
+            thread: Some(thread),
+        }
+    }
+
+    /// Ends it: its thread ends the child (whatever it was doing) and returns.
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        // the thread could not start (or panicked): nothing is left running all the same
+        if let Some(mut ch) = self.child.lock().unwrap().take() {
+            terminate(&mut ch);
+        }
+    }
+}
+
+/// SIGTERM, then SIGKILL after 3 s; reaped.
+fn terminate(ch: &mut Child) {
+    // SAFETY: signalling our own unreaped child.
+    unsafe { libc::kill(ch.id() as libc::pid_t, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && matches!(ch.try_wait(), Ok(None)) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = ch.kill();
+    let _ = ch.wait();
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A node name as the broker's configs may carry it.
+pub fn valid_node(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
+/// The config of a bridge: a pulse tunnel per endpoint, a sink or a source.
+pub fn bridge_config(pulse: &Path, endpoints: &[Endpoint]) -> String {
+    let mut s = String::from(
+        "# Written by hyprseatd: a seat's bridge, running as the audio broker in the user's PipeWire.\n\
+         context.properties = { support.dbus = false core.daemon = false }\n\
+         context.spa-libs = {\n    audio.convert.* = audioconvert/libspa-audioconvert\n    support.* = support/libspa-support\n}\n\
+         context.modules = [\n    { name = libpipewire-module-protocol-native }\n    { name = libpipewire-module-client-node }\n    { name = libpipewire-module-adapter }\n",
+    );
+    for Endpoint {
+        node,
+        description,
+        source,
+    } in endpoints
+    {
+        let mode = if *source { "source" } else { "sink" };
+        let desc: String = description
+            .chars()
+            .filter(|c| !c.is_control() && *c != '"' && *c != '\\')
+            .collect();
+        s.push_str(&format!(
+            "    {{ name = libpipewire-module-pulse-tunnel\n      args = {{\n        tunnel.mode = {mode}\n        \
+             pulse.server.address = \"unix:{}\"\n        target.object = \"{node}\"\n        \
+             reconnect.interval.ms = 1000\n        \
+             stream.props = {{ node.name = \"hyprseat.{node}\" node.description = \"{desc}\" }}\n      }} }}\n",
+            pulse.display()
+        ));
+    }
+    s.push_str("]\n");
+    s
+}
+
+/// A command run as the broker, in its runtime directory, with its configuration.
+fn command(cfg: &Config, user: &User, bin: &Path) -> Command {
+    let mut c = Command::new(bin);
+    c.env_clear()
+        .env("PATH", "/usr/bin")
+        .env("HOME", &cfg.run_dir)
+        .env("XDG_RUNTIME_DIR", &cfg.run_dir)
+        .env("PIPEWIRE_RUNTIME_DIR", &cfg.run_dir)
+        .env("PIPEWIRE_CONFIG_DIR", &cfg.config_dir)
+        .env("XDG_CONFIG_HOME", &cfg.config_dir)
+        .env("DISABLE_RTKIT", "1")
+        .current_dir(&cfg.run_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        // (with a uid to change to, std drops every supplementary group first)
+        .uid(user.uid)
+        .gid(user.gid);
+    c
+}
+
+fn log(path: &Path) -> Stdio {
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null())
+}
+
+/// The broker, running.
+pub struct Broker {
+    cfg: Config,
+    host: Host,
+    user: User,
+    procs: Mutex<Vec<Kept>>,
+    bridges: Mutex<BTreeMap<String, Bridge>>,
+    /// Held while a bridge changes: two changes of one bridge share its config file.
+    changing: Mutex<()>,
+    /// The HDMI audio of each output, as last seen: an output nobody drives has no ELD, and its
+    /// audio is still where it was.
+    known: Mutex<BTreeMap<String, String>>,
+    /// The HDMI cards it took (PCI addresses).
+    cards: Vec<String>,
+    /// Outputs whose audio was detached from their monitor: to a seat, or `seat0` (the admins).
+    routes: Mutex<BTreeMap<String, String>>,
+    /// The seats with a user logged in: their outputs and the user. Held while their bridges change.
+    seats: Mutex<BTreeMap<String, (Vec<String>, u32)>>,
+}
+
+/// Where an output's audio goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Seat(String),
+    /// The admins' own sessions.
+    Admins,
+    /// Nobody: its seat shows the login screen.
+    Nobody,
+}
+
+/// Where the audio of an output goes: where it was detached to (`route`: a seat while its user is
+/// logged in, else the admins), else to the seat holding its monitor (`holder`) while its user is
+/// logged in, else, when no seat holds it, to the admins.
+pub fn route_of(
+    route: Option<&str>,
+    holder: Option<&str>,
+    logged_in: impl Fn(&str) -> bool,
+) -> Target {
+    match (route, holder) {
+        (Some("seat0"), _) => Target::Admins,
+        (Some(s), _) if logged_in(s) => Target::Seat(s.to_string()),
+        (Some(_), _) => Target::Admins,
+        (None, Some(s)) if logged_in(s) => Target::Seat(s.to_string()),
+        (None, Some(_)) => Target::Nobody,
+        (None, None) => Target::Admins,
+    }
+}
+
+fn sink(output: &str, node: String) -> Endpoint {
+    Endpoint::sink(node, format!("{output} (Hyprseat)"))
+}
+
+struct Bridge {
+    uid: u32,
+    endpoints: Vec<Endpoint>,
+    kept: Kept,
+}
+
+impl std::fmt::Debug for Broker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Broker")
+            .field("user", &self.cfg.user)
+            .field("cards", &self.cards)
+            .finish_non_exhaustive()
+    }
+}
+
+const RULES: &str = "72-hyprseat-audio.rules";
+
+impl Broker {
+    fn pulse(&self) -> PathBuf {
+        self.cfg.run_dir.join("pulse/native")
+    }
+
+    fn base_command(&self, bin: &Path) -> Command {
+        command(&self.cfg, &self.user, bin)
+    }
+
+    fn log(&self, name: &str) -> Stdio {
+        log(&self.cfg.run_dir.join(format!("{name}.log")))
+    }
+
+    /// Starts the broker: takes the HDMI cards, then runs PipeWire, WirePlumber and pipewire-pulse.
+    pub fn start(cfg: Config, host: Host) -> io::Result<Arc<Broker>> {
+        let user = User::by_name(&cfg.user).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("no user {}", cfg.user))
+        })?;
+        if user.uid == 0 {
+            return Err(io::Error::other("the audio broker cannot be root"));
+        }
+        if !cfg.run_dir.exists() {
+            fs::DirBuilder::new().mode(0o700).create(&cfg.run_dir)?;
+        }
+        std::os::unix::fs::chown(&cfg.run_dir, Some(user.uid), Some(user.gid))?;
+        fs::set_permissions(&cfg.run_dir, fs::Permissions::from_mode(0o700))?;
+        let cards: Vec<String> = if cfg.take_cards {
+            crate::audio::hdmi_cards(&host)?
+                .into_iter()
+                .map(|c| c.pci)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let b = Arc::new(Broker {
+            cfg,
+            host,
+            user,
+            procs: Mutex::new(Vec::new()),
+            bridges: Mutex::new(BTreeMap::new()),
+            changing: Mutex::new(()),
+            known: Mutex::new(BTreeMap::new()),
+            cards,
+            routes: Mutex::new(BTreeMap::new()),
+            seats: Mutex::new(BTreeMap::new()),
+        });
+        if !b.cards.is_empty() {
+            b.take_cards()?;
+        }
+        let socket = b.cfg.run_dir.join("pipewire-0");
+        let mut procs = Vec::new();
+        {
+            let me = Arc::clone(&b);
+            procs.push(Kept::start("pipewire".into(), move || {
+                let mut c = me.base_command(&me.cfg.pipewire);
+                c.arg("-c").arg("pipewire.conf").stderr(me.log("pipewire"));
+                Ok(c)
+            }));
+        }
+        // WirePlumber and the pulse server start over until PipeWire's socket is there
+        for (name, bin, conf) in [
+            ("wireplumber", b.cfg.wireplumber.clone(), None),
+            (
+                "pipewire-pulse",
+                b.cfg.pipewire.clone(),
+                Some("pipewire-pulse.conf"),
+            ),
+        ] {
+            let me = Arc::clone(&b);
+            let socket = socket.clone();
+            procs.push(Kept::start(name.into(), move || {
+                let mut c = me.base_command(&bin);
+                match conf {
+                    Some(conf) => c.arg("-c").arg(conf),
+                    None => c.args(["-p", "hyprseat-broker"]),
+                };
+                c.env("PIPEWIRE_REMOTE", &socket).stderr(me.log(name));
+                Ok(c)
+            }));
+        }
+        *b.procs.lock().unwrap() = procs;
+        Ok(b)
+    }
+
+    fn rules_path(&self) -> PathBuf {
+        self.host.rules_dir.join(RULES)
+    }
+
+    /// The broker's HDMI cards: theirs alone, no seat's (no ACL for the active session).
+    fn take_cards(&self) -> io::Result<()> {
+        let mut text = String::from("# Written by hyprseatd: the HDMI audio of discrete GPUs belongs to the audio broker.\n");
+        for pci in &self.cards {
+            if !pci
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b":.".contains(&b))
+            {
+                continue;
+            }
+            text.push_str(&format!(
+                "SUBSYSTEM==\"sound\", KERNELS==\"{pci}\", TAG-=\"uaccess\", TAG-=\"seat\", \
+                 OWNER:=\"{}\", GROUP:=\"root\", MODE:=\"0600\"\n",
+                self.user.uid
+            ));
+        }
+        let path = self.rules_path();
+        let tmp = path.with_extension("new");
+        fs::File::create(&tmp)?.write_all(text.as_bytes())?;
+        fs::rename(&tmp, &path)?;
+        self.retrigger()?;
+        // what logind granted before the rule stays until removed
+        for n in self.card_nodes() {
+            let _ = Command::new(&self.cfg.setfacl).arg("-b").arg(&n).status();
+        }
+        Ok(())
+    }
+
+    fn card_nodes(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in fs::read_dir(self.host.sys.join("class/sound"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(dev) = fs::canonicalize(e.path()) else {
+                continue;
+            };
+            let on_card = self
+                .cards
+                .iter()
+                .any(|p| dev.components().any(|c| c.as_os_str() == p.as_str()));
+            let name = e.file_name().to_string_lossy().into_owned();
+            if on_card && !name.starts_with("card") {
+                out.push(self.host.dev.join("snd").join(name));
+            }
+        }
+        out
+    }
+
+    fn retrigger(&self) -> io::Result<()> {
+        let Some(udevadm) = &self.host.udevadm else {
+            return Ok(());
+        };
+        Command::new(udevadm)
+            .args(["control", "--reload"])
+            .status()?;
+        for pci in &self.cards {
+            let dev = self.host.sys.join("bus/pci/devices").join(pci);
+            Command::new(udevadm)
+                .args([
+                    "trigger",
+                    "--action=change",
+                    "--subsystem-match=sound",
+                    "--parent-match",
+                ])
+                .arg(&dev)
+                .status()?;
+        }
+        Command::new(udevadm)
+            .args(["settle", "--timeout=10"])
+            .status()?;
+        Ok(())
+    }
+
+    /// The outputs with audio in the broker: (output, the broker's node), named ones first.
+    pub fn outputs(&self) -> Vec<(String, String)> {
+        let live: BTreeMap<String, String> = crate::audio::hdmi_outputs(&self.host, |card, pcm| {
+            crate::audio::read_eld(&self.host, card, pcm).ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|o| (o.connector.clone(), o.node()))
+        .collect();
+        let mut known = self.known.lock().unwrap();
+        // what another output shows now is no longer the remembered one's
+        known.retain(|o, n| live.contains_key(o) || !live.values().any(|l| l == n));
+        known.extend(live);
+        let mut out = known.clone();
+        out.extend(self.cfg.outputs.clone());
+        out.into_iter().collect()
+    }
+
+    /// Detaches the audio of `output` from its monitor, to `to` (a seat, `seat0` for the admins), or
+    /// (None) lets it follow its monitor again; the seats' bridges follow at once.
+    pub fn route(&self, output: &str, to: Option<String>) {
+        {
+            let mut r = self.routes.lock().unwrap();
+            match to {
+                Some(t) => r.insert(output.to_string(), t),
+                None => r.remove(output),
+            };
+        }
+        self.sync_seats();
+    }
+
+    /// The outputs whose audio was detached, and where to.
+    pub fn routes(&self) -> BTreeMap<String, String> {
+        self.routes.lock().unwrap().clone()
+    }
+
+    /// Forgets the routes to `seat` (it ended).
+    pub fn unroute_seat(&self, seat: &str) {
+        self.routes.lock().unwrap().retain(|_, t| t != seat);
+    }
+
+    /// Whether `seat` has a user logged in, as the broker knows.
+    pub fn logged_in(&self, seat: &str) -> bool {
+        self.seats.lock().unwrap().contains_key(seat)
+    }
+
+    /// The user of `seat`, on `outputs`, logged in (Some) or out: its bridge follows.
+    pub fn seat_user(&self, seat: &str, outputs: &[String], uid: Option<u32>) {
+        let mut seats = self.seats.lock().unwrap();
+        match uid {
+            Some(u) => seats.insert(seat.to_string(), (outputs.to_vec(), u)),
+            None => seats.remove(seat),
+        };
+        self.bridge_seats(&seats, Some(seat));
+    }
+
+    /// Brings each logged-in seat's bridge up to date: what is routed to it, and its own outputs'
+    /// audio unless detached.
+    pub fn sync_seats(&self) {
+        let seats = self.seats.lock().unwrap();
+        self.bridge_seats(&seats, None);
+    }
+
+    fn bridge_seats(&self, seats: &BTreeMap<String, (Vec<String>, u32)>, only: Option<&str>) {
+        if let Some(s) = only.filter(|s| !seats.contains_key(*s)) {
+            self.unbridge(s);
+            return;
+        }
+        let routes = self.routes();
+        let outputs = self.outputs();
+        for (seat, (own, uid)) in seats.iter().filter(|(s, _)| only.is_none_or(|o| o == *s)) {
+            let sinks: Vec<Endpoint> = outputs
+                .iter()
+                .filter(|(o, _)| {
+                    route_of(
+                        routes.get(o).map(String::as_str),
+                        own.contains(o).then_some(seat.as_str()),
+                        |s| seats.contains_key(s),
+                    ) == Target::Seat(seat.clone())
+                })
+                .map(|(o, n)| sink(o, n.clone()))
+                .collect();
+            if let Err(e) = self.bridge(seat, *uid, &sinks) {
+                eprintln!("hyprseatd: {seat}: audio: {e}");
+            }
+        }
+    }
+
+    /// What the admins hear: the outputs whose audio goes to them, `holders` being which seat
+    /// holds which output's monitor.
+    pub fn admin_sinks(&self, holders: &BTreeMap<String, String>) -> Vec<Endpoint> {
+        let routes = self.routes();
+        self.outputs()
+            .into_iter()
+            .filter(|(o, _)| {
+                route_of(
+                    routes.get(o).map(String::as_str),
+                    holders.get(o).map(String::as_str),
+                    |s| self.logged_in(s),
+                ) == Target::Admins
+            })
+            .map(|(o, n)| sink(&o, n))
+            .collect()
+    }
+
+    /// The broker's own uid.
+    pub fn uid(&self) -> u32 {
+        self.user.uid
+    }
+
+    /// Brings `endpoints` into the PipeWire of `uid`, under `seat` (a key: a seat, an admin, a
+    /// user's shares), replacing what that key had.
+    pub fn bridge(&self, seat: &str, uid: u32, endpoints: &[Endpoint]) -> io::Result<()> {
+        let _one = self.changing.lock().unwrap();
+        let endpoints: Vec<Endpoint> = endpoints
+            .iter()
+            .filter(|e| valid_node(&e.node))
+            .cloned()
+            .collect();
+        // the same bridge already runs: left alone, not a glitch in the user's audio
+        if self
+            .bridges
+            .lock()
+            .unwrap()
+            .get(seat)
+            .is_some_and(|b| b.uid == uid && b.endpoints == endpoints)
+        {
+            return Ok(());
+        }
+        self.unbridge_locked(seat);
+        if endpoints.is_empty() {
+            return Ok(());
+        }
+        let runtime = self.cfg.user_runtime.join(uid.to_string());
+        let socket = runtime.join("pipewire-0");
+        let conf = self.cfg.run_dir.join(format!("bridge-{seat}.conf"));
+        fs::write(&conf, bridge_config(&self.pulse(), &endpoints))?;
+        std::os::unix::fs::chown(&conf, Some(self.user.uid), Some(self.user.gid))?;
+        let (cfg, user) = (self.cfg.clone(), self.user.clone());
+        let log_path = self.cfg.run_dir.join(format!("bridge-{seat}.log"));
+        let kept = Kept::start(format!("bridge of {seat}"), move || {
+            // the broker may reach the user's PipeWire while they are on the seat (again each
+            // time: their PipeWire may come up after the bridge, or start over)
+            for (spec, path) in [("x", &runtime), ("rw", &socket)] {
+                let st = Command::new(&cfg.setfacl)
+                    .arg("-m")
+                    .arg(format!("u:{}:{spec}", user.uid))
+                    .arg(path)
+                    .stderr(Stdio::null())
+                    .status()?;
+                if !st.success() {
+                    return Err(io::Error::other(format!("no {} yet", path.display())));
+                }
+            }
+            let mut c = command(&cfg, &user, &cfg.pipewire);
+            c.arg("-c")
+                .arg(&conf)
+                .env("PIPEWIRE_REMOTE", &socket)
+                .stderr(log(&log_path));
+            Ok(c)
+        });
+        self.bridges.lock().unwrap().insert(
+            seat.to_string(),
+            Bridge {
+                uid,
+                endpoints,
+                kept,
+            },
+        );
+        Ok(())
+    }
+
+    /// The broker's nodes of a device: those named for its port (`devices`), else those of its
+    /// sound cards (`cards`). Read from the broker's PipeWire as it is now: none until its
+    /// WirePlumber has set the cards up.
+    pub fn device_endpoints(&self, port: &str, cards: &[u32]) -> Vec<Endpoint> {
+        let named = self.cfg.devices.get(port);
+        if named.is_none() && cards.is_empty() {
+            return Vec::new();
+        }
+        let out = match self
+            .base_command(&self.cfg.pw_dump)
+            .env("PIPEWIRE_REMOTE", self.cfg.run_dir.join("pipewire-0"))
+            // a client: the system's client.conf, not the broker's server configs
+            .env_remove("PIPEWIRE_CONFIG_DIR")
+            // (the broker's commands write nowhere by default)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(o) if o.status.success() => o.stdout,
+            Ok(o) => {
+                eprintln!(
+                    "hyprseatd: audio: pw-dump: {}: {}",
+                    o.status,
+                    String::from_utf8_lossy(&o.stderr).trim()
+                );
+                return Vec::new();
+            }
+            Err(e) => {
+                eprintln!("hyprseatd: audio: pw-dump: {e}");
+                return Vec::new();
+            }
+        };
+        let Ok(serde_json::Value::Array(objects)) = serde_json::from_slice(&out) else {
+            return Vec::new();
+        };
+        let mut eps = Vec::new();
+        for o in &objects {
+            if o["type"] != "PipeWire:Interface:Node" {
+                continue;
+            }
+            let props = &o["info"]["props"];
+            let text = |k: &str| match &props[k] {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            let Some(name) = text("node.name") else {
+                continue;
+            };
+            let class = text("media.class").unwrap_or_default();
+            let source = match class.as_str() {
+                "Audio/Sink" => false,
+                "Audio/Source" | "Audio/Source/Virtual" => true,
+                _ => continue,
+            };
+            let mine = match named {
+                Some(n) => n.contains(&name),
+                None => ["alsa.card", "api.alsa.pcm.card", "api.alsa.card"]
+                    .iter()
+                    .filter_map(|k| text(k)?.parse::<u32>().ok())
+                    .any(|c| cards.contains(&c)),
+            };
+            if mine {
+                eps.push(Endpoint {
+                    description: text("node.description").unwrap_or_else(|| name.clone()),
+                    node: name,
+                    source,
+                });
+            }
+        }
+        eps.sort_by(|a, b| a.node.cmp(&b.node));
+        eps
+    }
+
+    /// Ends the bridge of `seat`, and the broker's way into its user's PipeWire.
+    pub fn unbridge(&self, seat: &str) {
+        let _one = self.changing.lock().unwrap();
+        self.unbridge_locked(seat);
+    }
+
+    fn unbridge_locked(&self, seat: &str) {
+        let Some(Bridge { uid, mut kept, .. }) = self.bridges.lock().unwrap().remove(seat) else {
+            return;
+        };
+        kept.stop();
+        let still = self.bridges.lock().unwrap().values().any(|b| b.uid == uid);
+        if !still {
+            let runtime = self.cfg.user_runtime.join(uid.to_string());
+            for p in [runtime.join("pipewire-0"), runtime] {
+                let _ = Command::new(&self.cfg.setfacl)
+                    .arg("-x")
+                    .arg(format!("u:{}", self.user.uid))
+                    .arg(&p)
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+        let _ = fs::remove_file(self.cfg.run_dir.join(format!("bridge-{seat}.conf")));
+    }
+
+    /// Ends the bridges whose key `gone` says are gone.
+    pub fn unbridge_others(&self, gone: impl Fn(&str) -> bool) {
+        let keys: Vec<String> = self
+            .bridges
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|k| gone(k))
+            .cloned()
+            .collect();
+        for k in keys {
+            self.unbridge(&k);
+        }
+    }
+
+    /// Stops everything and gives the HDMI cards back to the seats.
+    pub fn stop(&self) {
+        let seats: Vec<String> = self.bridges.lock().unwrap().keys().cloned().collect();
+        for s in seats {
+            self.unbridge(&s);
+        }
+        for mut k in self.procs.lock().unwrap().drain(..).rev() {
+            k.stop();
+        }
+        if self.cards.is_empty() {
+            return;
+        }
+        let _ = fs::remove_file(self.rules_path());
+        if let Err(e) = self.retrigger() {
+            eprintln!("hyprseatd: audio: giving the HDMI cards back: {e}");
+        }
+        // udev sets no owner on a change without our rule: the nodes would stay the broker's
+        for n in self.card_nodes() {
+            let _ = std::os::unix::fs::chown(&n, Some(0), None);
+        }
+    }
+}

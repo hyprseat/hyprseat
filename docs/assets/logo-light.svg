@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" width="256" height="256">
+  <title>Hyprseat</title>
+  <!-- two screens of one computer: the front one is another seat -->
+  <mask id="behind"><rect width="22" height="22" fill="#fff"/><rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="#000"/></mask>
+  <rect x="1.5" y="4.5" width="12" height="9" rx="2" fill="none" stroke="#1f2328" stroke-width="1.5" mask="url(#behind)"/>
+  <rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="none" stroke="#3567d6" stroke-width="1.5"/>
+</svg>

@@ -40,6 +40,7 @@ impl Fixture {
             rules_dir: self.root.join("rules"),
             udevadm: None,
             allow_ports: Vec::new(),
+            broker: None,
         }
     }
 
@@ -74,6 +75,7 @@ impl Fixture {
                 usbfs.1 - 299
             ),
         );
+        write(&dir.join("dev"), &format!("{}:{}\n", usbfs.0, usbfs.1));
         symlink(&dir, self.root.join("sys/bus/usb/devices").join(port)).unwrap();
         dir
     }
@@ -83,6 +85,46 @@ impl Fixture {
             &under.join(rel).join("uevent"),
             &format!("MAJOR={}\nMINOR={}\nDEVNAME={devname}\n", rdev.0, rdev.1),
         );
+        write(
+            &under.join(rel).join("dev"),
+            &format!("{}:{}\n", rdev.0, rdev.1),
+        );
+    }
+
+    /// The port directory of a hub (`usb3-port7`, `3-1-port2`), with its firmware connect type.
+    fn port(&self, hub: &str, port: &str, connect: &str) {
+        let (iface, name) = match hub.rsplit('/').next().unwrap().strip_prefix("usb") {
+            Some(bus) => (
+                format!("{bus}-0:1.0"),
+                format!("{hub}-port{}", port.rsplit(['-', '.']).next().unwrap()),
+            ),
+            None => {
+                let h = hub.rsplit('/').next().unwrap();
+                (
+                    format!("{h}:1.0"),
+                    format!("{h}-port{}", port.rsplit('.').next().unwrap()),
+                )
+            }
+        };
+        let name = name.rsplit('/').next().unwrap().to_string();
+        let dir = self
+            .root
+            .join("sys/devices/pci0000:00/0000:00:14.0")
+            .join(hub)
+            .join(iface)
+            .join(name);
+        write(&dir.join("connect_type"), &format!("{connect}\n"));
+        let root = hub.split('/').next().unwrap();
+        let link = self.root.join("sys/bus/usb/devices").join(root);
+        if !link.exists() {
+            symlink(
+                self.root
+                    .join("sys/devices/pci0000:00/0000:00:14.0")
+                    .join(root),
+                link,
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -122,29 +164,41 @@ fn sample(f: &Fixture) {
     );
 }
 
-fn id(port: &str, v: &str, p: &str) -> UsbId {
-    UsbId {
+fn id(port: &str, v: &str, p: &str) -> Claim {
+    Claim {
         port: port.into(),
-        vendor: v.into(),
-        product: p.into(),
+        kind: Some((v.into(), p.into())),
     }
 }
 
+fn port(port: &str) -> Claim {
+    Claim {
+        port: port.into(),
+        kind: None,
+    }
+}
+
+fn resolve(h: &Host, c: &Claim) -> Result<UsbDevice> {
+    resolve_claim(h, c)?;
+    present(h, c).ok_or_else(|| Error::Refused("nothing there".into()))
+}
+
 #[test]
-fn lists_devices_but_not_hubs() {
+fn lists_devices_and_hubs() {
     let f = Fixture::new("list");
     sample(&f);
     let devs = list(&f.host()).unwrap();
     let ports: Vec<_> = devs
         .iter()
-        .map(|d| (d.id.port.as_str(), d.removable))
+        .map(|d| (d.id.port.as_str(), d.removable, d.hub))
         .collect();
     assert_eq!(
         ports,
         [
-            ("3-1.2", Removable::Removable),
-            ("3-11", Removable::Fixed),
-            ("3-7", Removable::Removable)
+            ("3-1", Removable::Removable, true),
+            ("3-1.2", Removable::Removable, false),
+            ("3-11", Removable::Fixed, false),
+            ("3-7", Removable::Removable, false)
         ]
     );
 }
@@ -220,13 +274,105 @@ fn finds_every_node_of_a_device() {
 }
 
 #[test]
-fn a_hub_does_not_own_the_nodes_of_its_children() {
+fn a_hub_holds_the_nodes_of_everything_plugged_into_it() {
     let f = Fixture::new("hub");
     sample(&f);
     let h = f.host();
-    assert!(list(&h).unwrap().iter().all(|d| d.id.port != "3-1"));
+    let hub = resolve(&h, &id("3-1", "05e3", "0608")).unwrap();
     let kbd = resolve(&h, &id("3-1.2", "3938", "1150")).unwrap();
-    assert_eq!(nodes(&h, &kbd).unwrap().len(), 1); // its usbfs node only
+    assert_eq!(nodes(&h, &kbd).unwrap().len(), 1); // its usbfs node
+    assert_eq!(nodes(&h, &hub).unwrap().len(), 2); // the hub's and the keyboard's
+}
+
+#[test]
+fn claims_cover_their_subtree_only() {
+    let hub = id("3-1", "05e3", "0608");
+    assert!(hub.covers("3-1") && hub.covers("3-1.2") && hub.covers("3-1.2.4"));
+    assert!(!hub.covers("3-10") && !hub.covers("3-11.1") && !hub.covers("3"));
+    assert!(hub.overlaps(&port("3-1.2")) && port("3-1.2").overlaps(&hub));
+    assert!(!port("3-1.2").overlaps(&port("3-1.3")));
+    // two kinds of device on one port: never there together
+    let (yeti, cam) = (id("3-8", "046d", "0aaf"), id("3-8", "12d1", "4321"));
+    assert!(!yeti.overlaps(&cam) && !cam.overlaps(&yeti));
+    assert!(yeti.overlaps(&yeti) && yeti.overlaps(&port("3-8")) && port("3-8").overlaps(&cam));
+    assert_eq!(Claim::parse("3-1.2"), Some(port("3-1.2")));
+    assert_eq!(
+        Claim::parse("3-7:1532:0098"),
+        Some(id("3-7", "1532", "0098"))
+    );
+    for bad in [
+        "3-7:1532",
+        "3-7:1532:0098:x",
+        "3-7/..",
+        "usb3",
+        "3-7:153G:0098",
+        "",
+    ] {
+        assert_eq!(Claim::parse(bad), None, "{bad}");
+    }
+    assert_eq!(id("3-7", "1532", "0098").to_string(), "3-7:1532:0098");
+}
+
+#[test]
+fn a_port_claim_holds_its_connector_both_ports() {
+    let f = Fixture::new("peers");
+    f.port("usb3", "3-6", "hotplug");
+    f.port("usb4", "4-2", "hotplug");
+    let root = f.root.join("sys/devices/pci0000:00/0000:00:14.0");
+    symlink(
+        root.join("usb4/4-0:1.0/usb4-port2"),
+        root.join("usb3/3-0:1.0/usb3-port6/peer"),
+    )
+    .unwrap();
+    symlink(
+        root.join("usb3/3-0:1.0/usb3-port6"),
+        root.join("usb4/4-0:1.0/usb4-port2/peer"),
+    )
+    .unwrap();
+    let h = f.host();
+    assert_eq!(peer_port(&h, "3-6").as_deref(), Some("4-2"));
+    assert_eq!(peer_port(&h, "4-2").as_deref(), Some("3-6"));
+    assert_eq!(with_peer(&h, &port("3-6")), [port("3-6"), port("4-2")]);
+    // a device is on one of them only: its claim stays its own
+    assert_eq!(
+        with_peer(&h, &id("3-6", "1532", "0098")),
+        [id("3-6", "1532", "0098")]
+    );
+    assert_eq!(
+        with_peers(&h, &[port("3-6"), port("4-2")]),
+        [port("3-6"), port("4-2")]
+    );
+}
+
+#[test]
+fn port_claims_need_a_port_that_is_not_built_in() {
+    let f = Fixture::new("ports");
+    sample(&f);
+    f.port("usb3", "3-7", "hotplug");
+    f.port("usb3", "3-11", "hardwired");
+    f.port("usb3", "3-9", "hotplug"); // empty
+    f.port("usb3/3-1", "3-1.3", "unknown"); // a free port of the external hub
+    let h = f.host();
+    for ok in ["3-7", "3-9", "3-1.3", "3-1.2"] {
+        assert!(resolve_claim(&h, &port(ok)).is_ok(), "{ok}");
+    }
+    for bad in ["3-11", "3-12"] {
+        assert!(
+            matches!(resolve_claim(&h, &port(bad)), Err(Error::Refused(_))),
+            "{bad}"
+        );
+    }
+    // a device the hub calls fixed (a card reader inside it) is still in a removable hub
+    f.device(
+        "usb3/3-1",
+        "3-1.4",
+        "0bda",
+        "0129",
+        "fixed",
+        "00",
+        (189, 304),
+    );
+    assert!(resolve_claim(&h, &id("3-1.4", "0bda", "0129")).is_ok());
 }
 
 #[test]
@@ -290,7 +436,7 @@ type Mutation = Box<dyn Fn(&mut NodeState, &mut UdevRecord, &mut Vec<u32>)>;
 #[test]
 fn isolation_postcondition_accepts_only_a_root_only_node_of_the_seat() {
     let (st, rec) = good();
-    assert!(judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[]).is_empty());
+    assert!(judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], None).is_empty());
 
     let cases: Vec<(&str, Mutation)> = vec![
         (
@@ -301,8 +447,8 @@ fn isolation_postcondition_accepts_only_a_root_only_node_of_the_seat() {
             "not the character device",
             Box::new(|s, _, _| s.char_device = false),
         ),
-        ("not root:root", Box::new(|s, _, _| s.uid = 1000)),
-        ("not root:root", Box::new(|s, _, _| s.gid = 995)),
+        ("not 0:0", Box::new(|s, _, _| s.uid = 1000)),
+        ("not 0:0", Box::new(|s, _, _| s.gid = 995)),
         ("mode 660", Box::new(|s, _, _| s.mode = 0o660)),
         ("has an ACL", Box::new(|s, _, _| s.has_acl = true)),
         (
@@ -329,9 +475,30 @@ fn isolation_postcondition_accepts_only_a_root_only_node_of_the_seat() {
         let (mut st, mut rec) = good();
         let mut held = Vec::new();
         mutate(&mut st, &mut rec, &mut held);
-        let v = judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &held);
+        let v = judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &held, None);
         assert!(v.len() == 1 && v[0].contains(want), "{want}: {v:?}");
     }
+
+    // a node systemd grants a seat's user: theirs while they are logged in, root's otherwise
+    let (mut st, mut rec) = good();
+    rec.props.insert(USER_NODE.into(), "1".into());
+    assert!(judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], None).is_empty());
+    st.uid = 1002;
+    assert!(judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], Some(1002)).is_empty());
+    assert!(!judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], Some(1003)).is_empty());
+    // any other node stays root's even with a user
+    rec.props.remove(USER_NODE);
+    assert!(!judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], Some(1002)).is_empty());
+    // a shared sound card: the broker's, whoever the seat user is
+    rec.props.insert(BROKER_NODE.into(), "1".into());
+    st.uid = 951;
+    let shared = Owners {
+        user: Some(0),
+        sound: Some(951),
+    };
+    assert!(judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], shared).is_empty());
+    st.uid = 0;
+    assert!(!judge_isolated(&node(), &st, &rec, "seat-hyprseat-b", &[], shared).is_empty());
 }
 
 #[test]
@@ -360,28 +527,47 @@ fn seat_names() {
 
 #[test]
 fn rules_cover_every_node_kind_and_refuse_bad_input() {
-    let text = rules(
-        "seat-hyprseat-b",
-        &[id("3-7", "1532", "0098"), id("3-1.2", "3938", "1150")],
-    )
-    .unwrap();
-    assert_eq!(text.lines().filter(|l| !l.starts_with('#')).count(), 6);
-    for sub in [
-        "SUBSYSTEM==\"usb\"",
-        "SUBSYSTEM==\"input\"",
-        "SUBSYSTEM==\"hidraw\"",
-    ] {
-        assert_eq!(text.matches(sub).count(), 2, "{sub}");
-    }
-    assert!(text.lines().skip(1).all(|l| l.ends_with("MODE:=\"0600\"")
+    let claims = [id("3-7", "1532", "0098"), port("3-1.2")];
+    let text = rules("seat-hyprseat-b", &claims, None).unwrap();
+    let lines: Vec<_> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(lines.len(), 2);
+    // no subsystem filter: everything below the claim
+    assert!(lines.iter().all(|l| !l.contains("SUBSYSTEM")
+        && l.ends_with("MODE:=\"0600\"")
+        && l.contains("OWNER:=\"root\"")
         && l.contains("TAG-=\"uaccess\"")
         && l.contains("ENV{ID_SEAT}=\"seat-hyprseat-b\"")));
-    assert!(rules("seat0", &[]).is_err());
-    assert!(rules(
-        "seat-hyprseat-b",
-        &[id("3-7\", RUN+=\"/bin/sh", "1532", "0098")]
+    assert!(lines[0]
+        .contains("KERNELS==\"3-7\", ATTRS{idVendor}==\"1532\", ATTRS{idProduct}==\"0098\""));
+    assert!(lines[1].contains("KERNELS==\"3-1.2\",") && !lines[1].contains("ATTRS"));
+
+    // with a user, what systemd grants a seat's user is theirs, before the general line
+    let text = rules("seat-hyprseat-b", &claims[..1], Some(1002)).unwrap();
+    let lines: Vec<_> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("TAG==\"uaccess\"") && lines[0].ends_with("OWNER:=\"1002\""));
+    assert!(lines[0].contains("ENV{HYPRSEAT_USER_NODE}=\"1\""));
+    assert_eq!(parse_rules(&text), claims[..1]);
+
+    assert!(rules("seat0", &[], None).is_err());
+    // shared: the sound cards are the broker's, before anything else; the rest root's
+    let shared = rules(
+        "seat-hyprseat-shared",
+        &claims[..1],
+        Owners {
+            user: Some(0),
+            sound: Some(951),
+        },
     )
-    .is_err());
+    .unwrap();
+    let lines: Vec<&str> = shared.lines().skip(1).collect();
+    assert_eq!(lines.len(), 3, "{shared}");
+    assert!(lines[0].contains(
+        "SUBSYSTEM==\"sound\", TAG==\"uaccess\", ENV{HYPRSEAT_BROKER_NODE}=\"1\", OWNER:=\"951\""
+    ));
+    assert!(lines[1].contains("ENV{HYPRSEAT_USER_NODE}=\"1\", OWNER:=\"0\""));
+    assert!(lines[2].contains("OWNER:=\"root\""));
+    assert!(rules("seat-hyprseat-b", &[port("3-7\", RUN+=\"/bin/sh")], None).is_err());
 }
 
 #[test]
@@ -391,7 +577,7 @@ fn the_rules_files_tell_which_seats_hold_which_devices() {
     let devs = [id("3-7", "1532", "0098"), id("3-1.2", "3938", "1150")];
     fs::write(
         rules_path(&h, "seat-hyprseat-b"),
-        rules("seat-hyprseat-b", &devs).unwrap(),
+        rules("seat-hyprseat-b", &devs, None).unwrap(),
     )
     .unwrap();
     fs::write(
@@ -421,7 +607,12 @@ fn rules_pass_udevadm_verify() {
     let p = f.root.join("rules/72-seat-hyprseat-b.rules");
     fs::write(
         &p,
-        rules("seat-hyprseat-b", &[id("3-7", "1532", "0098")]).unwrap(),
+        rules(
+            "seat-hyprseat-b",
+            &[id("3-7", "1532", "0098"), port("3-1.3")],
+            Some(1002),
+        )
+        .unwrap(),
     )
     .unwrap();
     let out = Command::new("udevadm")
@@ -449,7 +640,10 @@ fn isolate_refuses_before_touching_anything() {
             vec![id("3-7", "1532", "0098"), id("3-9", "1532", "0098")],
         ),
     ] {
-        assert!(matches!(isolate(&h, seat, &ids), Err(Error::Refused(_))));
+        assert!(matches!(
+            isolate(&h, seat, &ids, None),
+            Err(Error::Refused(_))
+        ));
         assert_eq!(fs::read_dir(&h.rules_dir).unwrap().count(), 0);
     }
 }

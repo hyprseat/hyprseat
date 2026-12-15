@@ -1,63 +1,177 @@
-<p align="center"><img src="docs/assets/logo.svg" width="160" alt="Hyprseat logo"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo.svg">
+    <img src="docs/assets/logo-light.svg" width="120" alt="Hyprseat">
+  </picture>
+</p>
 
-# Hyprseat: dynamic multiseat for Hyprland (alpha)
+<h1 align="center">Hyprseat</h1>
 
-Hyprseat lends a monitor and USB input devices of your running Hyprland session to other seats, on
-the same GPU, without a logout: each seat shows a login screen (SDDM's greeter) and runs an
-independent Hyprland desktop for another Linux user. Seats come and go while you keep working, any
-number of them at once.
+<p align="center">
+  <b>One computer, more users simultaneously, all running on bare metal.</b><br>
+  Dynamic multiseat for Hyprland.
+</p>
 
-**Alpha.** Tested on one machine (Arch Linux, NVIDIA dGPU, Hyprland 0.57 with the patches below).
-Expect rough edges; keep a way back (the built-in keyboard and touchpad are never taken).
+<p align="center">
+  <img src="https://img.shields.io/badge/status-alpha-f0b35c?style=flat-square" alt="Status: alpha">
+  <img src="https://img.shields.io/badge/Hyprland-0.57-8ab4ff?style=flat-square" alt="Hyprland 0.57">
+  <img src="https://img.shields.io/badge/written%20in-Rust-c6c9ce?style=flat-square" alt="Written in Rust">
+  <img src="https://img.shields.io/badge/license-BSD--3--Clause-7fd1a6?style=flat-square" alt="License: BSD-3-Clause">
+</p>
+
+<p align="center">
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
+
+---
+
+Hyprseat turns the monitors and USB devices of a running Hyprland desktop into **seats**: each one
+a login screen, then a full Hyprland desktop of another Linux user, on the same GPU, at full speed.
+No virtual machines, no streaming, no logout: you keep working while seats come and go, as many as
+you have screens for.
+
+> [!WARNING]
+> **Alpha.** Tested on one machine (Arch Linux, NVIDIA dGPU, Hyprland 0.57 with the patches in
+> `patches/`). Expect rough edges and keep a way back: the built-in keyboard and touchpad are never
+> taken.
+
+## Features
+
+**Seats**
+- A seat is one or more monitors and some USB devices. It shows SDDM's login screen; on logout it
+  goes back to it and keeps its devices.
+- Several at once, each user in a normal logind session of their own (`/run/user/<uid>`, user bus).
+- A seat with several monitors runs on those plugged in and takes the others as they come.
+- Seats outlive your compositor: they wait without a picture and get their screens back.
+
+**Devices**
+- Give a seat a device, a whole hub, or a port (whatever gets plugged in there), and move it to
+  another seat while it is in use.
+- Share a device with the seats you choose: a headset, a webcam, a USB stick, read-only for some.
+- A device unplugged and plugged back on the same port stays with its seat.
+
+**Sound and storage**
+- A monitor's HDMI audio follows the seat that holds it, or goes wherever you send it.
+- USB sticks are mounted for the seat's user only, in `/run/media/<user>`; a shared stick gets one
+  door per user, the files shown as each one's own.
+
+**Safety**
+- Seat users are never root and get no extra groups; they never open a device node themselves.
+- Seat users can't suspend, power off or reboot the computer (polkit).
+- Built-in keyboards and touchpads, power buttons and internal devices are never taken.
+- `hyprseat recover` gives back whatever no seat holds.
 
 ## How it works
-- **Outputs** are DRM leases from your session (the admin's): a patched Hyprland offers a monitor as
-  leasable, `hyprseat provide` (in your session) hands the lease to the daemon.
-- **Input** is isolated per seat with udev rules (by USB port and device kind) and handed to the
-  seat's compositor as file descriptors; the seat's user never opens a device node.
-- **`hyprseatd`** (root) runs each seat's compositor under supervision: a patched Aquamarine takes
-  its DRM device and input from the daemon (`AQ_SUPERVISOR_FD`), logins go through PAM, each user
-  gets a normal logind session (`/run/user/<uid>`, user bus).
-- A seat survives your compositor restarting (it waits headless and gets its output back) and a
-  suspend of the computer. Seat users can never suspend, power off or reboot the computer (polkit).
 
-## Requirements
-- Hyprland and Aquamarine with the patch series in `patches/` (also as `hyprseat/*` branches of the
-  `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), installed under `/opt/hyprseat`.
-- SDDM's greeter (`sddm-greeter-qt6`) for login screens, polkit, systemd-logind, a Rust toolchain.
+```mermaid
+flowchart LR
+    A["Your Hyprland session<br/>hyprseat provide"] -- "DRM lease" --> D(["hyprseatd"])
+    U["USB ports and devices"] -- "udev rules" --> D
+    D --> S1["seat <b>tv</b> · alice<br/>HDMI-A-1, keyboard, controller"]
+    D --> S2["seat <b>desk</b> · login screen<br/>DP-2 + DP-3, port 3-9"]
+```
 
-## Install (development)
+- **Screens** are DRM leases from your own session. A patched Hyprland offers a monitor as
+  *leasable*, and `hyprseat provide` (running in your session) hands its lease to the daemon.
+- **Input** is isolated per seat with udev rules, by USB port and device kind. It reaches the
+  seat's compositor as file descriptors.
+- **`hyprseatd`** (root) runs each seat's compositor under supervision. A patched Aquamarine takes
+  its DRM device and input from the daemon (`AQ_SUPERVISOR_FD`), logins go through PAM, and sound
+  goes through a system PipeWire that gives each seat only what is its own.
+- Design notes are in [`docs/design/`](docs/design/).
+
+## Status
+
+| | On hardware | Automated tests |
+|---|:---:|:---:|
+| A monitor lent to a seat on the same NVIDIA GPU, without logout | ✅ | ✅ |
+| Login screen, login and logout with a real keyboard | ✅ | ✅ |
+| Input isolated per seat, by device or by port | ✅ | ✅ |
+| A seat survives losing its lease agent | ✅ | ✅ |
+| A seat survives your compositor crashing | | ✅ |
+| Suspend and resume with a seat running; seat users can't suspend | ✅ | ✅ |
+| Devices given by port, or moved to a running seat (stick, controller, headset) | ✅ | ✅ |
+| HDMI audio of a seat's monitor, and of free monitors to you | ✅ | ✅ |
+| USB sticks for a seat, and shared read-only with you | ✅ | ✅ |
+| Several seats at once | | ✅ |
+| Seats with several monitors | | ✅ |
+| Sound devices and webcams shared between seats | | ✅ |
+| HDMI audio sent to another seat | | ✅ |
+| Hubs given to a seat | | unit tests |
+
+*Automated tests* run the real kernel DRM on a virtual device (VKMS) and real USB through emulated
+gadgets (`dummy_hcd`). They don't exercise the NVIDIA driver.
+
+## Install
+
+You need:
+- Hyprland and Aquamarine with the patch series in `patches/` (also the `hyprseat/*` branches of
+  the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), installed under `/opt/hyprseat`;
+- SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain.
+
 ```sh
 cargo build --release -p hyprseatd && make -C agent
 sudo scripts/dev-install.sh install     # /opt/hyprseat, PAM services, /etc/hyprseat/policy.conf
 ```
-Add `exec-once = hyprseat provide` to your Hyprland session, and a greeter account (a system user
-with no password) to the policy.
 
-## Use
+Then add `exec-once = hyprseat provide` to your Hyprland config, and a greeter account (a system
+user with no password) to the policy.
+
+## Quick start
+
 ```sh
-hyprseat doctor                                    # what is missing, changes nothing
-hyprseat devices                                   # USB devices you may lend
-hyprctl eval 'hl.monitor({ output = "HDMI-A-1", leasable = true })'
-hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10:3938:1150
-hyprseat assign 3-4:046d:c52b tv                  # one more device, while the seat runs
-hyprseat unassign 3-4:046d:c52b                   # and back to you
+hyprseat doctor                     # 1. what is missing (changes nothing)
+hyprseat devices                    # 2. the USB devices and ports you can give away
+hyprctl eval 'hl.monitor({ output = "HDMI-A-1", leasable = true })'   # 3. offer a monitor
+hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 4. a seat
 hyprseat status
-hyprseat stop tv
-hyprseat policy add user alice                    # who may log in on a seat (admins)
 ```
-On logout a seat goes back to its login screen and keeps its devices. A device of a seat unplugged
-and plugged back on the same port stays the seat's; anything else is yours until you assign it.
 
-## Layout
+The TV now shows a login screen, driven by the mouse on `3-7` and whatever is plugged into port
+`3-10`. `hyprseat stop tv` gives everything back.
+
+## Commands
+
+| | |
+|---|---|
+| `start <seat> --output <o>... --device <claim>... [--user <u>]` | a seat; without `--user` it shows the login screen |
+| `stop <seat>` · `status` | end a seat · list seats |
+| `devices` | USB devices, hubs and ports, and who holds them |
+| `assign <claim> <seat>` · `unassign <claim>` | move a device now, even in use · give it back to you |
+| `share <claim> <seat>[:ro]...` · `unshare <claim>` | share with the seats named (`seat0`: you) · end the share |
+| `media` · `eject <claim>` | mounted sticks · close your side of one |
+| `audio [<output> <seat>\|seat0\|follow]` | where each monitor's sound goes, and send it elsewhere |
+| `policy [add\|remove <role> <name>]` | admins, seat users and the greeter account |
+| `recover` · `doctor` | give back what no seat holds · check the system |
+
+A *claim* is `<port>:<vendor>:<product>` for one device (a hub with everything on it), or `<port>`
+for whatever is plugged in there.
+
+## Roadmap
+
+- [x] **M1–M3**: leases, supervised compositors, input isolation, login screens, the CLI alpha.
+- [ ] **M4**: every kind of device, exclusive or shared; a system audio broker; storage (written
+  and tested; the last hardware tests are under way).
+- [ ] **M5**: a graphical app and saved profiles (mockup in progress).
+- [ ] **M6**: packages, compatibility, a neutral owner of the screens.
+
+## Repository
+
 | Path | Content |
 |---|---|
 | `daemon/` | `hyprseatd`, the `hyprseat` CLI, `hyprseat-session` (PAM), the API |
 | `agent/` | the lease agent that runs in your session |
 | `patches/` | Hyprland and Aquamarine patch series |
-| `docs/` | design (`docs/design/`) and the compositor supervisor protocol |
+| `packaging/` | configs of the audio broker and system users |
+| `docs/` | design notes and the compositor supervisor protocol |
 | `tests/e2e/` | end-to-end tests on VKMS and USB gadgets (`sudo scripts/e2e.sh`; they need throwaway test accounts) |
 
 ## License
-BSD-3-Clause (`LICENSE`), like Hyprland and Aquamarine; the patches in `patches/` are under their
-projects' license.
+
+BSD-3-Clause ([`LICENSE`](LICENSE)), like Hyprland and Aquamarine. The patches in `patches/` are
+under their projects' licenses.

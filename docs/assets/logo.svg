@@ -1,18 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" width="256" height="256">
   <title>Hyprseat</title>
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2bd9ff"/>
-      <stop offset="1" stop-color="#8b5cf6"/>
-    </linearGradient>
-  </defs>
-  <!-- one machine below, seats branching from it: the side screens lean out, the middle one stands -->
-  <g fill="none" stroke="url(#g)" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="86" y="40" width="84" height="62" rx="12" stroke-width="12"/>
-    <rect x="18" y="74" width="62" height="48" rx="10" stroke-width="10" opacity="0.85"/>
-    <rect x="176" y="74" width="62" height="48" rx="10" stroke-width="10" opacity="0.85"/>
-    <path d="M128 102 V170 M49 122 C49 150 128 140 128 170 M207 122 C207 150 128 140 128 170" stroke-width="10"/>
-  </g>
-  <rect x="84" y="178" width="88" height="26" rx="13" fill="url(#g)"/>
-  <circle cx="128" cy="170" r="9" fill="url(#g)"/>
+  <!-- two screens of one computer: the front one is another seat -->
+  <mask id="behind"><rect width="22" height="22" fill="#fff"/><rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="#000"/></mask>
+  <rect x="1.5" y="4.5" width="12" height="9" rx="2" fill="none" stroke="#ececee" stroke-width="1.5" mask="url(#behind)"/>
+  <rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="none" stroke="#8ab4ff" stroke-width="1.5"/>
 </svg>

@@ -35,6 +35,15 @@ anything in between dies.
 - **Input.** `hyprseatd::input`: runtime udev rule + software unplug of the port (see
   `daemon/src/input.rs`). Evdev descriptors go to B through `INPUT_ADD`; the daemon keeps its copy
   and can revoke it.
+- **Audio.** `hyprseatd::broker` (M4, `m4.md`): the daemon runs the audio broker (PipeWire,
+  WirePlumber and pipewire-pulse as `hyprseat-audio`, configs in `packaging/audio`, sockets in
+  `/run/hyprseat-audio`), gives it the HDMI cards of discrete GPUs (`72-hyprseat-audio.rules`), and
+  while a user is on a seat runs a bridge that brings the seat's output audio into the user's own
+  PipeWire. Without the `hyprseat-audio` account there is no broker (`--audio none` too).
+- **Storage.** `hyprseatd::storage` (M4, `m4.md`): filesystems of seats and shares are mounted once
+  in `/run/hyprseat/media` (root's) and shown to each user who may use them through an idmapped
+  door in `/run/media/<user>` (`--user-media` elsewhere, for tests). Shared devices live in the
+  daemon's own seat, `seat-hyprseat-shared`.
 - **B.** Started by the daemon through `hyprseat-session`, a root helper per seat: it opens a PAM
   session for the secondary user (service `hyprseat`, `dist/pam.d/hyprseat`; `pam_systemd` makes it a
   logind session of type `wayland`, with `/run/user/<B>` and the user's systemd and bus), runs B in
@@ -116,9 +125,9 @@ are the journal.
 |---|---|---|
 | `hello` | anyone | protocol version, daemon version, whether the caller has a display provider |
 | `devices` | anyone | USB devices: port, id, name, removable, seat holding it |
-| `status` | anyone | seats: name, user, output, devices, state |
+| `status` | anyone | seats: name, user, outputs, devices, state |
 | `provide` | an admin | the connection becomes the caller's display provider (`m3.md`) |
-| `start` | an admin with a provider | `{seat, output, devices, user?}`: isolates, leases, shows the login screen (or starts `user`'s desktop) |
+| `start` | an admin with a provider | `{seat, outputs, devices, user?}`: isolates, leases (the outputs connected now, the others as they are connected), shows the login screen (or starts `user`'s desktop) |
 | `stop` | the user who started it, or root | `{seat}`: stops B, releases input, ends the lease |
 | `recover` | an admin, or root | releases input no seat holds, enables ports a replug left disabled |
 | `assign` | the seats' owner, or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
@@ -127,7 +136,7 @@ are the journal.
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves
-it waiting for its output (`status` says `waiting`). `SIGTERM` stops every seat cleanly, so nothing
+it waiting for its outputs (`status` says `waiting`). `SIGTERM` stops every seat cleanly, so nothing
 is left for recovery.
 
 Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`.

@@ -3,8 +3,20 @@
 //!   hyprseatd [--socket PATH] [--policy PATH] [--run-dir DIR] [--hyprland PATH]
 //!             [--session-helper PATH] [--pam-confdir DIR] [--greeter PATH]
 //!             [--polkit-rules PATH|none]
+//!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
+//!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
+//!             [--audio-no-cards] [--audio-user-runtime DIR]
+//!             [--user-media DIR]
+//!
+//! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
+//! `--audio-output` names the broker node of an output's audio instead of finding it, and
+//! `--audio-device` the nodes of a shared device on a port instead of its sound cards' (tests);
+//! `--audio-no-cards` leaves the HDMI cards to the seats; `--audio-user-runtime` is where the users'
+//! runtime directories are (/run/user): both for tests, which must not touch the desktop's audio.
+//! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
+//! users in `--user-media` (/run/media) as udisks would.
 
-use hyprseatd::{api, policy, server, unix};
+use hyprseatd::{api, broker, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
@@ -33,6 +45,9 @@ fn run() -> Result<(), String> {
     let mut cfg = server::default_config();
     let mut socket = PathBuf::from(api::SOCKET);
     let mut policy_path = PathBuf::from(policy::PATH);
+    let mut audio = Some(broker::Config::system("hyprseat-audio"));
+    let mut audio_asked = false;
+    let mut user_media = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -44,9 +59,49 @@ fn run() -> Result<(), String> {
             "--session-helper" => cfg.session_helper = value()?.into(),
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
             "--greeter" => cfg.greeter = value()?.into(),
+            "--user-media" => user_media = Some(PathBuf::from(value()?)),
             "--polkit-rules" => {
                 let v = value()?;
                 cfg.polkit_rules = (v != "none").then(|| v.into());
+            }
+            "--audio" => {
+                let v = value()?;
+                audio_asked = true;
+                audio = (v != "none").then(|| broker::Config::system(&v));
+            }
+            "--audio-no-cards" => match audio.as_mut() {
+                Some(c) => c.take_cards = false,
+                None => return Err(format!("{a} without an audio broker")),
+            },
+            "--audio-config"
+            | "--audio-run-dir"
+            | "--audio-output"
+            | "--audio-device"
+            | "--audio-user-runtime" => {
+                let v = value()?;
+                let Some(c) = audio.as_mut() else {
+                    return Err(format!("{a} without an audio broker"));
+                };
+                match a.as_str() {
+                    "--audio-config" => c.config_dir = v.into(),
+                    "--audio-run-dir" => c.run_dir = v.into(),
+                    "--audio-user-runtime" => c.user_runtime = v.into(),
+                    "--audio-device" => {
+                        let (port, nodes) = v
+                            .split_once('=')
+                            .filter(|(p, n)| !p.is_empty() && n.split(',').all(broker::valid_node))
+                            .ok_or(format!("--audio-device {v}: PORT=NODE[,NODE]"))?;
+                        c.devices
+                            .insert(port.into(), nodes.split(',').map(String::from).collect());
+                    }
+                    _ => {
+                        let (output, node) = v
+                            .split_once('=')
+                            .filter(|(o, n)| !o.is_empty() && broker::valid_node(n))
+                            .ok_or(format!("--audio-output {v}: OUTPUT=NODE"))?;
+                        c.outputs.insert(output.into(), node.into());
+                    }
+                }
             }
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -72,6 +127,27 @@ fn run() -> Result<(), String> {
     std::fs::set_permissions(&cfg.run_dir, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| e.to_string())?;
 
+    // without its account, no broker: unless it was asked for by name
+    if let Some(c) = audio.take() {
+        if !audio_asked && hyprseatd::seat::User::by_name(&c.user).is_none() {
+            eprintln!("hyprseatd: no {} account: no audio broker", c.user);
+        } else {
+            let b = broker::Broker::start(c, cfg.host.clone())
+                .map_err(|e| format!("audio broker: {e}"))?;
+            eprintln!("hyprseatd: audio broker running");
+            // shared devices' sound cards are the broker's
+            cfg.host.broker = Some(b.uid());
+            cfg.audio = Some(b);
+        }
+    }
+    let broker = cfg.audio.clone();
+    let mut sc = storage::Config::system(&cfg.run_dir);
+    if let Some(d) = user_media {
+        sc.user_media = d;
+    }
+    cfg.storage =
+        Some(storage::Storage::new(sc, cfg.host.clone()).map_err(|e| format!("storage: {e}"))?);
+
     let daemon = server::Daemon::new(cfg, policy, Some(policy_path));
     daemon.sync_polkit(&daemon.policy());
     daemon.recover();
@@ -81,6 +157,9 @@ fn run() -> Result<(), String> {
     eprintln!("hyprseatd: listening on {}", socket.display());
     daemon.serve(listener, &quit);
     let _ = std::fs::remove_file(&socket);
+    if let Some(b) = broker {
+        b.stop();
+    }
     eprintln!("hyprseatd: stopped");
     Ok(())
 }
