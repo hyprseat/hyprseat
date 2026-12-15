@@ -147,7 +147,7 @@ msgid "On your desktop"
 msgstr "Sul tuo desktop"
 
 #: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:562 gui/src/pages/seat.rs:115
-#: gui/src/pages/seats.rs:348 gui/src/pages/system.rs:110
+#: gui/src/pages/seats.rs:348 gui/src/pages/system.rs:117
 msgid "Screens"
 msgstr "Schermi"
 
@@ -977,16 +977,28 @@ msgstr "Presta gli schermi da questa sessione (e d’ora in poi, con essa)"
 msgid "Your session lends screens now"
 msgstr "Ora la tua sessione presta gli schermi"
 
-#: gui/src/pages/system.rs:113
+#: gui/src/pages/system.rs:104
+msgid "The login screen lends screens"
+msgstr "La schermata di accesso presta gli schermi"
+
+#: gui/src/pages/system.rs:106
+msgid "Seats keep their screens while nobody is signed in to this computer"
+msgstr "Le postazioni tengono i loro schermi anche quando nessuno ha fatto l’accesso a questo computer"
+
+#: gui/src/pages/system.rs:107
+msgid "Seats go dark while nobody is signed in: sudo scripts/install.sh login-screen on"
+msgstr "Le postazioni restano al buio quando nessuno ha fatto l’accesso: sudo scripts/install.sh login-screen on"
+
+#: gui/src/pages/system.rs:120
 #, rust-format
 msgid "{stuck} of the seats’ screens unplugged or off"
 msgstr "{stuck} schermi delle postazioni scollegati o spenti"
 
-#: gui/src/pages/system.rs:123
+#: gui/src/pages/system.rs:130
 msgid "Something stuck?"
 msgstr "Qualcosa bloccato?"
 
-#: gui/src/pages/system.rs:125
+#: gui/src/pages/system.rs:132
 msgid ""
 "A keyboard or port stopped working? This hands back anything left stuck after a crash. Running "
 "seats are not touched."
@@ -994,15 +1006,15 @@ msgstr ""
 "Una tastiera o una porta ha smesso di funzionare? Questo restituisce quello che è rimasto "
 "bloccato dopo un crash. Le postazioni attive non vengono toccate."
 
-#: gui/src/pages/system.rs:128
+#: gui/src/pages/system.rs:135
 msgid "Unstick devices"
 msgstr "Sblocca i dispositivi"
 
-#: gui/src/pages/system.rs:135
+#: gui/src/pages/system.rs:142
 msgid "Nothing was stuck"
 msgstr "Niente era bloccato"
 
-#: gui/src/pages/system.rs:136
+#: gui/src/pages/system.rs:143
 #, rust-format
 msgid "Handed back: {list}"
 msgstr "Restituiti: {list}"
@@ -1121,33 +1133,33 @@ msgstr "{label} chiusa per te. Un’altra postazione la tiene ancora aperta: las
 msgid "Open"
 msgstr "Apri"
 
-#: gui/src/state.rs:142
+#: gui/src/state.rs:143
 msgid "Built-in screen"
 msgstr "Schermo integrato"
 
-#: gui/src/state.rs:153
+#: gui/src/state.rs:154
 #, rust-format
 msgid "{m} screen"
 msgstr "Schermo {m}"
 
-#: gui/src/state.rs:187
+#: gui/src/state.rs:188
 msgid "no devices"
 msgstr "nessun dispositivo"
 
-#: gui/src/state.rs:192
+#: gui/src/state.rs:193
 msgid "USB hub"
 msgstr "Hub USB"
 
-#: gui/src/state.rs:194
+#: gui/src/state.rs:195
 #, rust-format
 msgid "Port {id}"
 msgstr "Porta {id}"
 
-#: gui/src/state.rs:195
+#: gui/src/state.rs:196
 msgid "Unplugged device"
 msgstr "Dispositivo scollegato"
 
-#: gui/src/state.rs:201
+#: gui/src/state.rs:202
 #, rust-format
 msgid "{names}, {n} more"
 msgstr "{names} e altri {n}"

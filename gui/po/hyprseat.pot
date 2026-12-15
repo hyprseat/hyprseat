@@ -128,7 +128,7 @@ msgstr ""
 msgid "On your desktop"
 msgstr ""
 
-#: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:562 gui/src/pages/seat.rs:115 gui/src/pages/seats.rs:348 gui/src/pages/system.rs:110
+#: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:562 gui/src/pages/seat.rs:115 gui/src/pages/seats.rs:348 gui/src/pages/system.rs:117
 msgid "Screens"
 msgstr ""
 
@@ -938,28 +938,40 @@ msgstr ""
 msgid "Your session lends screens now"
 msgstr ""
 
-#: gui/src/pages/system.rs:113
+#: gui/src/pages/system.rs:104
+msgid "The login screen lends screens"
+msgstr ""
+
+#: gui/src/pages/system.rs:106
+msgid "Seats keep their screens while nobody is signed in to this computer"
+msgstr ""
+
+#: gui/src/pages/system.rs:107
+msgid "Seats go dark while nobody is signed in: sudo scripts/install.sh login-screen on"
+msgstr ""
+
+#: gui/src/pages/system.rs:120
 #, rust-format
 msgid "{stuck} of the seats’ screens unplugged or off"
 msgstr ""
 
-#: gui/src/pages/system.rs:123
+#: gui/src/pages/system.rs:130
 msgid "Something stuck?"
 msgstr ""
 
-#: gui/src/pages/system.rs:125
+#: gui/src/pages/system.rs:132
 msgid "A keyboard or port stopped working? This hands back anything left stuck after a crash. Running seats are not touched."
 msgstr ""
 
-#: gui/src/pages/system.rs:128
+#: gui/src/pages/system.rs:135
 msgid "Unstick devices"
 msgstr ""
 
-#: gui/src/pages/system.rs:135
+#: gui/src/pages/system.rs:142
 msgid "Nothing was stuck"
 msgstr ""
 
-#: gui/src/pages/system.rs:136
+#: gui/src/pages/system.rs:143
 #, rust-format
 msgid "Handed back: {list}"
 msgstr ""
@@ -1076,33 +1088,33 @@ msgstr ""
 msgid "Open"
 msgstr ""
 
-#: gui/src/state.rs:142
+#: gui/src/state.rs:143
 msgid "Built-in screen"
 msgstr ""
 
-#: gui/src/state.rs:153
+#: gui/src/state.rs:154
 #, rust-format
 msgid "{m} screen"
 msgstr ""
 
-#: gui/src/state.rs:187
+#: gui/src/state.rs:188
 msgid "no devices"
 msgstr ""
 
-#: gui/src/state.rs:192
+#: gui/src/state.rs:193
 msgid "USB hub"
 msgstr ""
 
-#: gui/src/state.rs:194
+#: gui/src/state.rs:195
 #, rust-format
 msgid "Port {id}"
 msgstr ""
 
-#: gui/src/state.rs:195
+#: gui/src/state.rs:196
 msgid "Unplugged device"
 msgstr ""
 
-#: gui/src/state.rs:201
+#: gui/src/state.rs:202
 #, rust-format
 msgid "{names}, {n} more"
 msgstr ""

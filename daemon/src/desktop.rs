@@ -162,6 +162,29 @@ pub fn lend(output: &str) -> Result<(), String> {
     eval(&lend_rule(output))
 }
 
+/// Makes `output` leasable because a seat holds it and asks for it (the daemon's request to this
+/// session's provider): as `lend`, except that an output already off the desktop, or not this
+/// compositor's, is no error (the lease agent tells), and where it was is remembered only when it
+/// can be (the login screen's account may have nowhere to keep it).
+pub fn lend_for_seat(output: &str) -> Result<(), String> {
+    valid(output)?;
+    let mons = monitors()?;
+    let Some(m) = mons.iter().find(|m| m.name == output) else {
+        return Ok(());
+    };
+    if !m.disabled {
+        if !mons.iter().any(|o| o.name != output && !o.disabled) {
+            return Err(format!(
+                "{output} is the only screen of this session: it stays"
+            ));
+        }
+        let mut all = placements();
+        all.insert(output.to_string(), Placement::of(m));
+        let _ = keep(&all);
+    }
+    eval(&lend_rule(output))
+}
+
 /// Puts `output` back on your desktop, where it was before it was lent. A seat on it loses it
 /// (the caller checks that none is).
 pub fn reclaim(output: &str) -> Result<(), String> {

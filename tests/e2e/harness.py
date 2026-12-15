@@ -163,11 +163,12 @@ hl.config({
 })
 """
 
-    def __init__(self, name, workdir, config="", user=None):
+    def __init__(self, name, workdir, config="", user=None, binary=None):
         """`user`: (uid, gid) to run as, when the tests run as root (as the seat's user would be:
-        no supplementary groups); None runs as ourselves."""
+        no supplementary groups); None runs as ourselves. `binary`: Hyprland, if not the build's."""
         super().__init__(name, workdir)
         self.user = user
+        self.binary = binary or HYPRLAND
         self.runtime = self.workdir / name  # short: unix socket paths are limited to 108 bytes
         self.runtime.mkdir(mode=0o700)
         self.config = self.workdir / f"{name}.lua"
@@ -191,7 +192,7 @@ hl.config({
             creds = {"user": self.user[0], "group": self.user[1], "extra_groups": []}
             env["HOME"] = str(self.workdir)
         with open(self.log, "wb") as log:
-            self.proc = subprocess.Popen([str(HYPRLAND), "--config", str(self.config)], env=env, pass_fds=pass_fds,
+            self.proc = subprocess.Popen([str(self.binary), "--config", str(self.config)], env=env, pass_fds=pass_fds,
                                          stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                                          **creds)
         if self.supervisor:

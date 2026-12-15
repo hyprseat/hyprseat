@@ -499,11 +499,15 @@ class DaemonSeat(unittest.TestCase):
                 self.plugged.append(connector)
         wait_for(lambda: len(self.master.pipes()) >= n, 10, f"{n} connected VKMS outputs")
 
-    def start_a(self, outputs=2, name="A", config=""):
+    def start_a(self, outputs=2, name="A", config="", user=None, leasable=True):
+        """A, as `user` (the admin), its outputs but Virtual-1 leasable from the start if `leasable`."""
+        user = user or self.user
         self.plug(outputs)
         self.pipes = self.master.pipes()
-        config += "".join(f'hl.monitor({{ output = "Virtual-{i}", leasable = true }})\n' for i in range(2, outputs + 1))
-        a = Compositor(name, self.workdir, config, user=self.user)
+        if leasable:
+            config += "".join(f'hl.monitor({{ output = "Virtual-{i}", leasable = true }})\n' for i in range(2, outputs + 1))
+        # another user can't run the build's (under the invoking user's home): the installed one
+        a = Compositor(name, self.workdir, config, user=user, binary=None if user == self.user else B_HYPRLAND)
         self.procs.append(a)
         a.start()
         fd = os.dup(self.master.fd)
@@ -513,17 +517,18 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: a.monitors().get("Virtual-1"), 10, f"{name} to show Virtual-1")
         self.a = a
         self.provider = self.spawn(Provider(f"provider-{name}", self.workdir, self.cli_path, self.socket,
-                                            self.a_env(), self.user))
+                                            self.a_env(user), user))
         return a
 
-    def a_env(self):
-        state = Path(self.workdir) / "state-a"
+    def a_env(self, user=None):
+        user = user or self.user
+        state = Path(self.workdir) / f"state-{user[0]}"
         if not state.exists():
             state.mkdir()
-            os.chown(state, *self.user)
+            os.chown(state, *user)
         return {"PATH": "/usr/bin", "HYPRSEAT_AGENT": str(self.agent_path), "XDG_RUNTIME_DIR": str(self.a.runtime),
                 "WAYLAND_DISPLAY": str(self.a.runtime / self.a.wayland_display()),
-                "HYPRLAND_INSTANCE_SIGNATURE": self.a.signature() or "", "HYPRSEAT_HYPRCTL": str(harness.HYPRCTL),
+                "HYPRLAND_INSTANCE_SIGNATURE": self.a.signature() or "", "HYPRSEAT_HYPRCTL": str(self.root / "hyprctl"),
                 "XDG_STATE_HOME": str(state)}
 
     def agent_log(self, seat):
@@ -820,6 +825,46 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.b_proc(), b)
         self.assertEqual(self.b_mice("mslab14"), {self.mice[0].name}, "B keeps its mouse throughout")
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.assert_nothing_left()
+
+    def revoke_leases(self):
+        """What the kernel does when a lender's DRM master closes (here the test holds it)."""
+        for lessee in self.master.lessees():
+            self.master.revoke(lessee)
+
+    def test_the_login_screen_lends_while_nobody_is_signed_in(self):
+        """seat0's login screen (policy: lender) lends a seat its screen; signing in hands it over
+        to the admin's desktop, signing out back to the login screen. Neither had it leasable."""
+        lender = "mslab16"
+        self.policy.write_text(self.policy.read_text().replace(f"user = {lender}\n", "") + f"lender = {lender}\n")
+        self.restart_daemon()
+        # nobody is signed in: the login screen lends
+        login = self.start_a(name="login", user=ids(lender), leasable=False)
+        wait_for(lambda: f"the login screen ({ids(lender)[0]}) lends screens" in self.daemon.tail(20), 10,
+                 "the daemon to take the login screen as a lender")
+        b = self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2, from the login screen")
+        self.assertFalse(login.monitors().get("Virtual-2"), "Virtual-2 left the login screen")
+        # the lender lends, and that is all it may do
+        r = self.cli("start", "x", "--user", "mslab15", "--output", "Virtual-3", user=ids(lender))
+        self.assertNotEqual(r.returncode, 0)
+        # someone signs in: the login screen goes (its leases with it), their desktop comes
+        login.kill()
+        login.proc.wait()
+        self.revoke_leases()
+        wait_for(lambda: re.search(r"e2e\s+waiting", self.cli("status").stdout), 15, "the seat to wait")
+        a = self.start_a(name="desktop", leasable=False)
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2, from the desktop")
+        self.assertFalse(a.monitors().get("Virtual-2"), "the seat's screen is not on the desktop")
+        # they sign out: back to the login screen
+        a.kill()
+        a.proc.wait()
+        self.revoke_leases()
+        self.start_a(name="login2", user=ids(lender), leasable=False)
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2 again, from the login screen")
+        self.assertEqual(self.b_proc(), b, "B lived through it all")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
         self.assert_nothing_left()
 
     def test_a_seat_runs_on_the_outputs_it_has_and_takes_the_others_as_they_come(self):

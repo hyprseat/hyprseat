@@ -235,7 +235,11 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
             }
             Ok(r) => {
                 eprintln!("hyprseat: leasing {} for {}", r.lease.join(","), r.seat);
-                spawn_agent(&r.lease, &r.seat)
+                // the seat holds them: off this desktop, offered for the lease
+                r.lease
+                    .iter()
+                    .try_for_each(|o| desktop::lend_for_seat(o))
+                    .and_then(|()| spawn_agent(&r.lease, &r.seat))
             }
         };
         match resp {

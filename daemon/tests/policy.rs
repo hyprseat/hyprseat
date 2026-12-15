@@ -14,6 +14,21 @@ fn parses_users_and_ports() {
     assert_eq!(Policy::parse("").unwrap(), Policy::default());
     let p = Policy::parse("greeter = hyprseat-greeter").unwrap();
     assert_eq!(p.greeter.as_deref(), Some("hyprseat-greeter"));
+    // the computer's own login screen lends screens; it reads back as written, and is edited
+    // like the other roles
+    let q = Policy::parse("admin = alice\n")
+        .unwrap()
+        .edited(hyprseatd::policy::Role::Lender, "sddm", true)
+        .unwrap();
+    assert_eq!(q.lenders, ["sddm"]);
+    assert!(
+        q.edited(hyprseatd::policy::Role::Lender, "alice", true)
+            .is_err(),
+        "an admin is no lender"
+    );
+    let p = Policy::parse("admin = alice\nlender = sddm\n").unwrap();
+    assert_eq!(p.lenders, ["sddm"]);
+    assert_eq!(Policy::parse(&p.render()).unwrap(), p);
 }
 
 #[test]
@@ -31,6 +46,11 @@ fn refuses_what_it_does_not_understand() {
         "greeter = g\ngreeter = h",
         "primary = alice\ngreeter = alice",
         "secondary = b\ngreeter = b",
+        // a lender lends, nothing else
+        "lender = root",
+        "admin = alice\nlender = alice",
+        "user = b\nlender = b",
+        "greeter = g\nlender = g",
     ] {
         assert!(Policy::parse(bad).is_err(), "{bad:?}");
     }

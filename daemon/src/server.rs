@@ -61,9 +61,7 @@ struct Port {
 
 impl seat::Daemon for Port {
     fn new_agent(&self) -> io::Result<OwnedFd> {
-        self.d
-            .providers
-            .lease(self.owner, &self.outputs, &self.name)
+        self.d.lease(self.owner, &self.outputs, &self.name)
     }
 
     fn claim(&self, user: &str) -> Result<User, String> {
@@ -109,6 +107,9 @@ pub struct Daemon {
     policy_path: Option<PathBuf>,
     seats: Mutex<BTreeMap<String, Entry>>,
     providers: Providers,
+    /// The computer's own login screen, lending while nobody is signed in to the desktop
+    /// (policy: lender). Seats use it when their owner's session does not provide.
+    lenders: Providers,
     /// Signalled whenever a seat goes away.
     gone: Condvar,
     /// Set when the daemon is stopping: no new seats.
@@ -203,6 +204,7 @@ impl Daemon {
             policy_path,
             seats: Mutex::new(BTreeMap::new()),
             providers: Providers::default(),
+            lenders: Providers::default(),
             gone: Condvar::new(),
             quitting: AtomicBool::new(false),
             assigning: Mutex::new(()),
@@ -609,6 +611,7 @@ impl Daemon {
                 Err(_) => return,
             };
             let mut provide = false;
+            let mut lends = false;
             let mut watch = false;
             let mut mutating = false;
             let resp = if d.truncated {
@@ -622,8 +625,9 @@ impl Daemon {
                     Ok(Request {
                         op: Op::Provide, ..
                     }) if d.fds.is_empty() => match self.may_provide(peer) {
-                        Ok(()) => {
+                        Ok(lender) => {
                             provide = true;
+                            lends = lender;
                             Response::ok()
                         }
                         Err(m) => Response::err(ErrorKind::Refused, m),
@@ -669,6 +673,19 @@ impl Daemon {
                 }
                 return;
             }
+            if provide && lends {
+                // the login screen: it lends what the seats hold, and owns nothing (no audio, no
+                // shares, no setups of its own)
+                log(format!("the login screen ({}) lends screens", peer.uid));
+                let uid = peer.uid;
+                self.lenders.add(peer.uid, sock, move || {
+                    log(format!("the login screen ({uid}) lends no more"));
+                });
+                self.wake_all();
+                // setups that start when their screens are on need only someone to lend them
+                self.setups_on_outputs();
+                return;
+            }
             if provide {
                 // from now on the daemon asks and the provider answers, on this connection
                 log(format!("display provider of {} connected", peer.uid));
@@ -698,8 +715,37 @@ impl Daemon {
         }
     }
 
-    fn may_provide(&self, peer: unix::Peer) -> Result<(), String> {
-        self.is_admin(peer)
+    /// Whether `peer` may lend its session's screens: an admin (their desktop), or the computer's
+    /// own login screen (`true`: policy `lender`).
+    fn may_provide(&self, peer: unix::Peer) -> Result<bool, String> {
+        match self.is_admin(peer) {
+            Ok(()) => Ok(false),
+            Err(m) => {
+                let user = User::name_of(peer.uid).unwrap_or_default();
+                if self.policy.read().unwrap().lenders.contains(&user) {
+                    Ok(true)
+                } else {
+                    Err(m)
+                }
+            }
+        }
+    }
+
+    /// The daemon's end of a new lease agent for a seat of `owner`: from their session, or, while
+    /// it does not provide, from the computer's login screen.
+    fn lease(&self, owner: u32, outputs: &[String], seat: &str) -> io::Result<OwnedFd> {
+        match self.providers.lease(owner, outputs, seat) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match self.lenders.users().first() {
+                Some(l) => self.lenders.lease(*l, outputs, seat),
+                None => Err(e),
+            },
+            r => r,
+        }
+    }
+
+    /// Whether a seat of `uid` can have a screen now: their session or the login screen lends.
+    fn can_lend(&self, uid: u32) -> bool {
+        self.providers.has(uid) || !self.lenders.users().is_empty()
     }
 
     /// Where the outputs' audio goes, through the broker: each logged-in seat its own output's and
@@ -731,6 +777,15 @@ impl Daemon {
                 .and_then(|u| u.parse::<u32>().ok())
                 .is_some_and(|u| !users.contains(&u))
         });
+    }
+
+    /// Tells every seat waiting for its output that a lender is there.
+    fn wake_all(&self) {
+        for e in self.seats.lock().unwrap().values() {
+            if let State::Running { wake, .. } = &e.state {
+                let _ = write_byte(wake);
+            }
+        }
     }
 
     /// Tells the seats of `uid` waiting for their output that a provider is there.
@@ -1637,7 +1692,7 @@ impl Daemon {
     }
 
     /// Setups that start when their outputs are connected: those whose outputs all just were,
-    /// while their owner's session provides.
+    /// while their owner's session provides, or the computer's login screen lends.
     fn setups_on_outputs(self: &Arc<Self>) {
         let list = self.setups.lock().unwrap().clone().unwrap_or_default();
         let watched: Vec<api::Setup> = list.into_iter().filter(|s| s.starts == "outputs").collect();
@@ -1662,7 +1717,7 @@ impl Daemon {
                 seen.remove(&s.name);
                 continue;
             }
-            let provides = User::by_name(&s.owner).is_some_and(|u| self.providers.has(u.uid));
+            let provides = User::by_name(&s.owner).is_some_and(|u| self.can_lend(u.uid));
             if !seen.contains(&s.name) && provides {
                 seen.insert(s.name.clone());
                 self.autostart(s, "its outputs are connected");
@@ -1949,7 +2004,7 @@ impl Daemon {
             Err(m) => return Response::err(ErrorKind::Refused, m),
         };
         let id = spec.name.clone();
-        let agent = match self.providers.lease(peer.uid, outputs, name) {
+        let agent = match self.lease(peer.uid, outputs, name) {
             Ok(a) => a,
             Err(e) => {
                 self.seats.lock().unwrap().remove(&id);
@@ -2212,7 +2267,7 @@ impl Daemon {
         let Some(role) = Role::parse(role) else {
             return Response::err(
                 ErrorKind::Refused,
-                format!("unknown role {role:?} (admin, user, greeter)"),
+                format!("unknown role {role:?} (admin, user, greeter, lender)"),
             );
         };
         let Some(path) = &self.policy_path else {

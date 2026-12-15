@@ -6,6 +6,7 @@
 //! admin = alice
 //! user = bob
 //! greeter = hyprseat-greeter
+//! lender = sddm
 //! allow-port = 5-1
 //! ```
 //!
@@ -14,6 +15,9 @@
 //! - `user`: may log in on a seat (or have one started for them with `--user`).
 //! - `greeter`: a system account (no password, no groups, no other role); without it a seat starts
 //!   only with `--user`.
+//! - `lender`: the account of the computer's own login screen (SDDM's): while nobody is signed in to
+//!   the desktop, its compositor lends the seats the screens they hold. Nothing else (`sudo
+//!   scripts/install.sh login-screen on` adds it).
 //!
 //! `primary` and `secondary`, the names before M3, are still read as `admin` and `user`.
 //!
@@ -34,6 +38,9 @@ pub struct Policy {
     pub users: Vec<String>,
     /// The account login screens run as: no other role, no password, no groups.
     pub greeter: Option<String>,
+    /// The accounts of the computer's own login screen: they lend screens, nothing else.
+    #[serde(default)]
+    pub lenders: Vec<String>,
     pub allow_ports: Vec<String>,
 }
 
@@ -43,6 +50,7 @@ pub enum Role {
     Admin,
     User,
     Greeter,
+    Lender,
 }
 
 impl Role {
@@ -51,6 +59,7 @@ impl Role {
             "admin" => Some(Role::Admin),
             "user" => Some(Role::User),
             "greeter" => Some(Role::Greeter),
+            "lender" => Some(Role::Lender),
             _ => None,
         }
     }
@@ -92,13 +101,16 @@ impl Policy {
             let (key, value) = (key.trim(), value.trim());
             let at = |m: &str| invalid(format!("line {}: {m}", n + 1));
             match key {
-                "admin" | "primary" | "user" | "secondary" | "greeter" if !valid_user(value) => {
+                "admin" | "primary" | "user" | "secondary" | "greeter" | "lender"
+                    if !valid_user(value) =>
+                {
                     return Err(at(&format!("bad user name {value:?}")))
                 }
                 "admin" | "primary" => p.admins.push(value.into()),
                 "user" | "secondary" => p.users.push(value.into()),
                 "greeter" if p.greeter.is_some() => return Err(at("a second greeter")),
                 "greeter" => p.greeter = Some(value.into()),
+                "lender" => p.lenders.push(value.into()),
                 "allow-port" if !valid_port(value) => {
                     return Err(at(&format!("bad port {value:?}")))
                 }
@@ -125,6 +137,16 @@ impl Policy {
                 )));
             }
         }
+        if let Some(l) = self.lenders.iter().find(|l| {
+            *l == "root"
+                || self.admins.contains(l)
+                || self.users.contains(l)
+                || self.greeter.as_ref() == Some(l)
+        }) {
+            return Err(invalid(format!(
+                "the lender account {l} must have no other role"
+            )));
+        }
         Ok(())
     }
 
@@ -143,6 +165,9 @@ impl Policy {
         if let Some(g) = &self.greeter {
             out += &format!("greeter = {g}\n");
         }
+        for l in &self.lenders {
+            out += &format!("lender = {l}\n");
+        }
         for p in &self.allow_ports {
             out += &format!("allow-port = {p}\n");
         }
@@ -159,6 +184,7 @@ impl Policy {
         let list = match role {
             Role::Admin => Some(&mut p.admins),
             Role::User => Some(&mut p.users),
+            Role::Lender => Some(&mut p.lenders),
             Role::Greeter => None,
         };
         match (list, add) {

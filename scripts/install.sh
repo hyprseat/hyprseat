@@ -7,6 +7,11 @@
 #                                        broker's configuration and account (dev-install.sh too)
 #   sudo scripts/install.sh uninstall    removes what `install` put; the compositor and the system
 #                                        files stay (scripts/dev-install.sh uninstall removes them)
+#   sudo scripts/install.sh login-screen on|off
+#                                        this computer's login screen (SDDM's) on Hyprseat's
+#                                        compositor, lending the seats their screens while nobody is
+#                                        signed in (policy: lender = sddm); from the next time the
+#                                        login screen starts. off: SDDM's own again
 #
 # What it installs:
 #   /opt/hyprseat/bin/{hyprseatd,hyprseat,hyprseat-session,hyprseat-overlay,hyprseat-app,
@@ -16,6 +21,8 @@
 #   /etc/systemd/user/hyprseat-{provide,panel}.service (enabled for every user: they start with a
 #                                        graphical session, i.e. with Hyprland under uwsm)
 #   /usr/local/share/applications/io.github.hyprseat.Hyprseat{,.Panel}.desktop
+#   /opt/hyprseat/bin/hyprseat-login-compositor, /opt/hyprseat/share/hyprseat/sddm.conf (used by
+#                                        `login-screen on` only)
 # Rollback: sudo scripts/install.sh uninstall.
 set -euo pipefail
 
@@ -29,6 +36,8 @@ DESKTOP=(io.github.hyprseat.Hyprseat.desktop io.github.hyprseat.Hyprseat.Panel.d
 PAM_SERVICES=(hyprseat hyprseat-login)
 POLICY_DIR=/etc/hyprseat
 SYSUSERS=/etc/sysusers.d/hyprseat.conf
+SDDM_DROPIN=/etc/sddm.conf.d/hyprseat.conf
+SDDM_USER=sddm
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 
 [[ $EUID -eq 0 ]] || { echo "run through sudo" >&2; exit 1; }
@@ -70,6 +79,8 @@ install)
         install -m755 -o root -g root "$target/$b" "$PREFIX/bin/$b"
     done
     install -m755 -o root -g root "$HERE/agent/build/hyprseat-lease-agent" "$PREFIX/bin/hyprseat-lease-agent"
+    install -m755 -o root -g root "$HERE/packaging/sddm/hyprseat-login-compositor" "$PREFIX/bin/hyprseat-login-compositor"
+    install -Dm644 -o root -g root "$HERE/packaging/sddm/hyprseat.conf" "$PREFIX/share/hyprseat/sddm.conf"
     for l in "${LINKS[@]}"; do
         ln -sfn "$PREFIX/bin/$l" "/usr/local/bin/$l"
     done
@@ -95,7 +106,36 @@ install)
 system-files)
     system_files
     ;;
+login-screen)
+    case "${2:-}" in
+    on)
+        [[ -x $PREFIX/bin/hyprseat-login-compositor ]] || { echo "install Hyprseat first" >&2; exit 1; }
+        getent passwd "$SDDM_USER" >/dev/null || { echo "no $SDDM_USER account: is SDDM the display manager?" >&2; exit 1; }
+        "$PREFIX/bin/hyprseat" policy add lender "$SDDM_USER" >/dev/null
+        install -Dm644 -o root -g root "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"
+        echo "the login screen lends the seats their screens from the next time it starts (sign out, or reboot)"
+        echo "back: sudo $0 login-screen off   (from a text console: Ctrl+Alt+F3, then the same)"
+        ;;
+    off)
+        if [[ -e $SDDM_DROPIN ]] && cmp -s "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"; then
+            rm -f "$SDDM_DROPIN"
+        elif [[ -e $SDDM_DROPIN ]]; then
+            echo "$SDDM_DROPIN is not the one Hyprseat installs: left alone" >&2
+        fi
+        "$PREFIX/bin/hyprseat" policy remove lender "$SDDM_USER" >/dev/null 2>&1 || true
+        echo "SDDM's own login screen from the next time it starts"
+        ;;
+    *)
+        echo "usage: sudo $0 login-screen on|off" >&2
+        exit 2
+        ;;
+    esac
+    ;;
 uninstall)
+    # the login screen first: SDDM must not be left pointing at a compositor that is gone
+    if [[ -e $SDDM_DROPIN ]] && cmp -s "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"; then
+        rm -f "$SDDM_DROPIN"
+    fi
     systemctl disable --now --quiet hyprseatd.service 2>/dev/null || true
     systemctl --global disable --quiet "${USER_UNITS[@]}" 2>/dev/null || true
     rm -f "$UNIT" "${USER_UNITS[@]/#//etc/systemd/user/}"
@@ -104,11 +144,12 @@ uninstall)
     for l in "${LINKS[@]}"; do
         [[ $(readlink "/usr/local/bin/$l" 2>/dev/null) != "$PREFIX/bin/$l" ]] || rm -f "/usr/local/bin/$l"
     done
-    for b in "${BINS[@]}" hyprseat-lease-agent; do rm -f "$PREFIX/bin/$b"; done
+    for b in "${BINS[@]}" hyprseat-lease-agent hyprseat-login-compositor; do rm -f "$PREFIX/bin/$b"; done
+    rm -f "$PREFIX/share/hyprseat/sddm.conf"
     echo "removed Hyprseat from $PREFIX/bin, its services and its applications"
     ;;
 *)
-    echo "usage: sudo $0 [install | system-files | uninstall]" >&2
+    echo "usage: sudo $0 [install | system-files | login-screen on|off | uninstall]" >&2
     exit 2
     ;;
 esac

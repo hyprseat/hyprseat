@@ -147,7 +147,9 @@ The TV now shows a login screen, driven by the mouse on `3-7` and whatever is pl
 The app does the same with a few clicks: `hyprseat-app`, then New seat (you pick the keyboard and
 the mouse by using them). Whoever sits at a seat gets their sticks, Eject, Lock and Sign out from a small panel the
 daemon starts in their desktop; on yours, the user services `hyprseat-provide` and
-`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm.
+`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm. With
+`sudo scripts/install.sh login-screen on`, SDDM's login screen runs on Hyprseat's compositor and
+lends the seats their screens while nobody is signed in (`docs/design/arbiter.md`).
 
 ## Commands
 

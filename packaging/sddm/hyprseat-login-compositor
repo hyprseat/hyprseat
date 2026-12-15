@@ -1,0 +1,49 @@
+#!/bin/sh
+# The compositor of this computer's own login screen (SDDM's [Wayland] CompositorCommand, set by
+# /etc/sddm.conf.d/hyprseat.conf): Hyprseat's Hyprland, so that while nobody is signed in to the
+# desktop the login screen lends the seats the screens they hold (`hyprseat provide`, as the
+# greeter's account, policy `lender`). SDDM runs it as its greeter account, in the greeter's
+# session on seat0, then starts its greeter in it.
+#
+# The keyboard layout is the system's (localectl's X11 layout), as SDDM's X11 login screen had.
+# Rollback: remove /etc/sddm.conf.d/hyprseat.conf (`sudo scripts/install.sh login-screen off`).
+set -eu
+bin=${HYPRSEAT_BIN:-/opt/hyprseat/bin}
+dir=${XDG_RUNTIME_DIR:?no runtime directory}
+
+xkb() {
+    sed -n "s/^[[:space:]]*Option[[:space:]]*\"$1\"[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+        "${HYPRSEAT_XKB_CONF:-/etc/X11/xorg.conf.d/00-keyboard.conf}" 2>/dev/null | head -n 1
+}
+# only plain XKB names go into the configuration
+plain() { case $1 in *[!A-Za-z0-9_,-]*) echo "" ;; *) echo "$1" ;; esac; }
+layout=$(plain "$(xkb XkbLayout)")
+variant=$(plain "$(xkb XkbVariant)")
+model=$(plain "$(xkb XkbModel)")
+
+conf=$dir/hyprseat-login.lua
+umask 077
+cat >"$conf" <<EOF
+-- written by hyprseat-login-compositor: this computer's login screen
+hl.config({
+    input = { kb_layout = "${layout:-us}", kb_variant = "$variant", kb_model = "$model" },
+    general = { gaps_in = 0, gaps_out = 0, border_size = 0 },
+    decoration = { rounding = 0 },
+    animations = { enabled = false },
+    misc = { disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0,
+             disable_watchdog_warning = true },
+    ecosystem = { no_update_news = true, no_donation_nag = true },
+    xwayland = { enabled = false },
+})
+-- as SDDM's X11 login screen had it: every screen at its preferred mode, unscaled
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+-- the greeter fills each screen it is on
+hl.window_rule({ match = { class = ".*" }, fullscreen = true })
+hl.on("hyprland.start", function()
+    -- lend the seats their screens for as long as this login screen runs (the service may come
+    -- up after it, at boot: try again)
+    hl.exec_cmd([==[while kill -0 \$PPID 2>/dev/null; do HYPRSEAT_HYPRCTL=$bin/hyprctl $bin/hyprseat provide; sleep 3; done]==])
+end)
+EOF
+[ -z "${HYPRSEAT_CONFIG_ONLY:-}" ] || { cat "$conf"; exit 0; }
+exec "$bin/Hyprland" --config "$conf"
