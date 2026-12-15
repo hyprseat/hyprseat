@@ -247,6 +247,48 @@ pub fn text_button(label: &str) -> gtk::Button {
     b
 }
 
+/// Takes `outputs` off the caller's desktop for the seats (`lend`) or puts them back where they
+/// were, through their compositor and off the main thread; then `done`, or the reason in a toast.
+pub fn desktop(c: &C, outputs: Vec<String>, lend: bool, done: impl FnOnce(&C) + 'static) {
+    let c = c.clone();
+    glib::spawn_future_local(async move {
+        let r = gio::spawn_blocking(move || {
+            for o in &outputs {
+                if lend {
+                    hyprseatd::desktop::lend(o)?;
+                } else {
+                    hyprseatd::desktop::reclaim(o)?;
+                }
+            }
+            Ok::<(), String>(())
+        })
+        .await
+        .unwrap_or_else(|_| Err("it stopped half way".into()));
+        match r {
+            Ok(()) => done(&c),
+            Err(e) => c.toast(&sentence(&e)),
+        }
+        c.refresh();
+    });
+}
+
+/// A seat stopped: its screens stay free for the next one, and the toast offers them back to the
+/// desktop.
+pub fn stopped(c: &C, seat: &str, outputs: Vec<String>) {
+    let t = adw::Toast::new(&format!("{seat} stopped"));
+    t.set_timeout(8);
+    if !outputs.is_empty() {
+        t.set_button_label(Some("Use on my desktop"));
+        let c2 = c.clone();
+        t.connect_button_clicked(move |_| {
+            desktop(&c2, outputs.clone(), false, |c| {
+                c.toast("Back on your desktop")
+            })
+        });
+    }
+    c.toasts.add_toast(t);
+}
+
 /// Puts the name of the seat that has `output` on it for a few seconds: through the service for a
 /// seat's screen, by ourselves (`hyprseat-overlay`) for one of the caller's own.
 pub fn show_on(c: &C, output: &str) {

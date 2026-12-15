@@ -24,8 +24,9 @@ weston --backend=headless --renderer=pixman --width="${SHOT_WIDTH:-1280}" --heig
 for _ in $(seq 50); do [[ -S $run/wl-shot && -S $socket ]] && break; sleep 0.1; done
 style=()
 [[ ${SHOT_DARK:-} == 1 ]] && style=(ADW_DEBUG_COLOR_SCHEME=prefer-dark)
-# no session bus: an app already open on the desktop would be asked instead (one instance)
-env WAYLAND_DISPLAY=wl-shot GDK_BACKEND=wayland HYPRSEAT_SOCKET="$socket" GTK_A11Y=none DBUS_SESSION_BUS_ADDRESS=disabled: "${style[@]}" \
+# no session bus: an app already open on the desktop would be asked instead (one instance); no
+# hyprctl: the stand-in's screens are not this desktop's
+env WAYLAND_DISPLAY=wl-shot GDK_BACKEND=wayland HYPRSEAT_SOCKET="$socket" GTK_A11Y=none DBUS_SESSION_BUS_ADDRESS=disabled: HYPRSEAT_HYPRCTL=/bin/false "${style[@]}" \
     "$app" "$@" >"$run/app.log" 2>&1 & pids+=($!)
 sleep "${SHOT_WAIT:-3}"
 (cd "$out" && WAYLAND_DISPLAY=wl-shot weston-screenshooter >/dev/null 2>&1)

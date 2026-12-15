@@ -73,7 +73,18 @@ impl Page for Devices {
         // screens first: they are the seats' too
         let g = adw::PreferencesGroup::builder().title("Screens").build();
         let mut any = false;
-        for o in s.outputs.iter().filter(|o| o.connected || o.seat.is_some()) {
+        // yours, then the seats' by number, then the free ones
+        let mut screens: Vec<&api::Output> = s
+            .outputs
+            .iter()
+            .filter(|o| o.connected || o.seat.is_some())
+            .collect();
+        screens.sort_by_key(|o| match &o.seat {
+            Some(seat) => (1, s.number(seat).unwrap_or(usize::MAX), o.name.clone()),
+            None if s.mine(o) => (0, 0, o.name.clone()),
+            None => (2, 0, o.name.clone()),
+        });
+        for o in screens {
             let owner = match &o.seat {
                 Some(seat) => format!("On {seat}"),
                 None if s.mine(o) => "On your desktop".into(),
@@ -104,6 +115,29 @@ impl Page for Devices {
                 b.set_tooltip_text(Some("Show whose screen it is, on it"));
                 let (c2, n) = (c.clone(), o.name.clone());
                 b.connect_clicked(move |_| ui::show_on(&c2, &n));
+                r.add_suffix(&b);
+            }
+            // your desktop keeps one screen at least
+            if s.mine(o) && s.outputs.iter().filter(|x| s.mine(x)).count() > 1 {
+                let b = ui::text_button("Free for seats");
+                b.set_tooltip_text(Some("Take it off your desktop: a seat can have it"));
+                let (c2, n) = (c.clone(), o.name.clone());
+                b.connect_clicked(move |_| {
+                    let n2 = n.clone();
+                    ui::desktop(&c2, vec![n.clone()], true, move |c| {
+                        c.toast(&format!("{n2} is free for the seats"))
+                    })
+                });
+                r.add_suffix(&b);
+            } else if s.free(o) {
+                let b = ui::text_button("Use on my desktop");
+                let (c2, n) = (c.clone(), o.name.clone());
+                b.connect_clicked(move |_| {
+                    let n2 = n.clone();
+                    ui::desktop(&c2, vec![n.clone()], false, move |c| {
+                        c.toast(&format!("{n2} is on your desktop again"))
+                    })
+                });
                 r.add_suffix(&b);
             }
             g.add(&r);

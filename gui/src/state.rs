@@ -134,6 +134,11 @@ impl Snapshot {
 
 /// A screen as people call it: its model, or its maker's name, or its connector.
 pub fn screen_name(o: &api::Output) -> String {
+    // a laptop's panel says little about itself, and it is the one in front of you anyway
+    let built_in = ["eDP", "LVDS", "DSI"].iter().any(|p| o.name.starts_with(p));
+    if o.model.is_empty() && built_in {
+        return "Built-in screen".into();
+    }
     if !o.model.is_empty() {
         let maker = maker_name(&o.maker);
         if maker.is_empty() || o.model.to_lowercase().starts_with(&maker.to_lowercase()) {
@@ -142,7 +147,6 @@ pub fn screen_name(o: &api::Output) -> String {
         return format!("{maker} {}", o.model);
     }
     match maker_name(&o.maker) {
-        "" if o.name.starts_with("eDP") || o.name.starts_with("LVDS") => "Built-in screen".into(),
         "" => o.name.clone(),
         m => format!("{m} screen"),
     }

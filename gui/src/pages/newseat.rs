@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 use hyprseatd::api::{self, Op};
 
 use crate::client;
@@ -98,11 +98,34 @@ pub fn open(c: &C, screen: Option<String>) {
         g.add(
             &adw::ActionRow::builder()
                 .title("No screen is free")
-                .subtitle("Plug one in, or stop a seat: its screens stay free.")
+                .subtitle("Plug one in, stop a seat, or take one of your desktop’s.")
                 .build(),
         );
     }
     p1.add(&g);
+    let yours: Vec<&api::Output> = s.outputs.iter().filter(|o| s.mine(o)).collect();
+    if yours.len() > 1 {
+        let g3 = adw::PreferencesGroup::builder()
+            .title("On your desktop")
+            .description("Chosen, it leaves your desktop for this seat. Your desktop keeps one.")
+            .build();
+        for o in &yours {
+            let check = gtk::CheckButton::new();
+            check.set_active(screen.as_deref() == Some(o.name.as_str()));
+            let r = adw::ActionRow::builder()
+                .title(state::screen_name(o))
+                .subtitle(match &o.mode {
+                    Some(m) => format!("{} · {m}", o.name),
+                    None => o.name.clone(),
+                })
+                .activatable_widget(&check)
+                .build();
+            r.add_prefix(&check);
+            g3.add(&r);
+            screens.push((o.name.clone(), check));
+        }
+        p1.add(&g3);
+    }
     if !unplugged.is_empty() {
         let g2 = adw::PreferencesGroup::builder()
             .title("Not plugged in now")
@@ -273,6 +296,14 @@ impl Wizard {
             .collect()
     }
 
+    /// The chosen screens your desktop shows now: lent to the seats before it starts.
+    fn from_desktop(&self) -> Vec<String> {
+        self.chosen_screens()
+            .into_iter()
+            .filter(|n| self.snap.output(n).is_some_and(|o| self.snap.mine(o)))
+            .collect()
+    }
+
     fn chosen_devices(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .picked
@@ -301,7 +332,17 @@ impl Wizard {
         self.next
             .set_label(if step == STEPS { "Start" } else { "Next" });
         self.next.set_sensitive(match step {
-            1 => !self.chosen_screens().is_empty(),
+            // your desktop keeps a screen
+            1 => {
+                !self.chosen_screens().is_empty()
+                    && self.from_desktop().len()
+                        < self
+                            .snap
+                            .outputs
+                            .iter()
+                            .filter(|o| self.snap.mine(o))
+                            .count()
+            }
             2 => !self.chosen_devices().is_empty(),
             3 => self.name_ok(),
             _ => true,
@@ -546,7 +587,23 @@ impl Wizard {
         self.back.set_sensitive(false);
         self.next.set_label("Starting…");
         let w = self.clone();
+        let lend = self.from_desktop();
         glib::spawn_future_local(async move {
+            // the screens of your desktop leave it first
+            if !lend.is_empty() {
+                let r = gio::spawn_blocking(move || {
+                    lend.iter().try_for_each(|o| hyprseatd::desktop::lend(o))
+                })
+                .await
+                .unwrap_or_else(|_| Err(String::from("it stopped half way")));
+                if let Err(e) = r {
+                    w.c.toast(&ui::sentence(&e));
+                    w.back.set_sensitive(true);
+                    w.update();
+                    w.c.refresh();
+                    return;
+                }
+            }
             match client::ask(op).await {
                 Ok(_) => {
                     if let Some(u) = add_to {

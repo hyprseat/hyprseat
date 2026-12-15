@@ -202,11 +202,13 @@ fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
         ),
         None => "The login screen goes away. Its devices come back to you; its screens stay free.".into(),
     };
-    let seat = st.seat.clone();
+    let (seat, outputs) = (st.seat.clone(), st.outputs.clone());
     c.confirm(&format!("Stop {seat}?"), &body, "Stop", true, move |c| {
         if let Some(d) = close {
             d.close();
         }
-        c.act(Op::Stop { seat: seat.clone() }, format!("{seat} stopped"));
+        c.run(Op::Stop { seat: seat.clone() }, move |c, _| {
+            ui::stopped(c, &seat, outputs)
+        });
     });
 }

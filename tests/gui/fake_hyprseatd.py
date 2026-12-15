@@ -49,7 +49,7 @@ STATE = {
         out("DP-4", "", "", seat="lab", connected=False, enabled=False),
         out("DP-5", "BNQ", "GW2480", enabled=False),
         out("HDMI-A-3", "ACR", "H6517ST", "1920x1080", enabled=False),
-        out("eDP-1", "", "", "2560x1600", connected=False, enabled=False),
+        out("eDP-1", "SDC", "", "2560x1600"),
     ],
     "devices": [
         dev("1-2:048d:c997", "ITE Device(8910) Keyboard", removable="fixed", selectable=False),
