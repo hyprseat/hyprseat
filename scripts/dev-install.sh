@@ -9,6 +9,7 @@
 #                                    ($PREFIX/share/hyprseat/audio) and its system account
 #                                    (hyprseat-audio, through /etc/sysusers.d/hyprseat.conf)
 #   dev-install.sh uninstall         removes all of it; the stock session never changes
+# Then scripts/install.sh builds and installs Hyprseat itself (the daemon, the app, the services).
 #
 # <stage> comes from `DESTDIR=<stage> cmake --install` of the hyprseat branches (see README.md).
 set -euo pipefail
@@ -32,31 +33,13 @@ install)
     install -Dm644 "$HERE/packaging/dev/hyprland-hyprseat.desktop" "$SESSION"
     echo "installed $PREFIX and $SESSION"
     if [[ -x $PREFIX/bin/hyprseatd ]]; then
-        for s in "${PAM_SERVICES[@]}"; do
-            [[ ! -e /etc/pam.d/$s ]] || cmp -s "$HERE/dist/pam.d/$s" "/etc/pam.d/$s" ||
-                { echo "/etc/pam.d/$s exists and is not ours: left alone" >&2; exit 1; }
-        done
-        for s in "${PAM_SERVICES[@]}"; do
-            install -m644 -o root -g root "$HERE/dist/pam.d/$s" "/etc/pam.d/$s"
-        done
-        install -d -m755 -o root -g root "$POLICY_DIR"
-        if [[ ! -e $POLICY_DIR/policy.conf ]]; then
-            [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]] || { echo "run through sudo: the policy's admin is you" >&2; exit 1; }
-            sed "s/@ADMIN@/$SUDO_USER/" "$HERE/packaging/dev/policy.conf.in" > "$POLICY_DIR/policy.conf"
-            chown root:root "$POLICY_DIR/policy.conf"
-            chmod 644 "$POLICY_DIR/policy.conf"
-        fi
-        echo "installed /etc/pam.d/{${PAM_SERVICES[*]}} and $POLICY_DIR/policy.conf"
-        install -d -m755 "$PREFIX/share/hyprseat"
-        cp -r --no-preserve=ownership,mode "$HERE/packaging/audio" "$PREFIX/share/hyprseat/audio"
-        chown -R root:root "$PREFIX/share/hyprseat/audio"
-        find "$PREFIX/share/hyprseat/audio" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
-        install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
-        systemd-sysusers "$SYSUSERS"
-        echo "installed the audio broker's configuration and account (hyprseat-audio)"
+        # the same as an install of Hyprseat itself
+        bash "$HERE/scripts/install.sh" system-files
     fi
     ;;
 uninstall)
+    # Hyprseat's services and applications first
+    bash "$HERE/scripts/install.sh" uninstall || true
     rm -rf --one-file-system "$PREFIX"
     rm -f "$SESSION"
     # the daemon's: ours only if it is the file we install

@@ -10,4 +10,14 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [[ $EUID -eq 0 ]] || make -s -C "$ROOT/agent" # never leave root-owned build files
 cd "$ROOT/tests/e2e"
-exec python3 -m unittest -v "${@:-test_lease}"
+# an installed hyprseatd would take the test sticks and devices for the desktop: it pauses while
+# the tests run (never with a seat up: the tests stop compositors of the test accounts)
+if [[ $EUID -eq 0 ]] && systemctl is-active -q hyprseatd.service 2>/dev/null; then
+    if [[ -n $(/opt/hyprseat/bin/hyprseat status 2>/dev/null) ]]; then
+        echo "hyprseatd.service runs seats: stop them before the tests" >&2
+        exit 1
+    fi
+    systemctl stop hyprseatd.service
+    trap 'systemctl start hyprseatd.service' EXIT
+fi
+python3 -m unittest -v "${@:-test_lease}"

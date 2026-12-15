@@ -117,12 +117,16 @@ You need:
   pango and cairo.
 
 ```sh
-cargo build --release -p hyprseatd -p hyprseat-overlay -p hyprseat-app && make -C agent
-sudo scripts/dev-install.sh install     # /opt/hyprseat, PAM services, /etc/hyprseat/policy.conf
+sudo scripts/dev-install.sh install <stage>   # the patched compositor in /opt/hyprseat, PAM, the policy
+sudo scripts/install.sh                       # builds Hyprseat and installs it there, with its services
 ```
 
-Then add `exec-once = hyprseat provide` to your Hyprland config, and a greeter account (a system
-user with no password) to the policy.
+`install.sh` puts the daemon, the CLI, the app and their helpers in `/opt/hyprseat/bin` (with
+`hyprseat` and `hyprseat-app` in `/usr/local/bin`), enables `hyprseatd.service`, and the user
+services that lend your screens and show your panel with your session (Hyprland under uwsm; without
+it, the app's System page starts lending). It changes no configuration of yours. Add a greeter
+account (a system user with no password) to the policy for login screens. `sudo scripts/install.sh
+uninstall` takes it all away again.
 
 ## Quick start
 
