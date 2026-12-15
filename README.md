@@ -115,7 +115,7 @@ You need:
 - SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain.
 
 ```sh
-cargo build --release -p hyprseatd && make -C agent
+cargo build --release -p hyprseatd -p hyprseat-overlay && make -C agent
 sudo scripts/dev-install.sh install     # /opt/hyprseat, PAM services, /etc/hyprseat/policy.conf
 ```
 
@@ -143,9 +143,10 @@ The TV now shows a login screen, driven by the mouse on `3-7` and whatever is pl
 | `stop <seat>` · `status` | end a seat · list seats |
 | `devices` · `outputs` | USB devices, hubs and ports · screens; and who holds them |
 | `identify` | press a key or move a mouse: it names that device |
+| `show <output>` | the name of its seat on that screen, for a few seconds |
 | `assign <claim> <seat>` · `unassign <claim>` | move a device now, even in use · give it back to you |
 | `share <claim> <seat>[:ro]...` · `unshare <claim>` | share with the seats named (`seat0`: you) · end the share |
-| `media` · `eject [--force] <claim>` · `mount <claim>` | mounted sticks · close your side of one · open it again |
+| `media` · `eject [--force] <claim>\|<path>` · `mount <claim>` | mounted sticks · close your side of one · open it again |
 | `audio [<output> <seat>\|seat0\|follow]` | where each monitor's sound goes, and send it elsewhere |
 | `setups` · `setup save\|apply\|delete <name>` | what runs, saved to come back to, by hand or by itself |
 | `watch` | a line each time something changes |
@@ -170,6 +171,7 @@ for whatever is plugged in there.
 |---|---|
 | `daemon/` | `hyprseatd`, the `hyprseat` CLI, `hyprseat-session` (PAM), the API |
 | `agent/` | the lease agent that runs in your session |
+| `overlay/` | `hyprseat-overlay`: a seat's name on its screens |
 | `patches/` | Hyprland and Aquamarine patch series |
 | `packaging/` | configs of the audio broker and system users |
 | `docs/` | design notes and the compositor supervisor protocol |

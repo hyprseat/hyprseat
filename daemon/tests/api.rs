@@ -91,6 +91,16 @@ fn m5_ops() {
     );
     assert!(parse(r#"{"v":1,"op":"setup-apply","name":"Evening"}"#).is_ok());
     assert!(parse(r#"{"v":1,"op":"setup-apply"}"#).is_err());
+    assert_eq!(
+        parse(r#"{"v":1,"op":"show","output":"HDMI-A-1"}"#)
+            .unwrap()
+            .op,
+        Op::Show {
+            output: "HDMI-A-1".into(),
+            seconds: None
+        }
+    );
+    assert!(parse(r#"{"v":1,"op":"show"}"#).is_err());
     // an event is one field
     let e: Event = serde_json::from_str(r#"{"event":"seats"}"#).unwrap();
     assert!(EVENTS.contains(&e.event.as_str()));

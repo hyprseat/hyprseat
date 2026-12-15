@@ -19,5 +19,6 @@ pub mod seat;
 pub mod secret;
 pub mod server;
 pub mod setups;
+pub mod show;
 pub mod storage;
 pub mod unix;

@@ -6,7 +6,7 @@
 //!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
-//!             [--user-media DIR] [--setups PATH|none]
+//!             [--user-media DIR] [--setups PATH|none] [--overlay PATH]
 //!
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
 //! `--audio-output` names the broker node of an output's audio instead of finding it, and
@@ -15,7 +15,8 @@
 //! runtime directories are (/run/user): both for tests, which must not touch the desktop's audio.
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
-//! (/var/lib/hyprseat/setups.json).
+//! (/var/lib/hyprseat/setups.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
+//! users run to show a seat's name on its screens.
 
 use hyprseatd::{api, broker, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -58,6 +59,7 @@ fn run() -> Result<(), String> {
             "--run-dir" => cfg.run_dir = value()?.into(),
             "--hyprland" => cfg.hyprland = value()?.into(),
             "--session-helper" => cfg.session_helper = value()?.into(),
+            "--overlay" => cfg.overlay = value()?.into(),
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
             "--greeter" => cfg.greeter = value()?.into(),
             "--user-media" => user_media = Some(PathBuf::from(value()?)),

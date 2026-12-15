@@ -3,6 +3,7 @@
 //!   hyprseat [--socket PATH] status
 //!   hyprseat [--socket PATH] devices
 //!   hyprseat [--socket PATH] outputs
+//!   hyprseat [--socket PATH] show <output> [--seconds N]
 //!   hyprseat [--socket PATH] watch
 //!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
 //!   hyprseat [--socket PATH] stop <seat>
@@ -11,7 +12,7 @@
 //!   hyprseat [--socket PATH] share <claim> <seat>[:ro]...
 //!   hyprseat [--socket PATH] unshare <claim>
 //!   hyprseat [--socket PATH] media
-//!   hyprseat [--socket PATH] eject [--force] <claim>
+//!   hyprseat [--socket PATH] eject [--force] <claim>|<path>
 //!   hyprseat [--socket PATH] mount <claim>
 //!   hyprseat [--socket PATH] audio [<output> <seat>|seat0|follow]
 //!   hyprseat [--socket PATH] provide
@@ -51,10 +52,15 @@
 //! unless you are an admin); `eject` closes your side of a claim's storage, and says when nobody
 //! uses it any more and it can be unplugged. It refuses while a program of yours has something
 //! open there, and names it; `--force` closes it anyway, and what was not saved yet is lost.
-//! `mount` opens again what you ejected, while the device is still yours to use.
+//! `mount` opens again what you ejected, while the device is still yours to use. `eject` takes the
+//! path of a stick (or of anything in it) as well: what a file manager's custom action passes
+//! (Thunar: `hyprseat eject %f`), since their own Unmount cannot close the daemon's mounts.
 //!
 //! `outputs` lists the graphics cards' connectors: whether a monitor is plugged in, which one, and
-//! the seat it belongs to. `watch` prints a line each time what `status`, `devices`, `outputs`,
+//! the seat it belongs to. `show` puts the name of its seat on an output for a few seconds (5 by
+//! default), to tell which screen is which: through the daemon, in the seat's session, for a
+//! seat's output (yours, or any as an admin); by itself, in your session, for one of your own
+//! ($HYPRSEAT_OVERLAY, or hyprseat-overlay next to this program). `watch` prints a line each time what `status`, `devices`, `outputs`,
 //! `media`, `audio` or `policy` report changes (`seats`, `devices`...), until interrupted.
 //!
 //! `audio` lists where each output's audio goes (a seat, `seat0`: the admins' own sessions,
@@ -270,6 +276,46 @@ fn connected_outputs() -> Vec<String> {
     out
 }
 
+/// The claim of the caller's stick that `path` is in (`/run/media/<user>/<label>/...`).
+fn device_at(socket: &std::path::Path, path: &str) -> Result<String, String> {
+    // SAFETY: plain query.
+    let me = User::name_of(unsafe { libc::getuid() }).unwrap_or_default();
+    let path = std::path::Path::new(path);
+    call(socket, Op::Media)?
+        .media
+        .unwrap_or_default()
+        .into_iter()
+        .find(|m| {
+            m.doors
+                .iter()
+                .any(|d| d.user == me && path.starts_with(&d.path))
+        })
+        .map(|m| m.device)
+        .ok_or(format!("{} is on no stick of yours", path.display()))
+}
+
+/// Shows `seat0` on one of the caller's own outputs, in their own session.
+fn show_here(output: &str, seconds: u32) -> Result<(), String> {
+    let overlay = std::env::var_os("HYPRSEAT_OVERLAY")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| Some(p.parent()?.join("hyprseat-overlay")))
+        })
+        .ok_or("hyprseat-overlay was not found")?;
+    let st = std::process::Command::new(&overlay)
+        .args(["--title", "seat0", "--output", output, "--seconds"])
+        .arg(seconds.to_string())
+        .status()
+        .map_err(|e| format!("{}: {e}", overlay.display()))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("{}: {st}", overlay.display()))
+    }
+}
+
 fn doctor(socket: &std::path::Path) -> Result<bool, String> {
     let mut r = Report { failed: false };
     // SAFETY: plain query.
@@ -399,7 +445,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | outputs | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -460,6 +506,28 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         monitor
                     },
                 );
+            }
+        }
+        "show" => {
+            let output = args.next().ok_or("show needs an output")?;
+            let seconds = match (args.next().as_deref(), args.next()) {
+                (None, _) => None,
+                (Some("--seconds"), Some(v)) => {
+                    Some(v.parse().map_err(|_| format!("bad --seconds {v}"))?)
+                }
+                (Some(a), _) => return Err(format!("unknown argument {a}")),
+            };
+            let all = call(&socket, Op::Outputs)?.outputs.unwrap_or_default();
+            let o = all
+                .iter()
+                .find(|o| o.name == output)
+                .ok_or(format!("no output {output} (see hyprseat outputs)"))?;
+            if o.seat.is_some() {
+                call(&socket, Op::Show { output, seconds })?;
+            } else if o.enabled {
+                show_here(&output, seconds.unwrap_or(5))?;
+            } else {
+                return Err(format!("{output} shows nothing now"));
             }
         }
         "watch" => {
@@ -563,6 +631,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 force = true;
                 device = args.next().ok_or("eject needs a device")?;
             }
+            if device.starts_with('/') {
+                device = device_at(&socket, &device)?;
+            }
+            // not one of the programs keeping it busy (a file manager runs us in the folder)
+            let _ = std::env::set_current_dir("/");
             let unplug = call(
                 &socket,
                 Op::Eject {

@@ -79,6 +79,8 @@ pub struct Config {
     pub storage: Option<std::sync::Arc<crate::storage::Storage>>,
     /// Where the setups are kept; None: no setups.
     pub setups: Option<PathBuf>,
+    /// hyprseat-overlay, which shows a seat's name on its screens.
+    pub overlay: PathBuf,
 }
 
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the

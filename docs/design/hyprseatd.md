@@ -136,9 +136,10 @@ are the journal.
 | `policy` | anyone | the policy the daemon applies |
 | `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
 | `outputs` | anyone | connectors: monitor plugged, driven, its maker and model, the seat holding it (`m5.md`) |
+| `show` | an admin, root, the seat's user | `{output, seconds?}`: the seat's name on that screen for a few seconds |
 | `watch` | anyone | the connection becomes an event stream: `{"event": kind}` when an op's answer changes |
 | `media`, `share`, `audio` | see `m4.md` | |
-| `eject` | whoever has a door | `{device, force?}`: refused, naming the caller's programs, while something is open there, unless `force` |
+| `eject` | whoever has a door | `{device, force?}` (the CLI also takes a path in the stick): refused, naming the caller's programs, while something is open there, unless `force` |
 | `mount` | whoever ejected | `{device}`: their doors open again, while the device is still theirs |
 | `identify` | an admin, or root | `{exclude?, seconds?}`: the free device used next, and its kind |
 | `setups`, `setup-save`, `setup-apply`, `setup-delete` | anyone lists; admins change | setups (`m5.md`) |

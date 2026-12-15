@@ -36,6 +36,7 @@ DAEMON = ROOT / "target/debug/hyprseatd"
 AUDIO_CONFIG = ROOT / "packaging/audio"
 BROKER = "hyprseat-audio"
 CLI = ROOT / "target/debug/hyprseat"
+OVERLAY = ROOT / "target/debug/hyprseat-overlay"
 SESSION = ROOT / "target/debug/hyprseat-session"
 # the service file the daemon's helper opens B's session with (installed: /etc/pam.d/hyprseat)
 PAM_SERVICE = """account required pam_unix.so
@@ -364,7 +365,9 @@ class Daemon(Process):
                      "--polkit-rules", str(polkit or "none"),
                      # the users' doors to storage: never the real /run/media in tests
                      "--user-media", str(run_dir) + "-media",
-                     "--setups", str(Path(workdir) / "setups.json")] + [str(a) for a in (audio or ["--audio", "none"])]
+                     "--setups", str(Path(workdir) / "setups.json"),
+                     # staged next to the CLI and the socket, where the seats' users can run it
+                     "--overlay", str(Path(socket).parent / "hyprseat-overlay")] + [str(a) for a in (audio or ["--audio", "none"])]
         if greeter:
             self.args += ["--greeter", str(greeter)]
         self.socket = socket
@@ -415,7 +418,8 @@ class DaemonSeat(unittest.TestCase):
         # the CLI runs as other users too, who cannot reach the build tree
         self.cli_path = self.root / "hyprseat"
         self.agent_path = self.root / "hyprseat-lease-agent"
-        for src, dst in ((CLI, self.cli_path), (harness.AGENT, self.agent_path)):
+        for src, dst in ((CLI, self.cli_path), (harness.AGENT, self.agent_path),
+                         (OVERLAY, self.root / "hyprseat-overlay")):
             shutil.copy(src, dst)
             os.chmod(dst, 0o755)
         self.policy = self.root / "policy.conf"
@@ -879,6 +883,39 @@ class DaemonSeat(unittest.TestCase):
         anyone("seats")
         self.assertEqual(self.outputs()["Virtual-2"][1], "-")
 
+    @staticmethod
+    def layers(hyprctl):
+        """The namespaces of the layer surfaces a compositor shows (`hyprctl -j layers`)."""
+        try:
+            data = json.loads(hyprctl) if isinstance(hyprctl, str) else hyprctl
+            return [s["namespace"] for mon in (data or {}).values() for level in mon["levels"].values() for s in level]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return []
+
+    def test_show_puts_a_seats_name_on_its_screen(self):
+        self.start_a()
+        self.start_seat()
+        on_b = lambda: self.layers(self.b_hyprctl("-j", "layers"))
+        r = self.cli("show", "Virtual-2", "--seconds", "2")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(10)}")
+        wait_for(lambda: "hyprseat-overlay" in on_b(), 5, "the overlay on B's screen")
+        wait_for(lambda: "hyprseat-overlay" not in on_b(), 10, "the overlay gone")
+        # the seat's user may too; another user may not
+        r = self.cli("show", "Virtual-2", "--seconds", "1", user=ids("mslab14"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.cli("show", "Virtual-2", user=ids("mslab15"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not your seat", r.stderr)
+        # one of A's own screens: the command shows it there itself
+        p = subprocess.Popen([str(self.cli_path), "--socket", str(self.socket), "show", "Virtual-1", "--seconds", "2"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.a_env(),
+                             user=self.user[0], group=self.user[1], extra_groups=[])
+        wait_for(lambda: "hyprseat-overlay" in self.layers(self.a.hyprctl("layers")), 5, "the overlay on A's screen")
+        out, err = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 0, err)
+        r = self.cli("show", "Virtual-9")
+        self.assertIn("no output Virtual-9", r.stderr)
+
     def identify(self, *args, user=None):
         uid, gid = user or self.user
         return subprocess.Popen([str(self.cli_path), "--socket", str(self.socket), "identify", *args],
@@ -1335,7 +1372,13 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
         self.assertIn(str(door), r.stdout)
         self.assertEqual(self.as_user("mslab14", "cat", f"{door}/note").stdout, "hi\n")
-        r = self.cli("eject", st.port, user=ids("mslab14"))
+        r = self.cli("eject", f"{door}/note", user=ids("mslab15"))
+        self.assertIn("on no stick of yours", r.stderr)
+        # by a path in it, run from in there (as a file manager's action is): not busy because of itself
+        uid, gid = ids("mslab14")
+        r = subprocess.run([str(self.cli_path), "--socket", str(self.socket), "eject", f"{door}/note"], cwd=door,
+                           capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin"}, user=uid, group=gid,
+                           extra_groups=[])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("can be unplugged", r.stdout)
         self.assertEqual(st.mounted(), [])

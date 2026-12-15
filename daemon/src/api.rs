@@ -94,6 +94,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seconds: Option<u32>,
     },
+    /// Shows the name of the seat holding `output` on that seat's screens, for `seconds` (5 by
+    /// default, 1 to 30): which screen is which. For admins, root and the seat's user. A screen no
+    /// seat holds is the caller's own: the app shows it there itself (`hyprseat-overlay`).
+    Show {
+        output: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+    },
     /// The saved setups, and the one that is running now if any (`current`).
     Setups,
     /// Saves, as `name`, what runs now: the seats named (running), the shares of the devices

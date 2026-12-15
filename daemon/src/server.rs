@@ -10,12 +10,13 @@ use crate::policy::{Policy, Role};
 use crate::provider::Providers;
 use crate::seat::{self, Config, Live, Seat, Spec, User};
 use crate::setups;
+use crate::show;
 use crate::storage;
 use crate::unix;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -644,6 +645,7 @@ impl Daemon {
                                 | Op::Media
                                 | Op::Policy
                                 | Op::Setups
+                                | Op::Show { .. }
                                 | Op::Audio { output: None, .. }
                         );
                         self.handle(peer, r.op, d.fds)
@@ -760,6 +762,10 @@ impl Daemon {
             } => self.setup_save(peer, &name, &seats, &shares, &audio, &starts),
             Op::SetupApply { name } => self.setup_apply(peer, &name),
             Op::SetupDelete { name } => self.setup_delete(peer, &name),
+            Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
+                Ok(()) => Response::ok(),
+                Err((kind, m)) => Response::err(kind, m),
+            },
             Op::Identify { exclude, seconds } => match self.identify(peer, &exclude, seconds) {
                 Ok(found) => Response {
                     identified: found,
@@ -1148,6 +1154,59 @@ impl Daemon {
             media: Some(mine),
             ..Response::ok()
         }
+    }
+
+    /// `show` (see `Op::Show`).
+    fn show(
+        &self,
+        peer: unix::Peer,
+        output: &str,
+        seconds: Option<u32>,
+    ) -> Result<(), (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        let seconds = seconds.unwrap_or(5);
+        if !(1..=30).contains(&seconds) {
+            return Err(refused("seconds: 1 to 30".into()));
+        }
+        let (seat, user, live) = {
+            let seats = self.seats.lock().unwrap();
+            let e = seats
+                .values()
+                .find(|e| e.spec.outputs.iter().any(|o| o == output))
+                .ok_or_else(|| refused(format!("no seat has {output}")))?;
+            let live = match &e.state {
+                State::Running { live, .. } => live.clone(),
+                State::Starting => return Err(refused(format!("{output}'s seat is starting"))),
+            };
+            let seat = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
+            (seat, e.user(), live)
+        };
+        if peer.uid != 0 && self.is_admin(peer).is_err() {
+            let me = User::name_of(peer.uid);
+            if me.is_none() || me != user {
+                return Err(refused(format!("{seat} is not your seat")));
+            }
+        }
+        if !live.leased.load(Ordering::SeqCst) {
+            return Err(refused(format!("{seat} is not on its screens now")));
+        }
+        let s = show::session_of(
+            Path::new("/proc"),
+            Path::new("/run/user"),
+            live.pid.load(Ordering::SeqCst),
+        )
+        .ok_or_else(|| {
+            (
+                ErrorKind::Failed,
+                format!("{seat}'s compositor was not found"),
+            )
+        })?;
+        show::spawn(&self.cfg.overlay, &s, &seat, &[output.to_string()], seconds).map_err(|e| {
+            (
+                ErrorKind::Failed,
+                format!("{}: {e}", self.cfg.overlay.display()),
+            )
+        })
     }
 
     /// `identify` (see `Op::Identify`).
@@ -2247,5 +2306,6 @@ pub fn default_config() -> Config {
         audio: None,
         storage: None,
         setups: Some(PathBuf::from(setups::PATH)),
+        overlay: here.join("hyprseat-overlay"),
     }
 }
