@@ -1,7 +1,8 @@
 //! The panel of whoever sits at a seat (`hyprseat-app --panel`, in their own session): their
 //! sticks (Open, Eject, Mount again), what is shared with them, what their seat has. It keeps
 //! running, hidden, and shows itself when a stick of theirs comes in or when it is started again.
-//! `background`: started hidden (with the session).
+//! `background`: started hidden (with the session). It also keeps the icon in the bar's tray, and
+//! follows the settings the app saves (language, size, colours, the icon).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -13,7 +14,9 @@ use hyprseatd::api::{self, Op};
 
 use crate::client;
 use crate::i18n::{tr, trn};
+use crate::settings::Settings;
 use crate::state::{self, Snapshot};
+use crate::tray::{self, Tray};
 use crate::trf;
 use crate::ui;
 
@@ -36,10 +39,18 @@ struct Panel {
     ejected: RefCell<Vec<(String, String)>>,
     /// The programs that kept a stick busy, by device.
     busy: RefCell<Option<(String, Vec<String>)>>,
+    /// As saved, last read.
+    settings: RefCell<Settings>,
+    /// The icon in the tray, while the settings want it.
+    tray: RefCell<Option<Tray>>,
+    /// Follows the settings file.
+    monitor: RefCell<Option<gio::FileMonitor>>,
 }
 
 pub fn run(background: bool) -> glib::ExitCode {
+    crate::i18n::choose(Settings::load().language.as_deref());
     let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| ui::apply_look(&Settings::load()));
     let panel: Rc<RefCell<Option<Rc<Panel>>>> = Rc::new(RefCell::new(None));
     app.connect_activate(move |app| {
         if let Some(p) = panel.borrow().as_ref() {
@@ -63,6 +74,10 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
         .build();
     let view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
+    let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
+    settings_button.set_tooltip_text(Some(&tr("Settings")));
+    settings_button.connect_clicked(|_| ui::open_app(&["--page", "settings"]));
+    header.pack_start(&settings_button);
     let title = adw::WindowTitle::new(&tr("Your seat"), "");
     header.set_title_widget(Some(&title));
     view.add_top_bar(&header);
@@ -99,7 +114,11 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
         fresh: RefCell::new(None),
         ejected: RefCell::new(Vec::new()),
         busy: RefCell::new(None),
+        settings: RefCell::new(Settings::load()),
+        tray: RefCell::new(None),
+        monitor: RefCell::new(None),
     });
+    p.follow_settings();
     {
         let w = Rc::downgrade(&p);
         window.connect_hide(move |_| {
@@ -175,6 +194,88 @@ fn my_seat(s: &Snapshot) -> Option<&api::SeatStatus> {
 }
 
 impl Panel {
+    /// The settings now, and from now on: the tray, the look, the language (the panel starts
+    /// again in it, shown or hidden as it was).
+    fn follow_settings(self: &Rc<Self>) {
+        self.set_tray();
+        let path = crate::settings::path();
+        if let Some(dir) = path.parent() {
+            // watched from before it exists: the app writes it later
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let file = gio::File::for_path(&path);
+        match file.monitor_file(
+            gio::FileMonitorFlags::WATCH_MOVES,
+            None::<&gio::Cancellable>,
+        ) {
+            Ok(m) => {
+                let w = Rc::downgrade(self);
+                m.connect_changed(move |_, _, _, _| {
+                    let Some(p) = w.upgrade() else { return };
+                    let new = Settings::load();
+                    let old = p.settings.replace(new.clone());
+                    if new == old {
+                        return;
+                    }
+                    if new.language != old.language {
+                        let mut args = vec!["--panel"];
+                        if !p.window.is_visible() {
+                            args.push("--background");
+                        }
+                        ui::restart_program(&args);
+                    }
+                    ui::apply_look(&new);
+                    p.set_tray();
+                });
+                *self.monitor.borrow_mut() = Some(m);
+            }
+            Err(e) => eprintln!("hyprseat-app: {}: {e}", path.display()),
+        }
+    }
+
+    /// The icon in the tray, as the settings want it.
+    fn set_tray(self: &Rc<Self>) {
+        let want = self.settings.borrow().tray;
+        if want == self.tray.borrow().is_some() {
+            return;
+        }
+        if !want {
+            self.tray.borrow_mut().take();
+            return;
+        }
+        let Some(conn) = self.window.application().and_then(|a| a.dbus_connection()) else {
+            return;
+        };
+        let w = Rc::downgrade(self);
+        let act = Rc::new(move |a: tray::Action| {
+            let Some(p) = w.upgrade() else { return };
+            match a {
+                tray::Action::Panel => {
+                    if p.window.is_visible() && p.window.is_active() {
+                        p.window.set_visible(false);
+                    } else {
+                        p.window.present();
+                    }
+                }
+                tray::Action::App => ui::open_app(&[]),
+                tray::Action::Settings => ui::open_app(&["--page", "settings"]),
+                tray::Action::Hide => {
+                    let mut s = p.settings.borrow().clone();
+                    s.tray = false;
+                    if let Err(e) = s.save() {
+                        eprintln!("hyprseat-app: {e}");
+                    }
+                    *p.settings.borrow_mut() = s;
+                    p.set_tray();
+                }
+            }
+        });
+        match Tray::start(&conn, act) {
+            Ok(t) => *self.tray.borrow_mut() = Some(t),
+            Err(e) => eprintln!("hyprseat-app: the tray: {e}"),
+        }
+    }
+
     fn refresh(self: &Rc<Self>) {
         let p = self.clone();
         glib::spawn_future_local(async move {
@@ -196,7 +297,9 @@ impl Panel {
                 // a stick of ours came in: say so, and show ourselves
                 self.ejected.borrow_mut().retain(|(d, _)| *d != new.device);
                 *self.fresh.borrow_mut() = Some((*new).clone());
-                self.window.present();
+                if self.settings.borrow().panel_on_stick {
+                    self.window.present();
+                }
             }
         }
         // ejected sticks no longer on the seat (or shared with it) are gone for good

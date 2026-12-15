@@ -1,6 +1,6 @@
 //! Translations: the app's words in the user's language, from gettext catalogs (`gui/po/<lang>.po`)
-//! built into the binary. The language is the first of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and
-//! `LANG` that has a catalog; English is the source.
+//! built into the binary. The language is the one chosen in the app's settings (`choose`), else the
+//! first of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` that has a catalog; English is the source.
 //!
 //! In the code: `tr("Stop seat…")`, `trf!("{seat} stopped", seat = name)` (named placeholders,
 //! which a translation may reorder) and `trn("{n} screen", "{n} screens", n)`.
@@ -19,7 +19,38 @@ struct Catalog {
 
 static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
 
+/// The languages there are, each in its own words: English first (the source).
+pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("it", "Italiano")];
+
+static CHOSEN: OnceLock<Option<String>> = OnceLock::new();
+
+/// The language chosen in the settings (None: the system's), before the first word is translated.
+pub fn choose(lang: Option<&str>) {
+    let _ = CHOSEN.set(lang.map(String::from));
+}
+
+/// The system's language, as far as there is a catalog for it (`en` otherwise).
+pub fn system() -> &'static str {
+    pick(&wanted_by_system())
+}
+
+fn pick(wanted: &[String]) -> &'static str {
+    wanted
+        .iter()
+        .take_while(|l| l.as_str() != "en")
+        .find_map(|l| CATALOGS.iter().find(|(c, _)| c == l))
+        .map(|(c, _)| *c)
+        .unwrap_or("en")
+}
+
 fn wanted() -> Vec<String> {
+    match CHOSEN.get().cloned().flatten() {
+        Some(l) => vec![l],
+        None => wanted_by_system(),
+    }
+}
+
+fn wanted_by_system() -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(l) = std::env::var("LANGUAGE") {
         out.extend(l.split(':').map(String::from));

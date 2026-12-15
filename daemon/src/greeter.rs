@@ -121,3 +121,85 @@ end)
 "#
     ))
 }
+
+/// This computer's own login screen on Hyprseat's compositor (`hyprseat login-screen on`): an SDDM
+/// drop-in, plus the greeter's account as a policy `lender`, so that the login screen lends the
+/// seats their screens while nobody is signed in. SDDM reads it the next time the login screen
+/// starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginScreen {
+    /// The drop-in: `/etc/sddm.conf.d/hyprseat.conf`.
+    pub dropin: PathBuf,
+    /// SDDM's greeter account (`sddm`), the policy's lender.
+    pub user: String,
+    /// What SDDM runs as its compositor: hyprseat-login-compositor.
+    pub compositor: PathBuf,
+}
+
+impl LoginScreen {
+    pub const DROPIN: &str = "/etc/sddm.conf.d/hyprseat.conf";
+
+    /// The drop-in as Hyprseat writes it.
+    pub fn text(&self) -> String {
+        format!(
+            "# Hyprseat: this computer's login screen runs on Hyprseat's compositor, which lends the seats\n\
+             # their screens while nobody is signed in. Written by `hyprseat login-screen on` (or the app's\n\
+             # Settings); `hyprseat login-screen off` removes it, and SDDM's own login screen is back the\n\
+             # next time it starts. By hand, from a text console: remove this file.\n\
+             [General]\n\
+             DisplayServer=wayland\n\
+             \n\
+             [Wayland]\n\
+             CompositorCommand={}\n",
+            self.compositor.display()
+        )
+    }
+
+    /// Whether the drop-in is there, as Hyprseat writes it.
+    pub fn is_on(&self) -> bool {
+        fs::read_to_string(&self.dropin).is_ok_and(|t| t == self.text())
+    }
+
+    /// Writes the drop-in (the policy is the caller's).
+    pub fn write(&self) -> Result<(), String> {
+        if !self.compositor.exists() {
+            return Err(format!(
+                "{} is missing: install Hyprseat again",
+                self.compositor.display()
+            ));
+        }
+        if self.dropin.exists() && !self.is_on() {
+            return Err(format!(
+                "{} is not the one Hyprseat writes: left alone",
+                self.dropin.display()
+            ));
+        }
+        let dir = self.dropin.parent().unwrap_or(Path::new("/"));
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let tmp = self.dropin.with_extension("conf.new");
+        fs::write(&tmp, self.text())
+            .and_then(|()| {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))
+            })
+            .and_then(|()| fs::rename(&tmp, &self.dropin))
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("{}: {e}", self.dropin.display())
+            })
+    }
+
+    /// Removes the drop-in, if it is Hyprseat's.
+    pub fn remove(&self) -> Result<(), String> {
+        if !self.dropin.exists() {
+            return Ok(());
+        }
+        if !self.is_on() {
+            return Err(format!(
+                "{} is not the one Hyprseat writes: left alone",
+                self.dropin.display()
+            ));
+        }
+        fs::remove_file(&self.dropin).map_err(|e| format!("{}: {e}", self.dropin.display()))
+    }
+}

@@ -76,7 +76,14 @@ pub enum Op {
     },
     /// The policy as the daemon applies it.
     Policy,
-    /// Adds `name` to `role` (admin, user, greeter) or removes it; for admins and root. The daemon
+    /// Puts this computer's own login screen on Hyprseat's compositor (`on`), which lends the
+    /// seats their screens while nobody is signed in, or gives it back to SDDM; from the next time
+    /// it starts. For admins and root.
+    #[serde(rename = "login-screen")]
+    LoginScreen {
+        on: bool,
+    },
+    /// Adds `name` to `role` (admin, user, greeter, lender) or removes it; for admins and root. The daemon
     /// checks the result as it would the file, writes the file and applies it to what starts next.
     #[serde(rename = "policy-edit")]
     PolicyEdit {
@@ -358,6 +365,10 @@ pub struct Response {
     /// `hello`: whether the caller has a display provider connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<bool>,
+    /// `hello`, `login-screen`: whether this computer's login screen is Hyprseat's (absent: this
+    /// daemon leaves it alone).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_screen: Option<bool>,
     /// `policy`, `policy-edit`: the policy now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy: Option<crate::policy::Policy>,

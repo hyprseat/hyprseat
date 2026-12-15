@@ -7,5 +7,6 @@ pub mod newseat;
 pub mod people;
 pub mod seat;
 pub mod seats;
+pub mod settings;
 pub mod setups;
 pub mod system;

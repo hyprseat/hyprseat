@@ -84,6 +84,9 @@ pub struct Config {
     /// hyprseat-app, whose panel (`--panel --background`) is started in the desktop of whoever
     /// signs in at a seat; None: not started.
     pub panel: Option<PathBuf>,
+    /// This computer's own login screen, which admins may put on Hyprseat's compositor; None:
+    /// this daemon leaves SDDM alone.
+    pub login_screen: Option<crate::greeter::LoginScreen>,
 }
 
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the

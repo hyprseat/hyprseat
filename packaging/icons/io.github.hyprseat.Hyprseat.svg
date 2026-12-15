@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Hyprseat</title>
+  <!-- the logo (docs/assets/logo-dark.svg) on a tile of its own: it reads on light and dark launchers -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#1d1d23"/>
+  <g transform="translate(20 20) scale(4)">
+    <mask id="behind"><rect width="22" height="22" fill="#fff"/><rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="#000"/></mask>
+    <rect x="1.5" y="4.5" width="12" height="9" rx="2" fill="none" stroke="#ececee" stroke-width="1.5" mask="url(#behind)"/>
+    <rect x="8.5" y="8.5" width="12" height="9" rx="2" fill="none" stroke="#8ab4ff" stroke-width="1.5"/>
+  </g>
+</svg>

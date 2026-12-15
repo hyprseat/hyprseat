@@ -11,7 +11,8 @@
 #                                        this computer's login screen (SDDM's) on Hyprseat's
 #                                        compositor, lending the seats their screens while nobody is
 #                                        signed in (policy: lender = sddm); from the next time the
-#                                        login screen starts. off: SDDM's own again
+#                                        login screen starts. off: SDDM's own again. The same as
+#                                        `hyprseat login-screen on|off`, or the app's Settings
 #
 # What it installs:
 #   /opt/hyprseat/bin/{hyprseatd,hyprseat,hyprseat-session,hyprseat-overlay,hyprseat-app,
@@ -21,8 +22,8 @@
 #   /etc/systemd/user/hyprseat-{provide,panel}.service (enabled for every user: they start with a
 #                                        graphical session, i.e. with Hyprland under uwsm)
 #   /usr/local/share/applications/io.github.hyprseat.Hyprseat{,.Panel}.desktop
-#   /opt/hyprseat/bin/hyprseat-login-compositor, /opt/hyprseat/share/hyprseat/sddm.conf (used by
-#                                        `login-screen on` only)
+#   /usr/local/share/icons/hicolor/scalable/apps/io.github.hyprseat.Hyprseat.svg
+#   /opt/hyprseat/bin/hyprseat-login-compositor (SDDM's compositor after `login-screen on` only)
 # Rollback: sudo scripts/install.sh uninstall.
 set -euo pipefail
 
@@ -32,12 +33,12 @@ LINKS=(hyprseat hyprseat-app)
 UNIT=/etc/systemd/system/hyprseatd.service
 USER_UNITS=(hyprseat-provide.service hyprseat-panel.service)
 APPS=/usr/local/share/applications
+ICON=/usr/local/share/icons/hicolor/scalable/apps/io.github.hyprseat.Hyprseat.svg
 DESKTOP=(io.github.hyprseat.Hyprseat.desktop io.github.hyprseat.Hyprseat.Panel.desktop)
 PAM_SERVICES=(hyprseat hyprseat-login)
 POLICY_DIR=/etc/hyprseat
 SYSUSERS=/etc/sysusers.d/hyprseat.conf
 SDDM_DROPIN=/etc/sddm.conf.d/hyprseat.conf
-SDDM_USER=sddm
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 
 [[ $EUID -eq 0 ]] || { echo "run through sudo" >&2; exit 1; }
@@ -80,7 +81,6 @@ install)
     done
     install -m755 -o root -g root "$HERE/agent/build/hyprseat-lease-agent" "$PREFIX/bin/hyprseat-lease-agent"
     install -m755 -o root -g root "$HERE/packaging/sddm/hyprseat-login-compositor" "$PREFIX/bin/hyprseat-login-compositor"
-    install -Dm644 -o root -g root "$HERE/packaging/sddm/hyprseat.conf" "$PREFIX/share/hyprseat/sddm.conf"
     for l in "${LINKS[@]}"; do
         ln -sfn "$PREFIX/bin/$l" "/usr/local/bin/$l"
     done
@@ -91,6 +91,7 @@ install)
     for d in "${DESKTOP[@]}"; do
         install -Dm644 "$HERE/packaging/desktop/$d" "$APPS/$d"
     done
+    install -Dm644 "$HERE/packaging/icons/io.github.hyprseat.Hyprseat.svg" "$ICON"
     [[ -e /etc/pam.d/hyprseat ]] || system_files
     systemctl daemon-reload
     systemctl enable --quiet hyprseatd.service
@@ -108,22 +109,10 @@ system-files)
     ;;
 login-screen)
     case "${2:-}" in
-    on)
-        [[ -x $PREFIX/bin/hyprseat-login-compositor ]] || { echo "install Hyprseat first" >&2; exit 1; }
-        getent passwd "$SDDM_USER" >/dev/null || { echo "no $SDDM_USER account: is SDDM the display manager?" >&2; exit 1; }
-        "$PREFIX/bin/hyprseat" policy add lender "$SDDM_USER" >/dev/null
-        install -Dm644 -o root -g root "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"
-        echo "the login screen lends the seats their screens from the next time it starts (sign out, or reboot)"
-        echo "back: sudo $0 login-screen off   (from a text console: Ctrl+Alt+F3, then the same)"
-        ;;
-    off)
-        if [[ -e $SDDM_DROPIN ]] && cmp -s "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"; then
-            rm -f "$SDDM_DROPIN"
-        elif [[ -e $SDDM_DROPIN ]]; then
-            echo "$SDDM_DROPIN is not the one Hyprseat installs: left alone" >&2
-        fi
-        "$PREFIX/bin/hyprseat" policy remove lender "$SDDM_USER" >/dev/null 2>&1 || true
-        echo "SDDM's own login screen from the next time it starts"
+    on | off)
+        # the service writes the drop-in and the policy together
+        "$PREFIX/bin/hyprseat" login-screen "$2"
+        [[ $2 == off ]] || echo "back: sudo $0 login-screen off   (from a text console: Ctrl+Alt+F3; or remove $SDDM_DROPIN)"
         ;;
     *)
         echo "usage: sudo $0 login-screen on|off" >&2
@@ -133,7 +122,8 @@ login-screen)
     ;;
 uninstall)
     # the login screen first: SDDM must not be left pointing at a compositor that is gone
-    if [[ -e $SDDM_DROPIN ]] && cmp -s "$PREFIX/share/hyprseat/sddm.conf" "$SDDM_DROPIN"; then
+    "$PREFIX/bin/hyprseat" login-screen off >/dev/null 2>&1 || true
+    if grep -qx "CompositorCommand=$PREFIX/bin/hyprseat-login-compositor" "$SDDM_DROPIN" 2>/dev/null; then
         rm -f "$SDDM_DROPIN"
     fi
     systemctl disable --now --quiet hyprseatd.service 2>/dev/null || true
@@ -141,11 +131,11 @@ uninstall)
     rm -f "$UNIT" "${USER_UNITS[@]/#//etc/systemd/user/}"
     systemctl daemon-reload
     for d in "${DESKTOP[@]}"; do rm -f "$APPS/$d"; done
+    rm -f "$ICON"
     for l in "${LINKS[@]}"; do
         [[ $(readlink "/usr/local/bin/$l" 2>/dev/null) != "$PREFIX/bin/$l" ]] || rm -f "/usr/local/bin/$l"
     done
     for b in "${BINS[@]}" hyprseat-lease-agent hyprseat-login-compositor; do rm -f "$PREFIX/bin/$b"; done
-    rm -f "$PREFIX/share/hyprseat/sddm.conf"
     echo "removed Hyprseat from $PREFIX/bin, its services and its applications"
     ;;
 *)

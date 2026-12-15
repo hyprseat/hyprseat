@@ -2,7 +2,7 @@
 //! and changed through hyprseatd's API with the rights of whoever runs it (an admin, for most of
 //! it). Nothing here is privileged.
 //!
-//!   hyprseat-app [--page seats|devices|drives|audio|people|system] [--new-seat] [--seat <seat>]
+//!   hyprseat-app [--page seats|devices|drives|audio|people|system|settings] [--new-seat] [--seat <seat>]
 //!   hyprseat-app --panel [--background]
 //!
 //! `--page` opens that page; `--new-seat` opens the new seat's steps, `--seat` a seat's own.
@@ -16,7 +16,9 @@ mod i18n;
 mod pages;
 mod panel;
 mod recent;
+mod settings;
 mod state;
+mod tray;
 mod ui;
 
 use std::rc::Rc;
@@ -75,8 +77,10 @@ fn main() -> glib::ExitCode {
             }
         }
     }
+    i18n::choose(settings::Settings::load().language.as_deref());
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {
+        ui::apply_look(&settings::Settings::load());
         let css = gtk::CssProvider::new();
         css.load_from_string(CSS);
         if let Some(d) = gdk::Display::default() {
@@ -97,7 +101,7 @@ struct Entry {
     icon: &'static str,
 }
 
-const ENTRIES: [Entry; 6] = [
+const ENTRIES: [Entry; 7] = [
     Entry {
         id: "seats",
         title: n_("Seats"),
@@ -126,6 +130,11 @@ const ENTRIES: [Entry; 6] = [
     Entry {
         id: "system",
         title: n_("System"),
+        icon: "preferences-system-details-symbolic",
+    },
+    Entry {
+        id: "settings",
+        title: n_("Settings"),
         icon: "emblem-system-symbolic",
     },
 ];
@@ -155,6 +164,7 @@ fn build(app: &adw::Application, start: &Start) {
         pages::audio::new(&c),
         pages::people::new(&c),
         pages::system::new(&c),
+        pages::settings::new(&c),
     ];
     for (id, w, p) in pages {
         stack.add_named(&w, Some(id));

@@ -26,7 +26,8 @@
 //!   hyprseat [--socket PATH] setup apply|delete <name>
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor
-//!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter> <name>]
+//!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter|lender> <name>]
+//!   hyprseat [--socket PATH] login-screen [on|off]
 //!
 //! `lend` takes a screen off your desktop for the seats, and `reclaim` puts it back where it was
 //! (through your compositor, as you: see daemon/src/desktop.rs); a screen a seat uses is not
@@ -91,7 +92,9 @@
 //! `recover` releases input no seat holds (a daemon died) and enables ports a replug left disabled.
 //! `doctor` reports what a seat needs and what is missing, and changes nothing.
 //! `policy` shows the policy the daemon applies; `add`/`remove` edit it (admins and root), and
-//! the daemon writes /etc/hyprseat/policy.conf.
+//! the daemon writes /etc/hyprseat/policy.conf. `login-screen on` puts this computer's login screen
+//! on Hyprseat's compositor, lending the seats their screens while nobody is signed in (`off`: SDDM's
+//! own again); from the next time it starts.
 
 use hyprseatd::api::{self, Op, ProviderRequest, Request, Response};
 use hyprseatd::desktop;
@@ -465,7 +468,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | lock | sign-out | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | lock | sign-out | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>] | login-screen [on|off]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -865,6 +868,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
             if !doctor(&socket)? {
                 return Err("something is missing (FAIL above)".into());
             }
+        }
+        "login-screen" => {
+            let r = match args.next().as_deref() {
+                None => call(&socket, Op::Hello)?,
+                Some(v @ ("on" | "off")) => call(&socket, Op::LoginScreen { on: v == "on" })?,
+                Some(v) => return Err(format!("unknown login-screen command {v} (on, off)")),
+            };
+            println!(
+                "{}",
+                match r.login_screen {
+                    Some(true) => "on: the login screen lends the seats their screens (from the next time it starts)",
+                    Some(false) => "off: SDDM's own login screen",
+                    None => "this service leaves the login screen alone",
+                }
+            );
         }
         "policy" => {
             let op = match args.next().as_deref() {

@@ -6,7 +6,7 @@ msgstr ""
 msgid "Hyprseat’s service hung up"
 msgstr ""
 
-#: gui/src/client.rs:36 gui/src/panel.rs:223
+#: gui/src/client.rs:36 gui/src/panel.rs:323
 msgid "Hyprseat’s service is not running"
 msgstr ""
 
@@ -14,35 +14,39 @@ msgstr ""
 msgid "the request failed"
 msgstr ""
 
-#: gui/src/main.rs:103 gui/src/main.rs:216 gui/src/pages/seats.rs:37 gui/src/pages/setups.rs:278
+#: gui/src/main.rs:107 gui/src/main.rs:226 gui/src/pages/seats.rs:37 gui/src/pages/setups.rs:278
 msgid "Seats"
 msgstr ""
 
-#: gui/src/main.rs:108 gui/src/pages/devices.rs:20 gui/src/pages/newseat.rs:564 gui/src/pages/seat.rs:143
+#: gui/src/main.rs:112 gui/src/pages/devices.rs:20 gui/src/pages/newseat.rs:564 gui/src/pages/seat.rs:143
 msgid "Devices"
 msgstr ""
 
-#: gui/src/main.rs:113 gui/src/pages/drives.rs:20 gui/src/panel.rs:260
+#: gui/src/main.rs:117 gui/src/pages/drives.rs:20 gui/src/panel.rs:360
 msgid "Drives"
 msgstr ""
 
-#: gui/src/main.rs:118 gui/src/pages/audio.rs:18 gui/src/pages/newseat.rs:571
+#: gui/src/main.rs:122 gui/src/pages/audio.rs:18 gui/src/pages/newseat.rs:571
 msgid "Sound"
 msgstr ""
 
-#: gui/src/main.rs:123 gui/src/pages/people.rs:18
+#: gui/src/main.rs:127 gui/src/pages/people.rs:18
 msgid "People"
 msgstr ""
 
-#: gui/src/main.rs:128 gui/src/pages/system.rs:22
+#: gui/src/main.rs:132 gui/src/pages/system.rs:22
 msgid "System"
 msgstr ""
 
-#: gui/src/main.rs:140 gui/src/main.rs:191 gui/src/main.rs:212 gui/src/panel.rs:59
+#: gui/src/main.rs:137 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
+msgid "Settings"
+msgstr ""
+
+#: gui/src/main.rs:149 gui/src/main.rs:201 gui/src/main.rs:222 gui/src/pages/settings.rs:178 gui/src/panel.rs:70 gui/src/tray.rs:229 gui/src/tray.rs:239
 msgid "Hyprseat"
 msgstr ""
 
-#: gui/src/main.rs:266
+#: gui/src/main.rs:276
 #, rust-format
 msgid "{me} · admin"
 msgstr ""
@@ -84,7 +88,7 @@ msgstr ""
 msgid "With its screen"
 msgstr ""
 
-#: gui/src/pages/audio.rs:72 gui/src/pages/devices.rs:323 gui/src/pages/seats.rs:213 gui/src/panel.rs:235 gui/src/ui.rs:349
+#: gui/src/pages/audio.rs:72 gui/src/pages/devices.rs:323 gui/src/pages/seats.rs:213 gui/src/panel.rs:335 gui/src/ui.rs:405
 msgid "Your desktop"
 msgstr ""
 
@@ -128,7 +132,7 @@ msgstr ""
 msgid "On your desktop"
 msgstr ""
 
-#: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:562 gui/src/pages/seat.rs:115 gui/src/pages/seats.rs:348 gui/src/pages/system.rs:117
+#: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:562 gui/src/pages/seat.rs:115 gui/src/pages/seats.rs:348 gui/src/pages/system.rs:119
 msgid "Screens"
 msgstr ""
 
@@ -160,7 +164,7 @@ msgstr ""
 msgid "{n2} is free for the seats"
 msgstr ""
 
-#: gui/src/pages/devices.rs:145 gui/src/ui.rs:314
+#: gui/src/pages/devices.rs:145 gui/src/ui.rs:370
 msgid "Use on my desktop"
 msgstr ""
 
@@ -225,7 +229,7 @@ msgstr ""
 msgid "Share {name}"
 msgstr ""
 
-#: gui/src/pages/devices.rs:308 gui/src/pages/setups.rs:262 gui/src/panel.rs:131 gui/src/ui.rs:115
+#: gui/src/pages/devices.rs:308 gui/src/pages/setups.rs:262 gui/src/panel.rs:150 gui/src/ui.rs:115
 msgid "Cancel"
 msgstr ""
 
@@ -266,7 +270,7 @@ msgstr ""
 msgid "{user} (you)"
 msgstr ""
 
-#: gui/src/pages/drives.rs:83 gui/src/panel.rs:272
+#: gui/src/pages/drives.rs:83 gui/src/panel.rs:372
 msgid "Read only"
 msgstr ""
 
@@ -283,7 +287,7 @@ msgstr ""
 msgid "{label} closed for you; others still have it"
 msgstr ""
 
-#: gui/src/pages/drives.rs:125 gui/src/panel.rs:428
+#: gui/src/pages/drives.rs:125 gui/src/panel.rs:528
 #, rust-format
 msgid "{label} can be unplugged"
 msgstr ""
@@ -374,7 +378,7 @@ msgstr ""
 msgid "Person"
 msgstr ""
 
-#: gui/src/pages/newseat.rs:186 gui/src/pages/seats.rs:192 gui/src/pages/seats.rs:288 gui/src/pages/setups.rs:286 gui/src/ui.rs:367 gui/src/ui.rs:368
+#: gui/src/pages/newseat.rs:186 gui/src/pages/seats.rs:192 gui/src/pages/seats.rs:288 gui/src/pages/setups.rs:286 gui/src/ui.rs:423 gui/src/ui.rs:424
 msgid "Login screen"
 msgstr ""
 
@@ -454,7 +458,7 @@ msgstr ""
 msgid "Starting…"
 msgstr ""
 
-#: gui/src/pages/newseat.rs:609 gui/src/ui.rs:268
+#: gui/src/pages/newseat.rs:609 gui/src/ui.rs:324
 msgid "it stopped half way"
 msgstr ""
 
@@ -652,11 +656,11 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-#: gui/src/pages/seats.rs:191 gui/src/ui.rs:369
+#: gui/src/pages/seats.rs:191 gui/src/ui.rs:425
 msgid "In use"
 msgstr ""
 
-#: gui/src/pages/seats.rs:193 gui/src/ui.rs:366
+#: gui/src/pages/seats.rs:193 gui/src/ui.rs:422
 msgid "Screen off"
 msgstr ""
 
@@ -729,6 +733,128 @@ msgstr ""
 #: gui/src/pages/seats.rs:465
 #, rust-format
 msgid "More for {seat}"
+msgstr ""
+
+#: gui/src/pages/settings.rs:47
+msgid "Appearance"
+msgstr ""
+
+#: gui/src/pages/settings.rs:48
+msgid "Yours only: each person who uses Hyprseat has their own."
+msgstr ""
+
+#: gui/src/pages/settings.rs:55
+#, rust-format
+msgid "As the system ({language})"
+msgstr ""
+
+#: gui/src/pages/settings.rs:62
+msgid "Language"
+msgstr ""
+
+#: gui/src/pages/settings.rs:83
+msgid "Size"
+msgstr ""
+
+#: gui/src/pages/settings.rs:84
+msgid "Of the text, and of everything sized by it"
+msgstr ""
+
+#: gui/src/pages/settings.rs:98
+msgid "As the system"
+msgstr ""
+
+#: gui/src/pages/settings.rs:98
+msgid "Light"
+msgstr ""
+
+#: gui/src/pages/settings.rs:98
+msgid "Dark"
+msgstr ""
+
+#: gui/src/pages/settings.rs:100
+msgid "Colours"
+msgstr ""
+
+#: gui/src/pages/settings.rs:113
+msgid "Panel"
+msgstr ""
+
+#: gui/src/pages/settings.rs:114
+msgid "The small window of whoever sits at a seat: their USB sticks, what is shared with them, Lock and Sign out."
+msgstr ""
+
+#: gui/src/pages/settings.rs:117
+msgid "Icon in the bar"
+msgstr ""
+
+#: gui/src/pages/settings.rs:118
+msgid "In the tray of your bar, if it has one: a click opens your panel, its menu Hyprseat and these settings"
+msgstr ""
+
+#: gui/src/pages/settings.rs:130
+msgid "Show the panel when a USB stick is plugged in"
+msgstr ""
+
+#: gui/src/pages/settings.rs:131
+msgid "Otherwise it stays hidden: the icon or the apps menu opens it"
+msgstr ""
+
+#: gui/src/pages/settings.rs:143
+msgid "Open your panel"
+msgstr ""
+
+#: gui/src/pages/settings.rs:157
+msgid "About Hyprseat"
+msgstr ""
+
+#: gui/src/pages/settings.rs:158
+#, rust-format
+msgid "Version {v}"
+msgstr ""
+
+#: gui/src/pages/settings.rs:181
+msgid "One computer, several seats: each with its own screens, keyboard, mouse and sound, at the same time."
+msgstr ""
+
+#: gui/src/pages/settings.rs:185
+msgid "Hyprseat’s authors"
+msgstr ""
+
+#: gui/src/pages/settings.rs:198
+msgid "This computer"
+msgstr ""
+
+#: gui/src/pages/settings.rs:199
+msgid "For everyone who uses it; admins change it."
+msgstr ""
+
+#: gui/src/pages/settings.rs:202 gui/src/pages/system.rs:105
+msgid "The login screen lends screens"
+msgstr ""
+
+#: gui/src/pages/settings.rs:203
+msgid "While nobody is signed in to this computer, the seats keep their screens. From the next time the login screen starts."
+msgstr ""
+
+#: gui/src/pages/settings.rs:220
+msgid "Put the login screen on Hyprseat?"
+msgstr ""
+
+#: gui/src/pages/settings.rs:221
+msgid "From the next sign-out, this computer’s login screen runs on Hyprseat’s compositor and lends the seats their screens. If it ever does not start: Ctrl+Alt+F3, sign in, then sudo hyprseat login-screen off."
+msgstr ""
+
+#: gui/src/pages/settings.rs:222
+msgid "Turn on"
+msgstr ""
+
+#: gui/src/pages/settings.rs:227
+msgid "The login screen lends screens from its next start"
+msgstr ""
+
+#: gui/src/pages/settings.rs:234
+msgid "SDDM’s own login screen from its next start"
 msgstr ""
 
 #: gui/src/pages/setups.rs:31
@@ -938,204 +1064,216 @@ msgstr ""
 msgid "Your session lends screens now"
 msgstr ""
 
-#: gui/src/pages/system.rs:104
-msgid "The login screen lends screens"
-msgstr ""
-
-#: gui/src/pages/system.rs:106
+#: gui/src/pages/system.rs:107
 msgid "Seats keep their screens while nobody is signed in to this computer"
 msgstr ""
 
-#: gui/src/pages/system.rs:107
-msgid "Seats go dark while nobody is signed in: sudo scripts/install.sh login-screen on"
+#: gui/src/pages/system.rs:108
+msgid "Seats go dark while nobody is signed in: Settings, The login screen lends screens"
 msgstr ""
 
-#: gui/src/pages/system.rs:120
+#: gui/src/pages/system.rs:122
 #, rust-format
 msgid "{stuck} of the seats’ screens unplugged or off"
 msgstr ""
 
-#: gui/src/pages/system.rs:130
+#: gui/src/pages/system.rs:132
 msgid "Something stuck?"
 msgstr ""
 
-#: gui/src/pages/system.rs:132
+#: gui/src/pages/system.rs:134
 msgid "A keyboard or port stopped working? This hands back anything left stuck after a crash. Running seats are not touched."
 msgstr ""
 
-#: gui/src/pages/system.rs:135
+#: gui/src/pages/system.rs:137
 msgid "Unstick devices"
 msgstr ""
 
-#: gui/src/pages/system.rs:142
+#: gui/src/pages/system.rs:144
 msgid "Nothing was stuck"
 msgstr ""
 
-#: gui/src/pages/system.rs:143
+#: gui/src/pages/system.rs:145
 #, rust-format
 msgid "Handed back: {list}"
 msgstr ""
 
-#: gui/src/panel.rs:66
+#: gui/src/panel.rs:81
 msgid "Your seat"
 msgstr ""
 
-#: gui/src/panel.rs:75
+#: gui/src/panel.rs:90
 msgid "Lock"
 msgstr ""
 
-#: gui/src/panel.rs:77
+#: gui/src/panel.rs:92
 msgid "Sign out…"
 msgstr ""
 
-#: gui/src/panel.rs:128
+#: gui/src/panel.rs:147
 msgid "Sign out?"
 msgstr ""
 
-#: gui/src/panel.rs:129
+#: gui/src/panel.rs:148
 msgid "What is not saved is lost. The seat shows the login screen again, for the next person."
 msgstr ""
 
-#: gui/src/panel.rs:132
+#: gui/src/panel.rs:151
 msgid "Sign out"
 msgstr ""
 
-#: gui/src/panel.rs:243
+#: gui/src/panel.rs:343
 msgid "USB stick plugged in"
 msgstr ""
 
-#: gui/src/panel.rs:245
+#: gui/src/panel.rs:345
 msgid "Shared with you: the others it is shared with see it too"
 msgstr ""
 
-#: gui/src/panel.rs:247
+#: gui/src/panel.rs:347
 msgid "Yours, nobody else sees it"
 msgstr ""
 
-#: gui/src/panel.rs:274
+#: gui/src/panel.rs:374
 #, rust-format
 msgid "Read only · also open on {n} other seat"
 msgid_plural "Read only · also open on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:279
+#: gui/src/panel.rs:379
 #, rust-format
 msgid "Also open on {n} other seat"
 msgid_plural "Also open on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:290
+#: gui/src/panel.rs:390
 msgid "Eject"
 msgstr ""
 
-#: gui/src/panel.rs:304
+#: gui/src/panel.rs:404
 #, rust-format
 msgid "Open in {apps}"
 msgstr ""
 
-#: gui/src/panel.rs:305
+#: gui/src/panel.rs:405
 msgid "Close it, or force: what is not saved there is lost."
 msgstr ""
 
-#: gui/src/panel.rs:307
+#: gui/src/panel.rs:407
 msgid "Force eject"
 msgstr ""
 
-#: gui/src/panel.rs:324
+#: gui/src/panel.rs:424
 msgid "Closed for you: unplug it, or mount it again"
 msgstr ""
 
-#: gui/src/panel.rs:327
+#: gui/src/panel.rs:427
 msgid "Mount"
 msgstr ""
 
-#: gui/src/panel.rs:340
+#: gui/src/panel.rs:440
 msgid "No stick plugged in"
 msgstr ""
 
-#: gui/src/panel.rs:354
+#: gui/src/panel.rs:454
 msgid "Shared with you"
 msgstr ""
 
-#: gui/src/panel.rs:362
+#: gui/src/panel.rs:462
 msgid "Only you"
 msgstr ""
 
-#: gui/src/panel.rs:364
+#: gui/src/panel.rs:464
 #, rust-format
 msgid "Also on {n} other seat"
 msgid_plural "Also on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:374
+#: gui/src/panel.rs:474
 msgid "This seat"
 msgstr ""
 
-#: gui/src/panel.rs:380
+#: gui/src/panel.rs:480
 #, rust-format
 msgid "port {port}"
 msgstr ""
 
-#: gui/src/panel.rs:426
+#: gui/src/panel.rs:526
 #, rust-format
 msgid "{label} closed for you. Another seat still has it open: leave it plugged in."
 msgstr ""
 
-#: gui/src/panel.rs:474 gui/src/panel.rs:478
+#: gui/src/panel.rs:574 gui/src/panel.rs:578
 msgid "Open"
 msgstr ""
 
-#: gui/src/state.rs:143
+#: gui/src/state.rs:148
 msgid "Built-in screen"
 msgstr ""
 
-#: gui/src/state.rs:154
+#: gui/src/state.rs:159
 #, rust-format
 msgid "{m} screen"
 msgstr ""
 
-#: gui/src/state.rs:188
+#: gui/src/state.rs:193
 msgid "no devices"
 msgstr ""
 
-#: gui/src/state.rs:193
+#: gui/src/state.rs:198
 msgid "USB hub"
 msgstr ""
 
-#: gui/src/state.rs:195
+#: gui/src/state.rs:200
 #, rust-format
 msgid "Port {id}"
 msgstr ""
 
-#: gui/src/state.rs:196
+#: gui/src/state.rs:201
 msgid "Unplugged device"
 msgstr ""
 
-#: gui/src/state.rs:202
+#: gui/src/state.rs:207
 #, rust-format
 msgid "{names}, {n} more"
 msgstr ""
 
-#: gui/src/ui.rs:298
+#: gui/src/tray.rs:126
+msgid "Your panel"
+msgstr ""
+
+#: gui/src/tray.rs:127
+msgid "Open Hyprseat"
+msgstr ""
+
+#: gui/src/tray.rs:130
+msgid "Hide this icon"
+msgstr ""
+
+#: gui/src/tray.rs:240
+msgid "Your seat’s panel"
+msgstr ""
+
+#: gui/src/ui.rs:354
 msgid "{seat2} started"
 msgstr ""
 
-#: gui/src/ui.rs:311
+#: gui/src/ui.rs:367
 #, rust-format
 msgid "{seat} stopped"
 msgstr ""
 
-#: gui/src/ui.rs:318
+#: gui/src/ui.rs:374
 msgid "Back on your desktop"
 msgstr ""
 
-#: gui/src/ui.rs:358
+#: gui/src/ui.rs:414
 msgid "Hyprseat's overlay is not installed"
 msgstr ""
 
-#: gui/src/ui.rs:365
+#: gui/src/ui.rs:421
 msgid "Starting"
 msgstr ""

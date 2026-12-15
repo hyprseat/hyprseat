@@ -4,7 +4,8 @@
 #   tests/gui/shot.sh <out dir> [<app args>...]     e.g. --page devices, --new-seat
 # HYPRSEAT_APP is the app's binary (target/debug/hyprseat-app); SHOT_DARK=1 for the dark style;
 # HYPRSEAT_SOCKET a running daemon to show instead of the stand-in; HYPRSEAT_SHOT_AS=giulia (with a
-# debug build) shows it as that user of the stand-in, e.g. with --panel.
+# debug build) shows it as that user of the stand-in, e.g. with --panel; SHOT_SETTINGS the app's
+# settings (app.json) to show it with.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath "${1:?out dir}"); shift
@@ -18,6 +19,8 @@ trap cleanup EXIT
 export XDG_RUNTIME_DIR=$run
 # the app keeps a little state (seats stopped lately): the stand-in's, not yours; SHOT_STATE to give one
 export XDG_STATE_HOME=${SHOT_STATE:-$run/state}
+# and its settings: the stand-in's (SHOT_SETTINGS to give some), never yours
+export HYPRSEAT_SETTINGS=${SHOT_SETTINGS:-$run/app.json}
 # HYPRSEAT_SOCKET: a real daemon's socket instead of the stand-in
 socket=${HYPRSEAT_SOCKET:-$run/api.sock}
 [[ -n ${HYPRSEAT_SOCKET:-} ]] || { python3 "$here/fake_hyprseatd.py" "$socket" & pids+=($!); }

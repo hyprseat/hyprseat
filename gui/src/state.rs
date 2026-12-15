@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub policy: Policy,
     pub setups: Vec<api::Setup>,
     pub current: Option<String>,
+    /// This computer's login screen is Hyprseat's (None: the service leaves it alone).
+    pub login_screen: Option<bool>,
 }
 
 fn my_name() -> String {
@@ -95,6 +97,9 @@ pub fn load() -> Snapshot {
     if let Some(r) = get(Op::Setups) {
         s.setups = r.setups.unwrap_or_default();
         s.current = r.current;
+    }
+    if let Some(r) = get(Op::Hello) {
+        s.login_screen = r.login_screen;
     }
     s
 }

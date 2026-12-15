@@ -373,6 +373,10 @@ class Daemon(Process):
             self.args += ["--greeter", str(greeter)]
         # the seat panel only where a test looks at it (staged, like the overlay)
         self.args += ["--panel", str(Path(socket).parent / "hyprseat-app") if panel else "none"]
+        # never the real SDDM's: a drop-in of the test's own, for a lab account
+        self.args += ["--login-screen", str(Path(workdir) / "sddm.conf.d" / "hyprseat.conf"),
+                      "--login-screen-user", "mslab16",
+                      "--login-screen-compositor", str(Path(socket).parent / "hyprseat-login-compositor")]
         self.socket = socket
 
     def start(self):
@@ -831,6 +835,44 @@ class DaemonSeat(unittest.TestCase):
         """What the kernel does when a lender's DRM master closes (here the test holds it)."""
         for lessee in self.master.lessees():
             self.master.revoke(lessee)
+
+    def test_an_admin_puts_the_login_screen_on_hyprseat_and_back(self):
+        """`login-screen on` writes SDDM's drop-in and makes its account a lender, together; `off`
+        undoes both. Admins only, and never over a drop-in that is not Hyprseat's."""
+        lender = "mslab16"
+        self.policy.write_text(self.policy.read_text().replace(f"user = {lender}\n", ""))
+        self.restart_daemon()
+        dropin = self.workdir / "sddm.conf.d" / "hyprseat.conf"
+        compositor = self.root / "hyprseat-login-compositor"
+        self.assertIn("off", self.cli("login-screen").stdout)
+        # not installed: nothing written
+        r = self.cli("login-screen", "on")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("install Hyprseat", r.stderr)
+        self.assertFalse(dropin.exists())
+        compositor.write_text("#!/bin/sh\n")
+        compositor.chmod(0o755)
+        # not for a user
+        r = self.cli("login-screen", "on", user=ids("mslab15"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(dropin.exists())
+        r = self.cli("login-screen", "on")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"CompositorCommand={compositor}", dropin.read_text())
+        self.assertIn(f"lender = {lender}", self.cli("policy").stdout)
+        self.assertIn("on:", self.cli("login-screen").stdout)
+        self.assertIn("the login screen is Hyprseat's", self.daemon.tail(5))
+        r = self.cli("login-screen", "off")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(dropin.exists())
+        self.assertNotIn("lender", self.cli("policy").stdout)
+        # someone else's drop-in stays, and so does the policy
+        dropin.write_text("[General]\nDisplayServer=x11\n")
+        r = self.cli("login-screen", "on")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("left alone", r.stderr)
+        self.assertEqual(dropin.read_text(), "[General]\nDisplayServer=x11\n")
+        self.assertNotIn("lender", self.cli("policy").stdout)
 
     def test_the_login_screen_lends_while_nobody_is_signed_in(self):
         """seat0's login screen (policy: lender) lends a seat its screen; signing in hands it over

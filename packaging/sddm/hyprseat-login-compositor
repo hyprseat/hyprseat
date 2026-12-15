@@ -6,7 +6,7 @@
 # session on seat0, then starts its greeter in it.
 #
 # The keyboard layout is the system's (localectl's X11 layout), as SDDM's X11 login screen had.
-# Rollback: remove /etc/sddm.conf.d/hyprseat.conf (`sudo scripts/install.sh login-screen off`).
+# Rollback: `sudo hyprseat login-screen off`, or remove /etc/sddm.conf.d/hyprseat.conf.
 set -eu
 bin=${HYPRSEAT_BIN:-/opt/hyprseat/bin}
 dir=${XDG_RUNTIME_DIR:?no runtime directory}

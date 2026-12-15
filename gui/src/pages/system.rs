@@ -99,13 +99,15 @@ impl Page for System {
                 r.add_suffix(&b);
             }
             g.add(&r);
-            // while nobody is signed in to the desktop, the login screen lends (policy: lender)
-            g.add(&check(
-                &tr("The login screen lends screens"),
-                !s.policy.lenders.is_empty(),
-                &tr("Seats keep their screens while nobody is signed in to this computer"),
-                &tr("Seats go dark while nobody is signed in: sudo scripts/install.sh login-screen on"),
-            ));
+            // while nobody is signed in to the desktop, the login screen lends (Settings)
+            if let Some(on) = s.login_screen {
+                g.add(&check(
+                    &tr("The login screen lends screens"),
+                    on,
+                    &tr("Seats keep their screens while nobody is signed in to this computer"),
+                    &tr("Seats go dark while nobody is signed in: Settings, The login screen lends screens"),
+                ));
+            }
         }
         let stuck = s
             .outputs

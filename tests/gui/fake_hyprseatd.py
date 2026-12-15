@@ -123,7 +123,12 @@ def answer(req):
     op = req.get("op")
     ok = {"ok": True}
     if op == "hello":
-        return {**ok, "version": 1, "daemon": "0.1.0-fake", "provider": True}
+        return {**ok, "version": 1, "daemon": "0.1.0-fake", "provider": True,
+                "login_screen": STATE.get("login_screen", False)}
+    if op == "login-screen":
+        STATE["login_screen"] = bool(req.get("on"))
+        changed("policy")
+        return {**ok, "login_screen": STATE["login_screen"]}
     if op == "status":
         return {**ok, "seats": STATE["seats"]}
     if op == "outputs":

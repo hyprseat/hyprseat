@@ -476,6 +476,7 @@ dependencies = [
  "hyprseatd",
  "libadwaita",
  "libc",
+ "serde",
  "serde_json",
 ]
 

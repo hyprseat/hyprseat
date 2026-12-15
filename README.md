@@ -116,8 +116,8 @@ You need:
 - for the app, GTK 4.14 and libadwaita 1.6 or newer; for showing a seat's name on its screens,
   pango and cairo.
 
-The app speaks English and Italian, by your locale (`LANG`, `LANGUAGE`). Its words are in
-`gui/po/`: `scripts/po-update.sh` collects new ones for translators.
+The app speaks English and Italian: your locale's (`LANG`, `LANGUAGE`), or the one chosen in its
+Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new ones for translators.
 
 ```sh
 sudo scripts/dev-install.sh install <stage>   # the patched compositor in /opt/hyprseat, PAM, the policy
@@ -145,11 +145,18 @@ The TV now shows a login screen, driven by the mouse on `3-7` and whatever is pl
 `3-10`. `hyprseat stop tv` gives the devices back; the TV stays free for the next seat.
 
 The app does the same with a few clicks: `hyprseat-app`, then New seat (you pick the keyboard and
-the mouse by using them). Whoever sits at a seat gets their sticks, Eject, Lock and Sign out from a small panel the
-daemon starts in their desktop; on yours, the user services `hyprseat-provide` and
-`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm. With
-`sudo scripts/install.sh login-screen on`, SDDM's login screen runs on Hyprseat's compositor and
-lends the seats their screens while nobody is signed in (`docs/design/arbiter.md`).
+the mouse by using them). Whoever sits at a seat gets their sticks, Eject, Lock and Sign out from a
+small panel the daemon starts in their desktop; on yours, the user services `hyprseat-provide` and
+`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm. The panel puts an
+icon in your bar's tray, where the bar has one (a StatusNotifierItem: Waybar, Caelestia, KDE…): a
+click opens the panel, its menu Hyprseat and its settings.
+
+The app's Settings are each person's own (`~/.config/hyprseat/app.json`): language, size (the text,
+icons and controls together, 90% to 200%), colours, the tray icon, whether the panel shows itself
+for a USB stick. Admins also find this computer's there: **the login screen lends screens** puts
+SDDM's login screen on Hyprseat's compositor, so that the seats keep their screens while nobody is
+signed in (`docs/design/arbiter.md`); the same as `sudo hyprseat login-screen on|off`, from the
+next time the login screen starts.
 
 ## Commands
 

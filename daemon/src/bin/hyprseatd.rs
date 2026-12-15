@@ -7,6 +7,7 @@
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
 //!             [--user-media DIR] [--setups PATH|none] [--overlay PATH] [--panel PATH|none]
+//!             [--login-screen PATH|none] [--login-screen-user NAME] [--login-screen-compositor PATH]
 //!
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
 //! `--audio-output` names the broker node of an output's audio instead of finding it, and
@@ -17,7 +18,10 @@
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
 //! (/var/lib/hyprseat/setups.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
 //! users run to show a seat's name on its screens. `--panel` is hyprseat-app (next to the daemon, if
-//! there), whose panel is started in the desktop of whoever signs in at a seat.
+//! there), whose panel is started in the desktop of whoever signs in at a seat. `--login-screen` is
+//! the SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
+//! asks (/etc/sddm.conf.d/hyprseat.conf; `none`: never), for SDDM's account (`sddm`), running
+//! hyprseat-login-compositor (next to the daemon).
 
 use hyprseatd::{api, broker, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -66,6 +70,30 @@ fn run() -> Result<(), String> {
                 cfg.panel = (v != "none").then(|| v.into());
             }
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
+            // the login screen's drop-in, or none (the daemon leaves SDDM alone); its account
+            // and compositor
+            "--login-screen" => {
+                let v = value()?;
+                cfg.login_screen = match (v.as_str(), cfg.login_screen.take()) {
+                    ("none", _) => None,
+                    (_, Some(l)) => Some(hyprseatd::greeter::LoginScreen {
+                        dropin: v.into(),
+                        ..l
+                    }),
+                    (_, None) => return Err(format!("{a} after --login-screen none")),
+                };
+            }
+            "--login-screen-user" | "--login-screen-compositor" => {
+                let v = value()?;
+                let Some(l) = cfg.login_screen.as_mut() else {
+                    return Err(format!("{a} after --login-screen none"));
+                };
+                if a == "--login-screen-user" {
+                    l.user = v;
+                } else {
+                    l.compositor = v.into();
+                }
+            }
             "--greeter" => cfg.greeter = value()?.into(),
             "--user-media" => user_media = Some(PathBuf::from(value()?)),
             "--setups" => {

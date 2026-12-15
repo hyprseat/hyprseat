@@ -808,8 +808,10 @@ impl Daemon {
                 version: Some(api::VERSION),
                 daemon: Some(env!("CARGO_PKG_VERSION").into()),
                 provider: Some(self.providers.has(peer.uid)),
+                login_screen: self.cfg.login_screen.as_ref().map(|l| l.is_on()),
                 ..Response::ok()
             },
+            Op::LoginScreen { on } => self.login_screen(peer, on),
             Op::Recover => self.recover_op(peer),
             Op::Setups => self.setups_now(),
             Op::SetupSave {
@@ -2294,6 +2296,57 @@ impl Daemon {
         }
     }
 
+    /// `login-screen`: the SDDM drop-in and the greeter's account as a lender, together.
+    fn login_screen(&self, peer: unix::Peer, on: bool) -> Response {
+        if peer.uid != 0 {
+            if let Err(m) = self.is_admin(peer) {
+                return Response::err(ErrorKind::Refused, m);
+            }
+        }
+        let Some(ls) = &self.cfg.login_screen else {
+            return Response::err(
+                ErrorKind::Refused,
+                "this daemon leaves the login screen alone",
+            );
+        };
+        if on && User::by_name(&ls.user).is_none() {
+            return Response::err(
+                ErrorKind::Refused,
+                format!("no {} account: is SDDM the display manager?", ls.user),
+            );
+        }
+        let lends = self.policy.read().unwrap().lenders.contains(&ls.user);
+        // the file first when turning on (the lender alone does nothing), last when turning off
+        if on {
+            if let Err(m) = ls.write() {
+                return Response::err(ErrorKind::Failed, m);
+            }
+        } else if let Err(m) = ls.remove() {
+            return Response::err(ErrorKind::Failed, m);
+        }
+        if on != lends {
+            let r = self.edit_policy(peer, on, "lender", &ls.user);
+            if !r.ok {
+                if on {
+                    let _ = ls.remove();
+                }
+                return r;
+            }
+        }
+        log(format!(
+            "the login screen is {} (by uid {})",
+            if on { "Hyprseat's" } else { "SDDM's own" },
+            peer.uid
+        ));
+        // the app's System page asks hello again on the next policy event
+        self.events.update("policy", &*self.policy.read().unwrap());
+        Response {
+            login_screen: Some(ls.is_on()),
+            policy: Some(self.policy.read().unwrap().clone()),
+            ..Response::ok()
+        }
+    }
+
     /// `recover`, for root and admins; not while a seat is starting (it may be
     /// replugging its devices right now).
     fn recover_op(&self, peer: unix::Peer) -> Response {
@@ -2404,5 +2457,10 @@ pub fn default_config() -> Config {
         setups: Some(PathBuf::from(setups::PATH)),
         overlay: here.join("hyprseat-overlay"),
         panel: Some(here.join("hyprseat-app")).filter(|p| p.exists()),
+        login_screen: Some(crate::greeter::LoginScreen {
+            dropin: PathBuf::from(crate::greeter::LoginScreen::DROPIN),
+            user: "sddm".into(),
+            compositor: here.join("hyprseat-login-compositor"),
+        }),
     }
 }

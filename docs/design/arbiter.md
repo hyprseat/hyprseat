@@ -86,9 +86,11 @@ Seats still go dark for a moment at each handover, and when the desktop crashes.
   - It runs `hyprseat provide` in a loop while the compositor lives.
   - Tried on VKMS with the real `sddm-greeter-qt6 --test-mode` and the `silent` theme: one window
     per screen, each fullscreen.
-- **Switching.** `sudo scripts/install.sh login-screen on|off` adds or removes the drop-in
-  `/etc/sddm.conf.d/hyprseat.conf` (`DisplayServer=wayland`, the compositor command) and
-  `lender = sddm`. It takes effect the next time the login screen starts.
+- **Switching.** The app's Settings (This computer: The login screen lends screens), or `sudo
+  hyprseat login-screen on|off` (`scripts/install.sh login-screen` calls it). The daemon writes or
+  removes the drop-in `/etc/sddm.conf.d/hyprseat.conf` (`DisplayServer=wayland`, the compositor
+  command) and adds or removes `lender = sddm`, together. It never touches a drop-in that is not
+  its own. It takes effect the next time the login screen starts.
 - **E2E.** `test_the_login_screen_lends_while_nobody_is_signed_in`: the login screen lends, the
   admin signs in and the seat passes to the desktop, they sign out and it passes back to the
   login screen. The seat's compositor is the same process throughout.

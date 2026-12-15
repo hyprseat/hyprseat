@@ -137,6 +137,94 @@ impl Ctx {
     }
 }
 
+/// This program, by its path (`argv[0]` if it was replaced meanwhile, as by an update).
+fn this_program() -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .filter(|p| p.exists())
+        .or_else(|| std::env::args_os().next().map(Into::into))
+        .unwrap_or_else(|| "hyprseat-app".into())
+}
+
+/// Opens the app (`args`: where), on its own: it stays when whatever opened it goes.
+pub fn open_app(args: &[&str]) {
+    let mut c = std::process::Command::new(this_program());
+    c.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match c.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("hyprseat-app: {e}"),
+    }
+}
+
+/// This program again, in place of this one (`args`: how): the language changed.
+pub fn restart_program(args: &[&str]) {
+    use std::os::unix::process::CommandExt;
+    let e = std::process::Command::new(this_program()).args(args).exec();
+    eprintln!("hyprseat-app: starting again: {e}");
+}
+
+/// Applies the settings' size and colours to the app's windows, now and from now on.
+pub fn apply_look(s: &crate::settings::Settings) {
+    thread_local! {
+        // the system's text resolution: the sizes are of it
+        static BASE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    }
+    if let Some(g) = gtk::Settings::default() {
+        let base = BASE.with(|b| {
+            if b.get() <= 0 {
+                let d = g.gtk_xft_dpi();
+                b.set(if d > 0 { d } else { 96 * 1024 });
+            }
+            b.get()
+        });
+        g.set_gtk_xft_dpi(base * s.size as i32 / 100);
+    }
+    // what the text does not size: icons, check marks, switches
+    thread_local! {
+        static SIZES: gtk::CssProvider = {
+            let p = gtk::CssProvider::new();
+            if let Some(d) = gtk::gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(
+                    &d,
+                    &p,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                );
+            }
+            p
+        };
+    }
+    let px = |n: u32| n * s.size / 100;
+    let css = if s.size == 100 {
+        String::new()
+    } else {
+        format!(
+            "window, popover, .normal-icons {{ -gtk-icon-size: {}px; }}
+             .large-icons {{ -gtk-icon-size: {}px; }}
+             check, radio {{ min-width: {c}px; min-height: {c}px; -gtk-icon-size: {c}px; }}
+             switch {{ border-radius: {}px; }}
+             switch > slider {{ min-width: {s}px; min-height: {s}px; }}",
+            px(16),
+            px(32),
+            px(14),
+            c = px(14),
+            s = px(20),
+        )
+    };
+    SIZES.with(|p| p.load_from_string(&css));
+    adw::StyleManager::default().set_color_scheme(match s.style.as_str() {
+        "light" => adw::ColorScheme::ForceLight,
+        "dark" => adw::ColorScheme::ForceDark,
+        _ => adw::ColorScheme::Default,
+    });
+}
+
 /// The service's reasons start lower case: shown as a sentence.
 pub fn sentence(s: &str) -> String {
     let mut c = s.chars();
