@@ -21,6 +21,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -79,6 +80,14 @@ def lab_users():
     return out
 
 
+def usb_ids(d):
+    """(vendor, product) of the USB device at sysfs directory `d`; None if it has none or is gone."""
+    try:
+        return (d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip()
+    except OSError:  # not a device, or unplugged while we look
+        return None
+
+
 class Mouse:
     """One test mouse gadget: its USB identity, its evdev name as Hyprland lists it, and the
     gadget-side node to send its reports through."""
@@ -91,8 +100,7 @@ class Mouse:
         major, minor = map(int, (gadget / "functions/hid.usb0/dev").read_text().split(":"))
         self.hidg = next(p for p in Path("/dev").glob("hidg*") if os.stat(p).st_rdev == os.makedev(major, minor))
         self.port = next(d.name for d in Path("/sys/bus/usb/devices").iterdir()
-                         if (d / "idVendor").exists() and (d / "idVendor").read_text().strip() == self.vendor
-                         and (d / "idProduct").read_text().strip() == self.product)
+                         if usb_ids(d) == (self.vendor, self.product))
 
     @property
     def id(self):
@@ -154,8 +162,7 @@ class Token:
 
     def find(self):
         for d in Path("/sys/bus/usb/devices").iterdir():
-            if (d / "idVendor").exists() and (d / "idVendor").read_text().strip() == self.VID \
-                    and (d / "idProduct").read_text().strip() == self.PID:
+            if usb_ids(d) == (self.VID, self.PID):
                 return d.name
         return None
 
@@ -172,9 +179,8 @@ class Token:
         if not (self.mouse / "UDC").read_text().strip():
             (self.mouse / "UDC").write_text(self.udc)
         vid, pid = ((self.mouse / k).read_text().strip().removeprefix("0x") for k in ("idVendor", "idProduct"))
-        wait_for(lambda: any((d / "idVendor").exists() and (d / "idVendor").read_text().strip() == vid
-                             and (d / "idProduct").read_text().strip() == pid
-                             for d in Path("/sys/bus/usb/devices").iterdir()), 10, "the test mouse to come back")
+        wait_for(lambda: any(usb_ids(d) == (vid, pid) for d in Path("/sys/bus/usb/devices").iterdir()), 10,
+                 "the test mouse to come back")
 
     def down(self):
         g = self.dir
@@ -357,7 +363,8 @@ class Daemon(Process):
                      "--session-helper", str(SESSION), "--pam-confdir", str(pam_confdir),
                      "--polkit-rules", str(polkit or "none"),
                      # the users' doors to storage: never the real /run/media in tests
-                     "--user-media", str(run_dir) + "-media"] + [str(a) for a in (audio or ["--audio", "none"])]
+                     "--user-media", str(run_dir) + "-media",
+                     "--setups", str(Path(workdir) / "setups.json")] + [str(a) for a in (audio or ["--audio", "none"])]
         if greeter:
             self.args += ["--greeter", str(greeter)]
         self.socket = socket
@@ -818,6 +825,166 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
 
+    def watcher(self, user=None):
+        """`hyprseat watch` as `user`: returns a function that waits for an event."""
+        uid, gid = user or self.user
+        env = self.a_env() if self.a else {"PATH": "/usr/bin"}
+        w = subprocess.Popen([str(self.cli_path), "--socket", str(self.socket), "watch"], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env, user=uid, group=gid, extra_groups=[])
+        self.addCleanup(w.kill)
+        seen = []
+        threading.Thread(target=lambda: [seen.append(line.strip()) for line in w.stdout], daemon=True).start()
+
+        def expect(event, timeout=10):
+            def got():
+                if event in seen:
+                    seen[:] = [e for e in seen if e != event]  # the others stay for later
+                    return True
+                return False
+            wait_for(got, timeout, f"a {event} event (got {seen})")
+        time.sleep(0.5)  # registered before anything changes
+        return expect
+
+    def outputs(self):
+        """`hyprseat outputs`: {name: (state, seat)}."""
+        out = {}
+        for line in self.cli("outputs").stdout.splitlines():
+            f = line.split("\t")
+            out[f[0]] = (f[2], f[4])
+        return out
+
+    def test_watchers_hear_what_changes_and_outputs_name_their_seat(self):
+        self.start_a(config='hl.monitor({ output = "Virtual-3", leasable = true })\n')
+        admin = self.watcher()
+        anyone = self.watcher(user=ids("mslab15"))
+        outs = self.outputs()
+        self.assertEqual(outs["Virtual-2"][1], "-")
+        self.assertEqual(outs["Virtual-3"][0], "disconnected")
+        self.start_seat(output=["Virtual-2", "Virtual-3"])
+        for expect in (admin, anyone):
+            expect("seats")
+        admin("outputs")
+        outs = self.outputs()
+        self.assertEqual(outs["Virtual-2"][1], "seat e2e")
+        self.assertEqual(outs["Virtual-3"][1], "seat e2e")
+        # what changes by itself: a monitor plugged in
+        self.plug(3)
+        admin("outputs", 15)
+        wait_for(lambda: self.outputs()["Virtual-3"][0] == "on", 15, "Virtual-3 on, for the seat")
+        # a device moved
+        self.assertEqual(self.cli("unassign", self.mice[0].id).returncode, 0)
+        admin("devices", 15)
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        anyone("seats")
+        self.assertEqual(self.outputs()["Virtual-2"][1], "-")
+
+    def identify(self, *args, user=None):
+        uid, gid = user or self.user
+        return subprocess.Popen([str(self.cli_path), "--socket", str(self.socket), "identify", *args],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={"PATH": "/usr/bin"},
+                                user=uid, group=gid, extra_groups=[])
+
+    def test_identify_names_the_device_used(self):
+        m0, m1 = self.mice[0], self.mice[1]
+        p = self.identify("--seconds", "15")
+        time.sleep(1)
+        m1.move()
+        out, err = p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 0, f"{err}\n{self.daemon.tail(10)}")
+        self.assertEqual(out.split("\t")[:2], [m1.id, "pointer"])
+        # what is excluded (picked already) and what a seat holds are nobody's to pick
+        self.start_a()
+        self.start_seat(mouse=0)
+        p = self.identify("--seconds", "3", "--exclude", m1.id)
+        time.sleep(1)
+        m0.move()
+        m1.move()
+        out, err = p.communicate(timeout=10)
+        self.assertNotEqual(p.returncode, 0, out)
+        self.assertIn("nothing was used in time", err)
+        # an admin's tool
+        r = self.cli("identify", "--seconds", "1", user=ids("mslab15"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not an admin", r.stderr)
+
+    def setups(self):
+        """`hyprseat setups`: {name: (current, starts, seats)}."""
+        out = {}
+        for line in self.cli("setups").stdout.splitlines():
+            f = line[2:].split("\t")
+            out[f[0]] = (line[0] == "*", f[1], f[3])
+        return out
+
+    def test_setups_bring_back_what_ran(self):
+        if min(len(self.users), len(self.mice)) < 2:
+            self.skipTest(f"needs two test accounts and two test mice at least (users: {self.users})")
+        u1, u2 = self.users[0], self.users[1]
+        self.start_a(outputs=3)
+        self.start_seat("e2e1", u1, "Virtual-2", 0)
+        self.start_seat("e2e2", u2, "Virtual-3", 1)
+        events = self.watcher()
+        # everything that runs, or what is named
+        r = self.cli("setup", "save", "Both")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        events("setups")
+        self.assertEqual(self.cli("setup", "save", "One", "--seat", "e2e1", "--starts", "login").returncode, 0)
+        self.assertEqual(self.setups(), {"Both": (True, "manual", "e2e1,e2e2"), "One": (False, "login", "e2e1")})
+        # seat users may look, not save
+        r = self.cli("setup", "save", "Mine", user=ids(u1))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not an admin", r.stderr)
+        self.assertIn("Both", self.cli("setups", user=ids(u1)).stdout)
+
+        # One: e2e2 stops, e2e1 goes on untouched
+        b1 = self.b_proc(u1)
+        r = self.cli("setup", "apply", "One")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.seats.remove("e2e2")
+        status = self.cli("status").stdout
+        self.assertRegex(status, r"e2e1\s+running")
+        self.assertNotIn("e2e2", status)
+        self.assertEqual(self.b_proc(u1), b1, "e2e1 started again")
+        self.assertTrue(self.setups()["One"][0])
+        # Both: e2e2 back as it was
+        r = self.cli("setup", "apply", "Both")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.seats.append("e2e2")
+        self.assertRegex(self.cli("status").stdout, rf"e2e2\s+\w+\s+Virtual-3\s+user {u2}")
+
+        # kept across a restart of the daemon (which stops every seat)
+        self.restart_daemon()
+        self.seats.clear()
+        self.assertEqual(set(self.setups()), {"Both", "One"})
+        # One starts with the admin's session: a provider comes, e2e1 starts by itself
+        self.provider.stop()
+        self.provider = self.spawn(Provider("provider-again", self.workdir, self.cli_path, self.socket,
+                                            self.a_env(), self.user))
+        wait_for(lambda: re.search(r"e2e1\s+running", self.cli("status").stdout), 30, "One to start by itself")
+        self.seats.append("e2e1")
+        self.assertNotIn("e2e2", self.cli("status").stdout)
+
+        # TV: starts when its output is connected, and stops nothing
+        self.assertEqual(self.cli("setup", "apply", "Both").returncode, 0)
+        self.seats.append("e2e2")
+        self.assertEqual(self.cli("setup", "save", "TV", "--seat", "e2e2", "--starts", "outputs").returncode, 0)
+        self.assertEqual(self.cli("stop", "e2e2").returncode, 0)
+        self.seats.remove("e2e2")
+        connector = VKMS / "connectors/connector2"
+        connector.joinpath("status").write_text("2")
+        time.sleep(3)
+        self.assertNotIn("e2e2", self.cli("status").stdout)
+        connector.joinpath("status").write_text("1")
+        wait_for(lambda: re.search(r"e2e2\s+running", self.cli("status").stdout), 30, "TV to start by itself")
+        self.seats.append("e2e2")
+        self.assertRegex(self.cli("status").stdout, r"e2e1\s+running")
+
+        # gone
+        for name in ("Both", "One", "TV"):
+            self.assertEqual(self.cli("setup", "delete", name).returncode, 0)
+        self.assertEqual(self.setups(), {})
+        self.assertNotEqual(self.cli("setup", "apply", "Both").returncode, 0)
+
     @staticmethod
     def replug(mouse):
         """A software unplug and replug of the mouse's port, as a cable (or a resume) would do."""
@@ -1144,16 +1311,30 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn(str(door), self.cli("media", user=ids("mslab14")).stdout)
         self.assertNotIn(str(door), self.cli("media", user=ids("mslab15")).stdout)
 
-        # while something is open there, eject refuses; then it closes, and it can be unplugged
+        # while something is open there, eject refuses and names it
         held = subprocess.Popen(["sh", "-c", f"exec 3<'{door}/note'; exec sleep 30"], user=ids("mslab14")[0],
                                 group=ids("mslab14")[1], extra_groups=[])
         self.addCleanup(held.kill)
         time.sleep(0.5)
         r = self.cli("eject", st.port, user=ids("mslab14"))
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("in use", r.stderr)
+        self.assertIn(f"open in sleep ({held.pid})", r.stderr)
+        self.assertTrue(os.path.ismount(door))
+        # forced, it closes anyway: gone from its path, and it can be unplugged
+        r = self.cli("eject", "--force", st.port, user=ids("mslab14"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("can be unplugged", r.stdout)
+        self.assertFalse(os.path.ismount(door))
+        self.assertEqual(st.mounted(), [])
         held.kill()
         held.wait()
+        # mounted again by its user only, while it is still theirs
+        r = self.cli("mount", st.port, user=ids("mslab15"))
+        self.assertNotEqual(r.returncode, 0)
+        r = self.cli("mount", st.port, user=ids("mslab14"))
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.assertIn(str(door), r.stdout)
+        self.assertEqual(self.as_user("mslab14", "cat", f"{door}/note").stdout, "hi\n")
         r = self.cli("eject", st.port, user=ids("mslab14"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("can be unplugged", r.stdout)

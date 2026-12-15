@@ -54,3 +54,45 @@ fn providers_are_asked_in_their_own_message() {
         serde_json::from_str::<ProviderRequest>(r#"{"lease":["x"],"seat":"y","z":1}"#).is_err()
     );
 }
+
+#[test]
+fn m5_ops() {
+    // watch is a stream of its own, like provide
+    assert_eq!(parse(r#"{"v":1,"op":"watch"}"#).unwrap().op, Op::Watch);
+    assert!(parse(r#"{"v":1,"op":"watch","seats":true}"#).is_err());
+    assert_eq!(parse(r#"{"v":1,"op":"outputs"}"#).unwrap().op, Op::Outputs);
+    // force is optional, and left out when false
+    let r = parse(r#"{"v":1,"op":"eject","device":"4-4"}"#).unwrap();
+    assert_eq!(
+        r.op,
+        Op::Eject {
+            device: "4-4".into(),
+            force: false
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&r).unwrap(),
+        r#"{"v":1,"op":"eject","device":"4-4"}"#
+    );
+    assert!(matches!(
+        parse(r#"{"v":1,"op":"eject","device":"4-4","force":true}"#)
+            .unwrap()
+            .op,
+        Op::Eject { force: true, .. }
+    ));
+    assert!(parse(r#"{"v":1,"op":"mount","device":"4-4"}"#).is_ok());
+    assert!(matches!(
+        parse(r#"{"v":1,"op":"identify"}"#).unwrap().op,
+        Op::Identify { seconds: None, ref exclude } if exclude.is_empty()
+    ));
+    assert!(
+        parse(r#"{"v":1,"op":"setup-save","name":"Evening","seats":["tv"],"starts":"login"}"#)
+            .is_ok()
+    );
+    assert!(parse(r#"{"v":1,"op":"setup-apply","name":"Evening"}"#).is_ok());
+    assert!(parse(r#"{"v":1,"op":"setup-apply"}"#).is_err());
+    // an event is one field
+    let e: Event = serde_json::from_str(r#"{"event":"seats"}"#).unwrap();
+    assert!(EVENTS.contains(&e.event.as_str()));
+    assert!(serde_json::from_str::<Event>(r#"{"event":"seats","x":1}"#).is_err());
+}

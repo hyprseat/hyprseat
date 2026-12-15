@@ -2,10 +2,14 @@
 
 use crate::api::{self, Device, ErrorKind, Op, Request, Response, SeatStatus};
 use crate::broker;
+use crate::events::Events;
+use crate::identify;
 use crate::input::{self, Claim};
+use crate::outputs;
 use crate::policy::{Policy, Role};
 use crate::provider::Providers;
 use crate::seat::{self, Config, Live, Seat, Spec, User};
+use crate::setups;
 use crate::storage;
 use crate::unix;
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +120,16 @@ pub struct Daemon {
     granted: Mutex<BTreeMap<PathBuf, (input::NodeIdentity, BTreeSet<u32>)>>,
     /// Held while the audio is recomputed: a computation must not undo a later one.
     audio_sync: Mutex<()>,
+    /// `watch` connections.
+    events: Arc<Events>,
+    /// The setups saved, or why they could not be read (then none is saved: the file stays as
+    /// it is for root to look at).
+    setups: Mutex<Result<Vec<api::Setup>, String>>,
+    /// One setup applied at a time.
+    applying: Mutex<()>,
+    /// Setups that start when their outputs are connected: those whose outputs were all
+    /// connected at the last look (they start again only after one was not).
+    outputs_seen: Mutex<BTreeSet<String>>,
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -192,8 +206,20 @@ impl Daemon {
             shares: Mutex::new(Vec::new()),
             granted: Mutex::new(BTreeMap::new()),
             audio_sync: Mutex::new(()),
+            events: Events::start(),
+            setups: Mutex::new(Ok(Vec::new())),
+            applying: Mutex::new(()),
+            outputs_seen: Mutex::new(BTreeSet::new()),
         });
+        if let Some(path) = &d.cfg.setups {
+            let loaded = setups::load(path).map_err(|e| e.to_string());
+            if let Err(e) = &loaded {
+                log(format!("setups: {e}; none can be saved until it is fixed"));
+            }
+            *d.setups.lock().unwrap() = loaded;
+        }
         Self::watch(Arc::downgrade(&d));
+        Self::describe(Arc::downgrade(&d));
         d
     }
 
@@ -222,10 +248,48 @@ impl Daemon {
                     d.sync_storage();
                     d.sync_shared();
                 }
+                d.setups_on_outputs();
                 drop(d);
                 thread::sleep(Duration::from_secs(2));
             }
         });
+    }
+
+    /// Every second, while someone watches: what changed by itself (a seat's state, a device or a
+    /// monitor plugged, a user logged in) becomes an event. Ends with the daemon.
+    fn describe(d: std::sync::Weak<Daemon>) {
+        thread::spawn(move || loop {
+            let Some(d) = d.upgrade() else { return };
+            if d.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            d.changed();
+            drop(d);
+            thread::sleep(Duration::from_secs(1));
+        });
+    }
+
+    /// Describes what each op reports now, for `watch` connections (see `events`), if any.
+    fn changed(&self) {
+        if self.events.any() {
+            self.describe_now();
+        }
+    }
+
+    /// Describes what each op reports now: what the next changes are compared with.
+    fn describe_now(&self) {
+        let root = unix::Peer {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        self.events.update("seats", &self.status().seats);
+        self.events.update("devices", &self.devices().devices);
+        self.events.update("outputs", &self.outputs());
+        self.events.update("media", &self.media(root));
+        self.events.update("audio", &self.audio_now());
+        self.events.update("policy", &*self.policy.read().unwrap());
+        self.events.update("setups", &self.setups_now());
     }
 
     /// The doors seats and shares should have now: a seat's devices for its user, a share's for
@@ -496,6 +560,7 @@ impl Daemon {
     /// Stops every seat, including those still starting when it is called.
     fn stop_all(&self) {
         self.quitting.store(true, Ordering::SeqCst);
+        self.events.stop();
         let mut seats = self.seats.lock().unwrap();
         while !seats.is_empty() {
             for e in seats.values() {
@@ -539,6 +604,8 @@ impl Daemon {
                 Err(_) => return,
             };
             let mut provide = false;
+            let mut watch = false;
+            let mut mutating = false;
             let resp = if d.truncated {
                 Response::err(ErrorKind::Protocol, "message too large")
             } else {
@@ -556,11 +623,44 @@ impl Daemon {
                         }
                         Err(m) => Response::err(ErrorKind::Refused, m),
                     },
-                    Ok(r) => self.handle(peer, r.op, d.fds),
+                    Ok(Request { op: Op::Watch, .. }) if d.fds.is_empty() => {
+                        match self.events.room(peer.uid) {
+                            Ok(()) => {
+                                // where changes are counted from: before the caller asks anything
+                                self.describe_now();
+                                watch = true;
+                                Response::ok()
+                            }
+                            Err(m) => Response::err(ErrorKind::Refused, m),
+                        }
+                    }
+                    Ok(r) => {
+                        mutating = !matches!(
+                            r.op,
+                            Op::Hello
+                                | Op::Devices
+                                | Op::Status
+                                | Op::Outputs
+                                | Op::Media
+                                | Op::Policy
+                                | Op::Setups
+                                | Op::Audio { output: None, .. }
+                        );
+                        self.handle(peer, r.op, d.fds)
+                    }
                 }
             };
             let bytes = serde_json::to_vec(&resp).unwrap_or_default();
             if unix::send(&sock, &bytes, &[]).is_err() {
+                return;
+            }
+            if mutating {
+                self.changed();
+            }
+            if watch {
+                if let Err(m) = self.events.add(sock, peer.uid) {
+                    log(format!("watch of {}: {m}", peer.uid));
+                }
                 return;
             }
             if provide {
@@ -576,6 +676,7 @@ impl Daemon {
                 });
                 self.wake(peer.uid);
                 self.sync_audio();
+                self.setups_on_login(peer.uid);
                 return;
             }
         }
@@ -649,6 +750,23 @@ impl Daemon {
                 ..Response::ok()
             },
             Op::Recover => self.recover_op(peer),
+            Op::Setups => self.setups_now(),
+            Op::SetupSave {
+                name,
+                seats,
+                shares,
+                audio,
+                starts,
+            } => self.setup_save(peer, &name, &seats, &shares, &audio, &starts),
+            Op::SetupApply { name } => self.setup_apply(peer, &name),
+            Op::SetupDelete { name } => self.setup_delete(peer, &name),
+            Op::Identify { exclude, seconds } => match self.identify(peer, &exclude, seconds) {
+                Ok(found) => Response {
+                    identified: found,
+                    ..Response::ok()
+                },
+                Err((kind, m)) => Response::err(kind, m),
+            },
             Op::Policy => Response {
                 policy: Some(self.policy.read().unwrap().clone()),
                 ..Response::ok()
@@ -656,7 +774,12 @@ impl Daemon {
             Op::PolicyEdit { add, role, name } => self.edit_policy(peer, add, &role, &name),
             Op::Devices => self.devices(),
             Op::Status => self.status(),
+            Op::Outputs => Response {
+                outputs: Some(self.outputs()),
+                ..Response::ok()
+            },
             Op::Provide => Response::err(ErrorKind::Protocol, "provide takes no descriptors"),
+            Op::Watch => Response::err(ErrorKind::Protocol, "watch takes no descriptors"),
             Op::Start {
                 seat,
                 user,
@@ -677,7 +800,8 @@ impl Daemon {
                 }
                 Err((kind, m)) => Response::err(kind, m),
             },
-            Op::Eject { device } => self.eject(peer, &device),
+            Op::Eject { device, force } => self.eject(peer, &device, force),
+            Op::Mount { device } => self.mount(peer, &device),
             Op::Media => Response {
                 media: Some(self.media(peer)),
                 ..Response::ok()
@@ -736,6 +860,14 @@ impl Daemon {
             broker.route(output, to);
             self.sync_audio();
         }
+        Ok(self.audio_now())
+    }
+
+    /// Where each output's audio goes now; empty without a broker.
+    fn audio_now(&self) -> Vec<api::Audio> {
+        let Some(broker) = &self.cfg.audio else {
+            return Vec::new();
+        };
         let holders: BTreeMap<String, String> = self
             .seats
             .lock()
@@ -744,7 +876,7 @@ impl Daemon {
             .flat_map(|(id, e)| e.spec.outputs.iter().map(move |o| (o.clone(), id.clone())))
             .collect();
         let routes = broker.routes();
-        Ok(broker
+        broker
             .outputs()
             .into_iter()
             .map(|(o, node)| {
@@ -763,7 +895,7 @@ impl Daemon {
                     to,
                 }
             })
-            .collect())
+            .collect()
     }
 
     /// Shares `device` with `with` (see `Op::Share`); an empty `with` ends its share.
@@ -935,17 +1067,18 @@ impl Daemon {
         r.map_err(|e| e.to_string())
     }
 
-    fn eject(&self, peer: unix::Peer, device: &str) -> Response {
+    fn eject(&self, peer: unix::Peer, device: &str, force: bool) -> Response {
         let Some(st) = &self.cfg.storage else {
             return Response::err(ErrorKind::Refused, "no storage here");
         };
         let Some(id) = parse_device(device) else {
             return Response::err(ErrorKind::Refused, format!("bad device {device:?}"));
         };
-        match st.eject(std::slice::from_ref(&id), peer.uid) {
+        match st.eject(std::slice::from_ref(&id), peer.uid, force) {
             Ok(closed) => {
                 log(format!(
-                    "eject {id} for uid {}: {}",
+                    "eject{} {id} for uid {}: {}",
+                    if force { " (forced)" } else { "" },
                     peer.uid,
                     closed
                         .iter()
@@ -968,8 +1101,506 @@ impl Daemon {
                     ..Response::ok()
                 }
             }
-            Err(m) => Response::err(ErrorKind::Refused, m),
+            Err(storage::EjectError::Busy(who)) => Response {
+                busy: Some(who.clone()),
+                ..Response::err(
+                    ErrorKind::Refused,
+                    if who.is_empty() {
+                        "something is open there: close it, or eject with force".to_string()
+                    } else {
+                        format!("open in {}: close it, or eject with force", who.join(", "))
+                    },
+                )
+            },
+            Err(storage::EjectError::Other(m)) => Response::err(ErrorKind::Refused, m),
         }
+    }
+
+    /// `mount` (see `Op::Mount`): the caller's doors to a device they ejected, open again.
+    fn mount(&self, peer: unix::Peer, device: &str) -> Response {
+        let Some(st) = &self.cfg.storage else {
+            return Response::err(ErrorKind::Refused, "no storage here");
+        };
+        let Some(id) = parse_device(device) else {
+            return Response::err(ErrorKind::Refused, format!("bad device {device:?}"));
+        };
+        if st.reopen(std::slice::from_ref(&id), peer.uid) == 0 {
+            return Response::err(ErrorKind::Refused, "you did not eject anything of it");
+        }
+        {
+            let _one = self.assigning.lock().unwrap();
+            self.sync_storage();
+        }
+        let devs: Vec<String> = storage::claim_filesystems(&self.cfg.host, &id)
+            .iter()
+            .map(|f| f.dev.display().to_string())
+            .collect();
+        let mine: Vec<api::Media> = self
+            .media(peer)
+            .into_iter()
+            .filter(|m| devs.contains(&m.dev) && !m.doors.is_empty())
+            .collect();
+        if mine.is_empty() {
+            return Response::err(ErrorKind::Refused, "it is not yours to use any more");
+        }
+        log(format!("mount {id} again for uid {}", peer.uid));
+        Response {
+            media: Some(mine),
+            ..Response::ok()
+        }
+    }
+
+    /// `identify` (see `Op::Identify`).
+    fn identify(
+        &self,
+        peer: unix::Peer,
+        exclude: &[String],
+        seconds: Option<u32>,
+    ) -> Result<Option<api::Identified>, (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        if peer.uid != 0 {
+            self.is_admin(peer).map_err(refused)?;
+        }
+        let seconds = seconds.unwrap_or(20);
+        if !(1..=60).contains(&seconds) {
+            return Err(refused("seconds: 1 to 60".into()));
+        }
+        let exclude: Vec<Claim> = exclude
+            .iter()
+            .map(|e| parse_device(e).ok_or_else(|| refused(format!("bad device {e:?}"))))
+            .collect::<Result<_, _>>()?;
+        let mut taken: Vec<Claim> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|e| e.spec.devices.clone())
+            .collect();
+        taken.extend(self.shares.lock().unwrap().iter().map(|s| s.claim.clone()));
+        let taken = input::with_peers(&self.cfg.host, &taken);
+        let free: Vec<input::UsbDevice> = input::list(&self.cfg.host)
+            .map_err(|e| (ErrorKind::Failed, e.to_string()))?
+            .into_iter()
+            // a hub's own nodes include what is plugged into it: those are listed by themselves
+            .filter(|d| !d.hub)
+            .filter(|d| !taken.iter().chain(&exclude).any(|c| holds(c, d)))
+            .filter(|d| input::resolve_claim(&self.cfg.host, &Claim::device(&d.id)).is_ok())
+            .collect();
+        let found =
+            identify::first_used(&self.cfg.host, &free, Duration::from_secs(seconds.into()))
+                .map_err(|e| (ErrorKind::Failed, e.to_string()))?;
+        Ok(found.map(|(d, kind)| {
+            let device = device_string(&Claim::device(&d.id));
+            log(format!("identify for uid {}: {device} ({kind})", peer.uid));
+            api::Identified {
+                device,
+                name: d.name,
+                kind: kind.into(),
+            }
+        }))
+    }
+
+    /// The seats running (or starting), as a setup would save them.
+    fn running_seats(&self) -> Vec<api::SetupSeat> {
+        self.seats
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| api::SetupSeat {
+                seat: e.spec.name.trim_start_matches("seat-hyprseat-").to_string(),
+                outputs: e.spec.outputs.clone(),
+                devices: e.spec.devices.iter().map(device_string).collect(),
+                user: e.spec.user.as_ref().map(|u| u.name.clone()),
+            })
+            .collect()
+    }
+
+    /// `setups`.
+    fn setups_now(&self) -> Response {
+        match &*self.setups.lock().unwrap() {
+            Ok(list) => Response {
+                current: setups::current(list, &self.running_seats()).map(|s| s.name.clone()),
+                setups: Some(list.clone()),
+                ..Response::ok()
+            },
+            Err(e) => Response::err(ErrorKind::Failed, format!("setups: {e}")),
+        }
+    }
+
+    /// Changes the setups and writes them; the setups as they are then.
+    fn edit_setups(
+        &self,
+        change: impl FnOnce(&mut Vec<api::Setup>) -> Result<(), String>,
+    ) -> Response {
+        let Some(path) = &self.cfg.setups else {
+            return Response::err(ErrorKind::Refused, "no setups here");
+        };
+        let mut guard = self.setups.lock().unwrap();
+        let list = match &mut *guard {
+            Ok(list) => list,
+            Err(e) => return Response::err(ErrorKind::Failed, format!("setups: {e}")),
+        };
+        let mut new = list.clone();
+        if let Err(m) = change(&mut new) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        if let Err(e) = setups::save(path, &new) {
+            return Response::err(ErrorKind::Failed, format!("{}: {e}", path.display()));
+        }
+        *list = new.clone();
+        drop(guard);
+        Response {
+            setups: Some(new),
+            ..Response::ok()
+        }
+    }
+
+    /// `setup-save` (see `Op::SetupSave`).
+    fn setup_save(
+        &self,
+        peer: unix::Peer,
+        name: &str,
+        seats: &[String],
+        shares: &[String],
+        audio: &[String],
+        starts: &str,
+    ) -> Response {
+        if let Err(m) = self.is_admin(peer) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        if let Err(m) = setups::check_name(name) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        if !setups::STARTS.contains(&starts) {
+            return Response::err(
+                ErrorKind::Refused,
+                format!("starts: one of {}", setups::STARTS.join(", ")),
+            );
+        }
+        let owner = User::name_of(peer.uid).unwrap_or_default();
+        let running = self.running_seats();
+        let mut saved_seats = Vec::new();
+        for s in seats {
+            match running.iter().find(|r| &r.seat == s) {
+                Some(r) => saved_seats.push(r.clone()),
+                None => return Response::err(ErrorKind::Refused, format!("no seat {s} runs")),
+            }
+        }
+        let live_shares = self.shares.lock().unwrap().clone();
+        let mut saved_shares = Vec::new();
+        for d in shares {
+            let found = parse_device(d).and_then(|c| live_shares.iter().find(|s| s.claim == c));
+            match found {
+                Some(s) => saved_shares.push(api::SetupShare {
+                    device: device_string(&s.claim),
+                    with: s.describe(),
+                }),
+                None => return Response::err(ErrorKind::Refused, format!("{d} is not shared")),
+            }
+        }
+        let routes = self
+            .cfg
+            .audio
+            .as_ref()
+            .map(|b| b.routes())
+            .unwrap_or_default();
+        let mut saved_audio = Vec::new();
+        for o in audio {
+            match routes.get(o) {
+                Some(to) => saved_audio.push(api::SetupAudio {
+                    output: o.clone(),
+                    to: to.trim_start_matches("seat-hyprseat-").to_string(),
+                }),
+                None => {
+                    return Response::err(
+                        ErrorKind::Refused,
+                        format!("the audio of {o} follows its monitor"),
+                    )
+                }
+            }
+        }
+        let setup = api::Setup {
+            name: name.to_string(),
+            owner: owner.clone(),
+            seats: saved_seats,
+            shares: saved_shares,
+            audio: saved_audio,
+            starts: starts.to_string(),
+        };
+        log(format!(
+            "setup {name:?} saved by {owner}: {}",
+            setup
+                .seats
+                .iter()
+                .map(|s| s.seat.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        if starts == "outputs" {
+            // it starts when its outputs are connected next, not because they are now
+            self.outputs_seen.lock().unwrap().insert(name.to_string());
+        }
+        self.edit_setups(|list| {
+            if starts == "login" {
+                // one setup of theirs starts with their session
+                for s in list
+                    .iter_mut()
+                    .filter(|s| s.owner == owner && s.starts == "login")
+                {
+                    s.starts = "manual".into();
+                }
+            }
+            match list.iter().position(|s| s.name == setup.name) {
+                Some(i) => list[i] = setup,
+                None if list.len() >= setups::MAX => {
+                    return Err(format!("at most {} setups", setups::MAX))
+                }
+                None => list.push(setup),
+            }
+            Ok(())
+        })
+    }
+
+    /// `setup-delete`.
+    fn setup_delete(&self, peer: unix::Peer, name: &str) -> Response {
+        if let Err(m) = self.is_admin(peer) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        self.edit_setups(|list| {
+            let before = list.len();
+            list.retain(|s| s.name != name);
+            if list.len() == before {
+                return Err(format!("no setup {name:?}"));
+            }
+            Ok(())
+        })
+    }
+
+    fn setup_named(&self, name: &str) -> Result<api::Setup, String> {
+        match &*self.setups.lock().unwrap() {
+            Ok(list) => list
+                .iter()
+                .find(|s| s.name == name)
+                .cloned()
+                .ok_or_else(|| format!("no setup {name:?}")),
+            Err(e) => Err(format!("setups: {e}")),
+        }
+    }
+
+    /// `setup-apply` (see `Op::SetupApply`).
+    fn setup_apply(self: &Arc<Self>, peer: unix::Peer, name: &str) -> Response {
+        if let Err(m) = self.is_admin(peer) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        let setup = match self.setup_named(name) {
+            Ok(s) => s,
+            Err(m) => return Response::err(ErrorKind::Refused, m),
+        };
+        let _one = self.applying.lock().unwrap();
+        log(format!("setup {name:?}: applied by uid {}", peer.uid));
+        let mut problems = Vec::new();
+        let (stop, start) = setups::plan(&setup, &self.running_seats());
+        for s in stop {
+            if let Some(e) = self.stop(peer, &s).error {
+                problems.push(format!("stopping {s}: {}", e.message));
+            }
+        }
+        problems.extend(self.bring_up(peer, &setup, &start, true));
+        Response {
+            problems: Some(problems),
+            ..Response::ok()
+        }
+    }
+
+    /// Starts `start` (seats of `setup`), then makes its shares and audio so. `exact`: shares and
+    /// audio routes not in the setup end too. Returns what could not be done.
+    fn bring_up(
+        self: &Arc<Self>,
+        peer: unix::Peer,
+        setup: &api::Setup,
+        start: &[api::SetupSeat],
+        exact: bool,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        for s in start {
+            let r = self.start(peer, &s.seat, s.user.as_deref(), &s.outputs, &s.devices);
+            if let Some(e) = r.error {
+                problems.push(format!("starting {}: {}", s.seat, e.message));
+            }
+        }
+        let live: Vec<(String, Vec<String>)> = self
+            .shares
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| (device_string(&s.claim), s.describe()))
+            .collect();
+        let mut changed = false;
+        if exact {
+            for (d, _) in live
+                .iter()
+                .filter(|(d, _)| !setup.shares.iter().any(|s| &s.device == d))
+            {
+                match self.share(peer, d, &[]) {
+                    Ok(()) => changed = true,
+                    Err((_, m)) => problems.push(format!("ending the share of {d}: {m}")),
+                }
+            }
+        }
+        for s in &setup.shares {
+            if live.iter().any(|(d, w)| d == &s.device && w == &s.with) {
+                continue;
+            }
+            match self.share(peer, &s.device, &s.with) {
+                Ok(()) => changed = true,
+                Err((_, m)) => problems.push(format!("sharing {}: {m}", s.device)),
+            }
+        }
+        if changed {
+            let _one = self.assigning.lock().unwrap();
+            self.sync_storage();
+            self.sync_shared();
+        }
+        let routes = self
+            .cfg
+            .audio
+            .as_ref()
+            .map(|b| b.routes())
+            .unwrap_or_default();
+        if exact {
+            for o in routes
+                .keys()
+                .filter(|o| !setup.audio.iter().any(|a| &a.output == *o))
+            {
+                if let Err((_, m)) = self.audio(peer, Some(o), None) {
+                    problems.push(format!("audio of {o}: {m}"));
+                }
+            }
+        }
+        for a in &setup.audio {
+            let now = routes
+                .get(&a.output)
+                .map(|t| t.trim_start_matches("seat-hyprseat-"));
+            if now == Some(a.to.as_str()) {
+                continue;
+            }
+            if let Err((_, m)) = self.audio(peer, Some(&a.output), Some(&a.to)) {
+                problems.push(format!("audio of {}: {m}", a.output));
+            }
+        }
+        for p in &problems {
+            log(format!("setup {:?}: {p}", setup.name));
+        }
+        problems
+    }
+
+    /// A setup starting by itself: its seats that do not run start, as its owner; nothing stops.
+    fn autostart(self: &Arc<Self>, setup: api::Setup, why: &str) {
+        let Some(owner) = User::by_name(&setup.owner) else {
+            return;
+        };
+        let d = Arc::clone(self);
+        let why = why.to_string();
+        thread::spawn(move || {
+            let _one = d.applying.lock().unwrap();
+            let running = d.running_seats();
+            // a seat of that name running otherwise is left as it is
+            let start: Vec<api::SetupSeat> = setup
+                .seats
+                .iter()
+                .filter(|s| !running.iter().any(|r| r.seat == s.seat))
+                .cloned()
+                .collect();
+            log(format!("setup {:?}: starts by itself ({why})", setup.name));
+            let peer = unix::Peer {
+                pid: 0,
+                uid: owner.uid,
+                gid: owner.gid,
+            };
+            d.bring_up(peer, &setup, &start, false);
+            d.changed();
+        });
+    }
+
+    /// The setup of `uid` that starts with their session, if any.
+    fn setups_on_login(self: &Arc<Self>, uid: u32) {
+        let Some(name) = User::name_of(uid) else {
+            return;
+        };
+        let list = self.setups.lock().unwrap().clone().unwrap_or_default();
+        for s in list
+            .into_iter()
+            .filter(|s| s.starts == "login" && s.owner == name)
+        {
+            self.autostart(s, "its owner's session is there");
+        }
+    }
+
+    /// Setups that start when their outputs are connected: those whose outputs all just were,
+    /// while their owner's session provides.
+    fn setups_on_outputs(self: &Arc<Self>) {
+        let list = self.setups.lock().unwrap().clone().unwrap_or_default();
+        let watched: Vec<api::Setup> = list.into_iter().filter(|s| s.starts == "outputs").collect();
+        let mut seen = self.outputs_seen.lock().unwrap();
+        if watched.is_empty() {
+            seen.clear();
+            return;
+        }
+        let connected: BTreeSet<String> = outputs::list(&self.cfg.host)
+            .into_iter()
+            .filter(|c| c.connected)
+            .map(|c| c.name)
+            .collect();
+        seen.retain(|n| watched.iter().any(|s| &s.name == n));
+        for s in watched {
+            let all = !s.seats.is_empty()
+                && s.seats
+                    .iter()
+                    .flat_map(|x| &x.outputs)
+                    .all(|o| connected.contains(o));
+            if !all {
+                seen.remove(&s.name);
+                continue;
+            }
+            let provides = User::by_name(&s.owner).is_some_and(|u| self.providers.has(u.uid));
+            if !seen.contains(&s.name) && provides {
+                seen.insert(s.name.clone());
+                self.autostart(s, "its outputs are connected");
+            }
+        }
+    }
+
+    /// The connectors, and the seat holding each.
+    fn outputs(&self) -> Vec<api::Output> {
+        let holders: BTreeMap<String, String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|e| {
+                let name = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
+                e.spec
+                    .outputs
+                    .iter()
+                    .map(move |o| (o.clone(), name.clone()))
+            })
+            .collect();
+        outputs::list(&self.cfg.host)
+            .into_iter()
+            .map(|c| {
+                let m = c.monitor.unwrap_or_default();
+                api::Output {
+                    seat: holders.get(&c.name).cloned(),
+                    name: c.name,
+                    card: c.card,
+                    connected: c.connected,
+                    enabled: c.enabled,
+                    maker: m.maker,
+                    model: m.model,
+                    mode: c.mode,
+                }
+            })
+            .collect()
     }
 
     /// What is mounted: everything for admins and root, the caller's own doors for anyone else.
@@ -1615,5 +2246,6 @@ pub fn default_config() -> Config {
         polkit_rules: Some(PathBuf::from(crate::polkit::PATH)),
         audio: None,
         storage: None,
+        setups: Some(PathBuf::from(setups::PATH)),
     }
 }

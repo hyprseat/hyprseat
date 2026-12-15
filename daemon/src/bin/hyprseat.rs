@@ -2,6 +2,8 @@
 //!
 //!   hyprseat [--socket PATH] status
 //!   hyprseat [--socket PATH] devices
+//!   hyprseat [--socket PATH] outputs
+//!   hyprseat [--socket PATH] watch
 //!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
 //!   hyprseat [--socket PATH] stop <seat>
 //!   hyprseat [--socket PATH] assign <claim> <seat>
@@ -9,9 +11,15 @@
 //!   hyprseat [--socket PATH] share <claim> <seat>[:ro]...
 //!   hyprseat [--socket PATH] unshare <claim>
 //!   hyprseat [--socket PATH] media
-//!   hyprseat [--socket PATH] eject <claim>
+//!   hyprseat [--socket PATH] eject [--force] <claim>
+//!   hyprseat [--socket PATH] mount <claim>
 //!   hyprseat [--socket PATH] audio [<output> <seat>|seat0|follow]
 //!   hyprseat [--socket PATH] provide
+//!   hyprseat [--socket PATH] identify [--seconds N] [--exclude <claim>]...
+//!   hyprseat [--socket PATH] setups
+//!   hyprseat [--socket PATH] setup save <name> [--seat <seat>]... [--share <claim>]...
+//!                                   [--audio <output>]... [--starts manual|login|outputs]
+//!   hyprseat [--socket PATH] setup apply|delete <name>
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter> <name>]
@@ -41,13 +49,30 @@
 //! and a share's, is mounted by the daemon and shows up for each of its users in
 //! /run/media/<user>/<label>, their own files there. `media` lists what is mounted (yours only,
 //! unless you are an admin); `eject` closes your side of a claim's storage, and says when nobody
-//! uses it any more and it can be unplugged.
+//! uses it any more and it can be unplugged. It refuses while a program of yours has something
+//! open there, and names it; `--force` closes it anyway, and what was not saved yet is lost.
+//! `mount` opens again what you ejected, while the device is still yours to use.
+//!
+//! `outputs` lists the graphics cards' connectors: whether a monitor is plugged in, which one, and
+//! the seat it belongs to. `watch` prints a line each time what `status`, `devices`, `outputs`,
+//! `media`, `audio` or `policy` report changes (`seats`, `devices`...), until interrupted.
 //!
 //! `audio` lists where each output's audio goes (a seat, `seat0`: the admins' own sessions,
 //! `nobody`: its seat shows the login screen). By default it follows its monitor: the seat that
 //! holds it, else the admins. `audio <output> <seat>` detaches it to that seat (`seat0`: to the
 //! admins) until the seat ends, `audio <output> follow` lets it follow its monitor again. Audio
 //! detached to a seat nobody is logged in to goes to the admins meanwhile.
+//!
+//! `identify` waits for a key, a button or a movement on a device a seat could take and nobody
+//! holds, and prints which device it was and its kind (keyboard, pointer, controller): use the
+//! keyboard you mean, and it is named. What you press is not read.
+//!
+//! A setup is what runs, saved under a name to come back to: seats, shares, where audio goes.
+//! `setups` lists them (`*`: the one running now). `setup save` saves what runs now: every seat,
+//! share and detached audio, or only those named. It starts by hand (`manual`), with your session
+//! (`login`, one setup at most) or when all its outputs are connected (`outputs`); starting by
+//! itself never stops anything. `setup apply` makes what runs what the setup says: other seats
+//! stop, and other shares and detached audio end.
 //!
 //! `recover` releases input no seat holds (a daemon died) and enables ports a replug left disabled.
 //! `doctor` reports what a seat needs and what is missing, and changes nothing.
@@ -374,7 +399,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject <device> | audio [<output> <seat>|seat0|follow] | provide | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | outputs | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -406,6 +431,49 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     "{}\t{}\t{}\t{hub}\t{}\t{}",
                     d.id, d.removable, sel, seat, d.name
                 );
+            }
+        }
+        "outputs" => {
+            for o in call(&socket, Op::Outputs)?.outputs.unwrap_or_default() {
+                let state = match (o.connected, o.enabled) {
+                    (false, _) => "disconnected",
+                    (true, true) => "on",
+                    (true, false) => "off",
+                };
+                let monitor = [o.maker.as_str(), o.model.as_str()]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                println!(
+                    "{}\t{}\t{state}\t{}\t{}\t{}",
+                    o.name,
+                    o.card,
+                    o.mode.unwrap_or_else(|| "-".into()),
+                    o.seat
+                        .map(|s| format!("seat {s}"))
+                        .unwrap_or_else(|| "-".into()),
+                    if monitor.is_empty() {
+                        "-".into()
+                    } else {
+                        monitor
+                    },
+                );
+            }
+        }
+        "watch" => {
+            let sock = unix::connect(&socket)
+                .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;
+            call_on(&sock, Op::Watch)?;
+            loop {
+                let d = unix::recv(&sock, api::MAX_MESSAGE, None).map_err(|e| e.to_string())?;
+                if d.hangup() {
+                    return Err("hyprseatd hung up".into());
+                }
+                let e: api::Event =
+                    serde_json::from_slice(&d.data).map_err(|e| format!("bad event: {e}"))?;
+                println!("{}", e.event);
             }
         }
         "start" => {
@@ -489,11 +557,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "eject" => {
-            let device = args.next().ok_or("eject needs a device")?;
+            let mut force = false;
+            let mut device = args.next().ok_or("eject needs a device")?;
+            if device == "--force" {
+                force = true;
+                device = args.next().ok_or("eject needs a device")?;
+            }
             let unplug = call(
                 &socket,
                 Op::Eject {
                     device: device.clone(),
+                    force,
                 },
             )?
             .unplug
@@ -502,6 +576,22 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 println!("{device} closed for you; others still use it");
             } else {
                 println!("{device} closed: nobody uses it, it can be unplugged");
+            }
+        }
+        "mount" => {
+            let device = args.next().ok_or("mount needs a device")?;
+            let media = call(
+                &socket,
+                Op::Mount {
+                    device: device.clone(),
+                },
+            )?
+            .media
+            .unwrap_or_default();
+            for m in media {
+                for d in m.doors {
+                    println!("{}\t{}", m.dev, d.path);
+                }
             }
         }
         "audio" => {
@@ -522,6 +612,124 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "provide" => provide(&socket)?,
+        "setups" => {
+            let r = call(&socket, Op::Setups)?;
+            for s in r.setups.unwrap_or_default() {
+                let mark = if r.current.as_deref() == Some(s.name.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                let seats: Vec<&str> = s.seats.iter().map(|x| x.seat.as_str()).collect();
+                println!(
+                    "{mark} {}\t{}\t{}\t{}",
+                    s.name,
+                    s.starts,
+                    s.owner,
+                    if seats.is_empty() {
+                        "no seats".into()
+                    } else {
+                        seats.join(",")
+                    }
+                );
+            }
+        }
+        "setup" => {
+            let verb = args.next().ok_or("setup needs save, apply or delete")?;
+            let name = args.next().ok_or(format!("setup {verb} needs a name"))?;
+            let op = match verb.as_str() {
+                "apply" => Op::SetupApply { name: name.clone() },
+                "delete" => Op::SetupDelete { name: name.clone() },
+                "save" => {
+                    let (mut seats, mut shares, mut audio) = (None, Vec::new(), Vec::new());
+                    let mut starts = "manual".to_string();
+                    let mut named = false;
+                    while let Some(a) = args.next() {
+                        let v = args.next().ok_or(format!("{a} needs a value"))?;
+                        named |= a != "--starts";
+                        match a.as_str() {
+                            "--seat" => seats.get_or_insert_with(Vec::new).push(v),
+                            "--share" => shares.push(v),
+                            "--audio" => audio.push(v),
+                            "--starts" => starts = v,
+                            _ => return Err(format!("unknown argument {a}")),
+                        }
+                    }
+                    if !named {
+                        // everything that runs
+                        let st = call(&socket, Op::Status)?;
+                        seats = Some(
+                            st.seats
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|s| s.seat)
+                                .collect(),
+                        );
+                        shares = call(&socket, Op::Devices)?
+                            .devices
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|d| !d.shared.is_empty())
+                            .map(|d| d.id)
+                            .collect();
+                        audio = call(
+                            &socket,
+                            Op::Audio {
+                                output: None,
+                                to: None,
+                            },
+                        )
+                        .map(|r| r.audio.unwrap_or_default())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|a| a.detached)
+                        .map(|a| a.output)
+                        .collect();
+                    }
+                    Op::SetupSave {
+                        name: name.clone(),
+                        seats: seats.unwrap_or_default(),
+                        shares,
+                        audio,
+                        starts,
+                    }
+                }
+                v => return Err(format!("unknown setup command {v}")),
+            };
+            let r = call(&socket, op)?;
+            match verb.as_str() {
+                "save" => println!("setup {name} saved"),
+                "delete" => println!("setup {name} deleted"),
+                _ => {
+                    let problems = r.problems.unwrap_or_default();
+                    for p in &problems {
+                        eprintln!("hyprseat: {p}");
+                    }
+                    if !problems.is_empty() {
+                        return Err(format!("setup {name}: not all of it could be done"));
+                    }
+                    println!("setup {name} applied");
+                }
+            }
+        }
+        "identify" => {
+            let (mut exclude, mut seconds) = (Vec::new(), None);
+            while let Some(a) = args.next() {
+                let v = args.next().ok_or(format!("{a} needs a value"))?;
+                match a.as_str() {
+                    "--exclude" => exclude.push(v),
+                    "--seconds" => {
+                        seconds = Some(v.parse().map_err(|_| format!("bad --seconds {v}"))?)
+                    }
+                    _ => return Err(format!("unknown argument {a}")),
+                }
+            }
+            eprintln!("hyprseat: press a key or move the device you mean");
+            match call(&socket, Op::Identify { exclude, seconds })?.identified {
+                Some(i) => println!("{}\t{}\t{}", i.device, i.kind, i.name),
+                None => return Err("nothing was used in time".into()),
+            }
+        }
         "recover" => {
             let done = call(&socket, Op::Recover)?.recovered.unwrap_or_default();
             if done.is_empty() {

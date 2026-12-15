@@ -14,6 +14,11 @@ pub enum Op {
     Hello,
     Devices,
     Status,
+    /// The connectors of the graphics cards, the monitor on each and the seat holding it.
+    Outputs,
+    /// The connection becomes an event stream: from then on the daemon sends it an `Event` each
+    /// time something the other ops report changes, and reads nothing more from it.
+    Watch,
     /// The connection becomes the caller's display provider: from then on the daemon sends it
     /// `ProviderRequest`s and it answers each with a `Response` carrying the daemon's end of a new
     /// lease agent's channel.
@@ -48,6 +53,14 @@ pub enum Op {
     /// filesystem is unmounted and the device can be unplugged. For anyone with a door.
     Eject {
         device: String,
+        /// Closes the doors even if something is open there: what is not saved yet is lost.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// Opens again the caller's doors to the filesystems of a device they ejected, while the
+    /// device is still theirs to use.
+    Mount {
+        device: String,
     },
     /// The filesystems mounted for seats and shares: all of them for admins and root, the
     /// caller's own doors for anyone else.
@@ -71,10 +84,61 @@ pub enum Op {
         role: String,
         name: String,
     },
+    /// Waits up to `seconds` (default 20, at most 60) for a key, a button or a movement on a
+    /// device a seat could take and nobody holds (not those in `exclude`), and says which device
+    /// it was and what kind: how one picks "this keyboard" by using it. What was pressed is not
+    /// read. For admins and root.
+    Identify {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exclude: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+    },
+    /// The saved setups, and the one that is running now if any (`current`).
+    Setups,
+    /// Saves, as `name`, what runs now: the seats named (running), the shares of the devices
+    /// named and the audio of the outputs named (detached now). `starts`: "manual", "login" (when
+    /// the caller's session provides its outputs; one setup of theirs at most) or "outputs" (when
+    /// all of its seats' outputs are connected). Replaces a setup of the same name. For admins.
+    #[serde(rename = "setup-save")]
+    SetupSave {
+        name: String,
+        seats: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shares: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        audio: Vec<String>,
+        starts: String,
+    },
+    /// Makes what runs what the setup says: seats not in it stop, its seats start (a seat of the
+    /// same name with other outputs, devices or user starts again), shares and audio as saved and
+    /// none other. Through the caller's display provider. For admins.
+    #[serde(rename = "setup-apply")]
+    SetupApply {
+        name: String,
+    },
+    #[serde(rename = "setup-delete")]
+    SetupDelete {
+        name: String,
+    },
     /// Releases input that no seat holds (left by a daemon that died) and enables ports a replug
     /// left disabled; what the daemon also does when it starts.
     Recover,
 }
+
+/// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
+/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`). Events of one kind that come
+/// close together may arrive as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub event: String,
+}
+
+/// The kinds of `Event`.
+pub const EVENTS: [&str; 7] = [
+    "seats", "devices", "outputs", "media", "audio", "policy", "setups",
+];
 
 /// `{"v": 1, "op": ..., <the op's fields>}`. Any other field is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -134,6 +198,78 @@ pub struct Device {
     /// Shared with these (seat names, `seat0`, `:ro` for read-only); empty: not shared.
     #[serde(default)]
     pub shared: Vec<String>,
+}
+
+/// A connector of a graphics card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output {
+    /// `HDMI-A-1`, as `start` takes it.
+    pub name: String,
+    pub card: String,
+    /// A monitor is plugged in.
+    pub connected: bool,
+    /// Something drives it: a desktop or a seat.
+    pub enabled: bool,
+    /// The monitor's maker (its PNP id, `SAM`) and model, from its EDID; empty if unknown.
+    #[serde(default)]
+    pub maker: String,
+    #[serde(default)]
+    pub model: String,
+    /// Its preferred mode, `1920x1080`.
+    pub mode: Option<String>,
+    /// The seat it belongs to, if any.
+    pub seat: Option<String>,
+}
+
+/// The device `identify` saw used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identified {
+    /// `port:vendor:product`, as `start` takes it.
+    pub device: String,
+    pub name: String,
+    /// "keyboard", "pointer" (a mouse, a touchpad), "controller" or "other".
+    pub kind: String,
+}
+
+/// What runs, saved under a name to come back to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Setup {
+    pub name: String,
+    /// The admin who saved it: whose display provider starts it by itself.
+    pub owner: String,
+    pub seats: Vec<SetupSeat>,
+    #[serde(default)]
+    pub shares: Vec<SetupShare>,
+    #[serde(default)]
+    pub audio: Vec<SetupAudio>,
+    /// "manual", "login" or "outputs" (see `Op::SetupSave`).
+    pub starts: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupSeat {
+    pub seat: String,
+    pub outputs: Vec<String>,
+    pub devices: Vec<String>,
+    /// None: a login screen.
+    pub user: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupShare {
+    pub device: String,
+    pub with: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupAudio {
+    pub output: String,
+    /// A seat, or `seat0`.
+    pub to: String,
 }
 
 /// An output with audio, and where its audio goes.
@@ -209,6 +345,8 @@ pub struct Response {
     pub devices: Option<Vec<Device>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seats: Option<Vec<SeatStatus>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Vec<Output>>,
     /// `hello`: whether the caller has a display provider connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<bool>,
@@ -227,6 +365,22 @@ pub struct Response {
     /// `eject`: the devices (`/dev/sda1`) nobody uses any more, which can be unplugged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unplug: Option<Vec<String>>,
+    /// `setups`, `setup-save`, `setup-delete`: the setups saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setups: Option<Vec<Setup>>,
+    /// `setups`: the setup that is what runs now, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    /// `setup-apply`: what could not be done (the rest was).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problems: Option<Vec<String>>,
+    /// `identify`: the device used; absent if none was in time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identified: Option<Identified>,
+    /// `eject` refused because something is open there: the caller's programs that have files
+    /// open on it (`name (pid)`); `force` closes it anyway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy: Option<Vec<String>>,
 }
 
 impl Response {

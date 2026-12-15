@@ -398,10 +398,17 @@ impl Storage {
         }
     }
 
-    /// Closes `uid`'s doors to the filesystems of `claims`, if nothing is open through them; a
-    /// filesystem nobody has a door to any more is unmounted. Returns each filesystem closed, and
-    /// whether it can now be unplugged (unmounted).
-    pub fn eject(&self, claims: &[Claim], uid: u32) -> Result<Vec<(PathBuf, bool)>, String> {
+    /// Closes `uid`'s doors to the filesystems of `claims`, if nothing is open through them or
+    /// `force`; a filesystem nobody has a door to any more is unmounted. Returns each filesystem
+    /// closed, and whether it can now be unplugged (unmounted). Forced, what programs still have
+    /// open there stays theirs until they close it, but nobody reaches it by its path any more and
+    /// what they had not written yet is lost when the device goes.
+    pub fn eject(
+        &self,
+        claims: &[Claim],
+        uid: u32,
+        force: bool,
+    ) -> Result<Vec<(PathBuf, bool)>, EjectError> {
         let mut st = self.state.lock().unwrap();
         let keys: Vec<String> = claims
             .iter()
@@ -414,20 +421,33 @@ impl Storage {
             })
             .collect();
         if keys.is_empty() {
-            return Err("nothing of it is mounted for you".into());
+            return Err(EjectError::Other("nothing of it is mounted for you".into()));
+        }
+        // all or nothing: refused before any door is closed
+        if !force {
+            let doors: Vec<PathBuf> = keys
+                .iter()
+                .map(|k| st.mounted[k].doors[&uid].0.clone())
+                .collect();
+            let users = users_of(&self.host, &doors, uid);
+            if !users.is_empty() {
+                return Err(EjectError::Busy(users));
+            }
         }
         let mut out = Vec::new();
         for k in keys {
             let m = st.mounted.get_mut(&k).expect("listed");
             let (p, _) = m.doors[&uid].clone();
             sync(&p);
-            let c = cstr(&p).map_err(|e| e.to_string())?;
-            if unsafe { libc::umount2(c.as_ptr(), 0) } != 0 {
+            let c = cstr(&p).map_err(|e| EjectError::Other(e.to_string()))?;
+            let flags = if force { libc::MNT_DETACH } else { 0 };
+            if unsafe { libc::umount2(c.as_ptr(), flags) } != 0 {
                 let e = io::Error::last_os_error();
-                return Err(format!(
-                    "{} is in use ({e}): close what uses it",
-                    p.display()
-                ));
+                if e.raw_os_error() == Some(libc::EBUSY) {
+                    // opened between the look and the unmount, or by someone we cannot see
+                    return Err(EjectError::Busy(users_of(&self.host, &[p], uid)));
+                }
+                return Err(EjectError::Other(format!("{}: {e}", p.display())));
             }
             let _ = fs::remove_dir(&p);
             m.doors.remove(&uid);
@@ -441,6 +461,20 @@ impl Storage {
             out.push((dev, last));
         }
         Ok(out)
+    }
+
+    /// Opens again `uid`'s doors to the filesystems of `claims` that they ejected (at the next
+    /// `reconcile`, if they may still have them). Returns how many were closed.
+    pub fn reopen(&self, claims: &[Claim], uid: u32) -> usize {
+        let mut st = self.state.lock().unwrap();
+        let keys: BTreeSet<String> = claims
+            .iter()
+            .flat_map(|c| claim_filesystems(&self.host, c))
+            .map(|f| f.key())
+            .collect();
+        let before = st.ejected.len();
+        st.ejected.retain(|(k, u)| !(*u == uid && keys.contains(k)));
+        before - st.ejected.len()
     }
 
     /// What is mounted, and for whom.
@@ -570,6 +604,67 @@ impl Storage {
             }
         }
     }
+}
+
+/// Why `eject` closed nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EjectError {
+    /// Something is open there: the caller's programs that hold it (`name (pid)`), if any of
+    /// theirs does.
+    Busy(Vec<String>),
+    Other(String),
+}
+
+impl std::fmt::Display for EjectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EjectError::Busy(who) if who.is_empty() => write!(f, "something is open there"),
+            EjectError::Busy(who) => write!(f, "open in {}", who.join(", ")),
+            EjectError::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+/// The processes of `uid` with a file, a directory or a mapping under one of `dirs`: `name (pid)`.
+/// Other users' are not named: only theirs can be open through the caller's door anyway.
+pub fn users_of(host: &Host, dirs: &[PathBuf], uid: u32) -> Vec<String> {
+    let Ok(procs) = fs::read_dir(&host.proc_) else {
+        return Vec::new();
+    };
+    let under = |p: &Path| dirs.iter().any(|d| p.starts_with(d));
+    let mut out = Vec::new();
+    for e in procs.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let dir = e.path();
+        if fs::metadata(&dir).map(|m| m.uid()).ok() != Some(uid) {
+            continue;
+        }
+        let mut uses = ["cwd", "root", "exe"]
+            .iter()
+            .any(|l| fs::read_link(dir.join(l)).is_ok_and(|t| under(&t)));
+        if !uses {
+            uses = fs::read_dir(dir.join("fd")).is_ok_and(|fds| {
+                fds.flatten()
+                    .any(|f| fs::read_link(f.path()).is_ok_and(|t| under(&t)))
+            });
+        }
+        if !uses {
+            uses = fs::read_to_string(dir.join("maps")).is_ok_and(|maps| {
+                maps.lines()
+                    .filter_map(|l| l.split_whitespace().nth(5))
+                    .any(|f| under(Path::new(f)))
+            });
+        }
+        if uses {
+            let comm = fs::read_to_string(dir.join("comm")).unwrap_or_default();
+            out.push(format!("{} ({pid})", comm.trim()));
+        }
+    }
+    out.sort();
+    out
 }
 
 /// A new empty directory `base/name`, or `base/name (2)`... if taken.

@@ -1,6 +1,8 @@
 # hyprseatd (M2)
 
-M3 extends it (greeter, seats that outlive the primary session): see `m3.md`.
+M3 extends it (greeter, seats that outlive the primary session): see `m3.md`; M4 (devices of every
+kind, shared, storage, audio): `m4.md`; M5 (what the GUI needs: screens, events, identify, setups):
+`m5.md`.
 
 The only component that runs as root. It turns a request from the primary seat's user ("give
 HDMI-A-1 and these USB devices to a session of user B") into the privileged operations it needs,
@@ -133,6 +135,13 @@ are the journal.
 | `assign` | the seats' owner, or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
 | `policy` | anyone | the policy the daemon applies |
 | `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
+| `outputs` | anyone | connectors: monitor plugged, driven, its maker and model, the seat holding it (`m5.md`) |
+| `watch` | anyone | the connection becomes an event stream: `{"event": kind}` when an op's answer changes |
+| `media`, `share`, `audio` | see `m4.md` | |
+| `eject` | whoever has a door | `{device, force?}`: refused, naming the caller's programs, while something is open there, unless `force` |
+| `mount` | whoever ejected | `{device}`: their doors open again, while the device is still theirs |
+| `identify` | an admin, or root | `{exclude?, seconds?}`: the free device used next, and its kind |
+| `setups`, `setup-save`, `setup-apply`, `setup-delete` | anyone lists; admins change | setups (`m5.md`) |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves

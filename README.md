@@ -141,11 +141,14 @@ The TV now shows a login screen, driven by the mouse on `3-7` and whatever is pl
 |---|---|
 | `start <seat> --output <o>... --device <claim>... [--user <u>]` | a seat; without `--user` it shows the login screen |
 | `stop <seat>` · `status` | end a seat · list seats |
-| `devices` | USB devices, hubs and ports, and who holds them |
+| `devices` · `outputs` | USB devices, hubs and ports · screens; and who holds them |
+| `identify` | press a key or move a mouse: it names that device |
 | `assign <claim> <seat>` · `unassign <claim>` | move a device now, even in use · give it back to you |
 | `share <claim> <seat>[:ro]...` · `unshare <claim>` | share with the seats named (`seat0`: you) · end the share |
-| `media` · `eject <claim>` | mounted sticks · close your side of one |
+| `media` · `eject [--force] <claim>` · `mount <claim>` | mounted sticks · close your side of one · open it again |
 | `audio [<output> <seat>\|seat0\|follow]` | where each monitor's sound goes, and send it elsewhere |
+| `setups` · `setup save\|apply\|delete <name>` | what runs, saved to come back to, by hand or by itself |
+| `watch` | a line each time something changes |
 | `policy [add\|remove <role> <name>]` | admins, seat users and the greeter account |
 | `recover` · `doctor` | give back what no seat holds · check the system |
 
@@ -157,7 +160,8 @@ for whatever is plugged in there.
 - [x] **M1–M3**: leases, supervised compositors, input isolation, login screens, the CLI alpha.
 - [ ] **M4**: every kind of device, exclusive or shared; a system audio broker; storage (written
   and tested; the last hardware tests are under way).
-- [ ] **M5**: a graphical app and saved profiles (mockup in progress).
+- [ ] **M5**: a graphical app and saved setups (mockup approved; the daemon's side is written and
+  tested, the app is next).
 - [ ] **M6**: packages, compatibility, a neutral owner of the screens.
 
 ## Repository

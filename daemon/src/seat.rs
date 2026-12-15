@@ -77,6 +77,8 @@ pub struct Config {
     pub audio: Option<std::sync::Arc<crate::broker::Broker>>,
     /// Mounts the filesystems of seats and shares; None: none are mounted (tests without it).
     pub storage: Option<std::sync::Arc<crate::storage::Storage>>,
+    /// Where the setups are kept; None: no setups.
+    pub setups: Option<PathBuf>,
 }
 
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the

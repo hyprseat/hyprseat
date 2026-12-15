@@ -6,7 +6,7 @@
 //!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
-//!             [--user-media DIR]
+//!             [--user-media DIR] [--setups PATH|none]
 //!
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
 //! `--audio-output` names the broker node of an output's audio instead of finding it, and
@@ -14,7 +14,8 @@
 //! `--audio-no-cards` leaves the HDMI cards to the seats; `--audio-user-runtime` is where the users'
 //! runtime directories are (/run/user): both for tests, which must not touch the desktop's audio.
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
-//! users in `--user-media` (/run/media) as udisks would.
+//! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
+//! (/var/lib/hyprseat/setups.json).
 
 use hyprseatd::{api, broker, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -60,6 +61,10 @@ fn run() -> Result<(), String> {
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
             "--greeter" => cfg.greeter = value()?.into(),
             "--user-media" => user_media = Some(PathBuf::from(value()?)),
+            "--setups" => {
+                let v = value()?;
+                cfg.setups = (v != "none").then(|| v.into());
+            }
             "--polkit-rules" => {
                 let v = value()?;
                 cfg.polkit_rules = (v != "none").then(|| v.into());
