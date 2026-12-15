@@ -8,7 +8,9 @@ use gtk::{gio, glib};
 use hyprseatd::api::{self, Op};
 
 use crate::client;
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, C};
 
 const STEPS: usize = 4;
@@ -40,7 +42,7 @@ struct Wizard {
 pub fn open(c: &C, screen: Option<String>) {
     let s = c.snapshot();
     let dialog = adw::Dialog::builder()
-        .title("New seat")
+        .title(tr("New seat"))
         .content_width(560)
         .content_height(640)
         .build();
@@ -55,8 +57,8 @@ pub fn open(c: &C, screen: Option<String>) {
     bottom.set_margin_bottom(12);
     bottom.set_margin_start(12);
     bottom.set_margin_end(12);
-    let back = gtk::Button::with_label("Back");
-    let next = gtk::Button::with_label("Next");
+    let back = gtk::Button::with_label(&tr("Back"));
+    let next = gtk::Button::with_label(&tr("Next"));
     next.add_css_class("suggested-action");
     let gap = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     gap.set_hexpand(true);
@@ -69,8 +71,8 @@ pub fn open(c: &C, screen: Option<String>) {
     // 1: screens
     let p1 = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder()
-        .title("Choose its screens")
-        .description("One or more. A screen belongs to one seat at a time.")
+        .title(tr("Choose its screens"))
+        .description(tr("One or more. A screen belongs to one seat at a time."))
         .build();
     let mut screens = Vec::new();
     let free: Vec<&api::Output> = s.outputs.iter().filter(|o| s.free(o)).collect();
@@ -97,8 +99,10 @@ pub fn open(c: &C, screen: Option<String>) {
     if free.is_empty() {
         g.add(
             &adw::ActionRow::builder()
-                .title("No screen is free")
-                .subtitle("Plug one in, stop a seat, or take one of your desktop’s.")
+                .title(tr("No screen is free"))
+                .subtitle(tr(
+                    "Plug one in, stop a seat, or take one of your desktop’s.",
+                ))
                 .build(),
         );
     }
@@ -106,8 +110,10 @@ pub fn open(c: &C, screen: Option<String>) {
     let yours: Vec<&api::Output> = s.outputs.iter().filter(|o| s.mine(o)).collect();
     if yours.len() > 1 {
         let g3 = adw::PreferencesGroup::builder()
-            .title("On your desktop")
-            .description("Chosen, it leaves your desktop for this seat. Your desktop keeps one.")
+            .title(tr("On your desktop"))
+            .description(tr(
+                "Chosen, it leaves your desktop for this seat. Your desktop keeps one.",
+            ))
             .build();
         for o in &yours {
             let check = gtk::CheckButton::new();
@@ -128,8 +134,8 @@ pub fn open(c: &C, screen: Option<String>) {
     }
     if !unplugged.is_empty() {
         let g2 = adw::PreferencesGroup::builder()
-            .title("Not plugged in now")
-            .description("The seat takes it when it is plugged in and on.")
+            .title(tr("Not plugged in now"))
+            .description(tr("The seat takes it when it is plugged in and on."))
             .build();
         for o in unplugged {
             let check = gtk::CheckButton::new();
@@ -148,14 +154,14 @@ pub fn open(c: &C, screen: Option<String>) {
     // 2: devices, by using them
     let p2 = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder()
-        .title("Press a key on its keyboard, then move its mouse")
+        .title(tr("Press a key on its keyboard, then move its mouse"))
         .description(
-            "That’s how Hyprseat knows which ones are this seat’s. Devices on other seats are ignored.",
+            tr("That’s how Hyprseat knows which ones are this seat’s. Devices on other seats are ignored."),
         )
         .build();
     let picked_rows = ui::boxed_list();
     let waiting = adw::ActionRow::builder()
-        .title("Waiting for a key or a movement")
+        .title(tr("Waiting for a key or a movement"))
         .build();
     let spinner = adw::Spinner::new();
     waiting.add_prefix(&spinner);
@@ -163,7 +169,7 @@ pub fn open(c: &C, screen: Option<String>) {
     g.add(&picked_rows);
     p2.add(&g);
     let extra_group = adw::PreferencesGroup::builder()
-        .title("Also for this seat")
+        .title(tr("Also for this seat"))
         .build();
     p2.add(&extra_group);
     stack.add_named(&p2, Some("2"));
@@ -171,13 +177,13 @@ pub fn open(c: &C, screen: Option<String>) {
     // 3: who sits there
     let p3 = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder()
-        .title("Who sits there")
+        .title(tr("Who sits there"))
         .build();
-    let name = adw::EntryRow::builder().title("Name").build();
+    let name = adw::EntryRow::builder().title(tr("Name")).build();
     g.add(&name);
-    let person = adw::ComboRow::builder().title("Person").build();
+    let person = adw::ComboRow::builder().title(tr("Person")).build();
     let mut people = vec![None];
-    let mut labels = vec!["Login screen".to_string()];
+    let mut labels = vec![tr("Login screen")];
     let busy: Vec<&str> = s.seats.iter().filter_map(|x| ui::person(&x.user)).collect();
     for u in &s.policy.users {
         if !busy.contains(&u.as_str()) {
@@ -191,7 +197,7 @@ pub fn open(c: &C, screen: Option<String>) {
     p3.add(&g);
     let hint = adw::PreferencesGroup::new();
     hint.set_description(Some(
-        "Name: lower-case letters, digits and dashes. With the login screen, whoever sits there signs in with their own password.",
+        &tr("Name: lower-case letters, digits and dashes. With the login screen, whoever sits there signs in with their own password."),
     ));
     p3.add(&hint);
     stack.add_named(&p3, Some("3"));
@@ -203,7 +209,7 @@ pub fn open(c: &C, screen: Option<String>) {
     let add_to = adw::SwitchRow::new();
     if let Some(cur) = &s.current {
         let g = adw::PreferencesGroup::new();
-        add_to.set_title(&format!("Also add it to {cur}"));
+        add_to.set_title(&trf!("Also add it to {cur}", cur = cur));
         add_to.set_active(true);
         g.add(&add_to);
         p4.add(&g);
@@ -329,8 +335,11 @@ impl Wizard {
     fn update(&self) {
         let step = self.step.get();
         self.back.set_visible(step > 1);
-        self.next
-            .set_label(if step == STEPS { "Start" } else { "Next" });
+        self.next.set_label(&if step == STEPS {
+            tr("Start")
+        } else {
+            tr("Next")
+        });
         self.next.set_sensitive(match step {
             // your desktop keeps a screen
             1 => {
@@ -421,16 +430,17 @@ impl Wizard {
         }
         for (i, d) in self.picked.borrow().iter().enumerate() {
             let kind = match d.kind.as_str() {
-                "keyboard" => "Keyboard",
-                "pointer" => "Mouse or touchpad",
-                "controller" => "Controller",
-                _ => "Device",
+                "keyboard" => tr("Keyboard"),
+                "pointer" => tr("Mouse or touchpad"),
+                "controller" => tr("Controller"),
+                _ => tr("Device"),
             };
             let r = adw::ActionRow::builder()
                 .title(&d.name)
-                .subtitle(format!(
-                    "{kind} · port {}",
-                    d.device.split(':').next().unwrap_or("")
+                .subtitle(trf!(
+                    "{kind} · port {port}",
+                    kind = kind,
+                    port = d.device.split(':').next().unwrap_or("")
                 ))
                 .build();
             r.add_prefix(&gtk::Image::from_icon_name(match d.kind.as_str() {
@@ -439,7 +449,7 @@ impl Wizard {
                 "controller" => "input-gaming-symbolic",
                 _ => "drive-removable-media-symbolic",
             }));
-            let b = ui::text_button("Not this one");
+            let b = ui::text_button(&tr("Not this one"));
             b.add_css_class("flat");
             let w = Rc::downgrade(self);
             b.connect_clicked(move |_| {
@@ -455,11 +465,11 @@ impl Wizard {
         }
         let has_keyboard = self.picked.borrow().iter().any(|d| d.kind == "keyboard");
         let has_pointer = self.picked.borrow().iter().any(|d| d.kind == "pointer");
-        self.waiting.set_title(match (has_keyboard, has_pointer) {
-            (false, false) => "Waiting for a key or a movement",
-            (true, false) => "Now move its mouse, or click",
-            (false, true) => "Now press a key on its keyboard",
-            (true, true) => "Anything else? Use it to add it",
+        self.waiting.set_title(&match (has_keyboard, has_pointer) {
+            (false, false) => tr("Waiting for a key or a movement"),
+            (true, false) => tr("Now move its mouse, or click"),
+            (false, true) => tr("Now press a key on its keyboard"),
+            (true, true) => tr("Anything else? Use it to add it"),
         });
         self.picked_rows.append(&self.waiting);
     }
@@ -497,7 +507,7 @@ impl Wizard {
             let r = adw::ActionRow::builder()
                 .title(&d.name)
                 .subtitle(if d.hub {
-                    format!("USB hub, with what is plugged into it · {}", d.id)
+                    trf!("USB hub, with what is plugged into it · {id}", id = d.id)
                 } else {
                     d.id.clone()
                 })
@@ -522,7 +532,8 @@ impl Wizard {
             self.review.remove(&r);
         }
         let name = self.name.text().to_string();
-        self.review.set_title(&format!("Ready to start {name}"));
+        self.review
+            .set_title(&trf!("Ready to start {name}", name = name));
         let s = &self.snap;
         let screens: Vec<String> = self
             .chosen_screens()
@@ -545,20 +556,20 @@ impl Wizard {
         }
         let who = self.people.borrow()[self.person.selected() as usize]
             .clone()
-            .unwrap_or_else(|| "Anyone who signs in".into());
+            .unwrap_or_else(|| tr("Anyone who signs in"));
         let mut rows = self.review_rows.borrow_mut();
         for (k, v) in [
-            ("Screens", screens.join(" + ")),
+            (tr("Screens"), screens.join(" + ")),
             (
-                "Devices",
+                tr("Devices"),
                 if names.is_empty() {
-                    "None".into()
+                    tr("None")
                 } else {
                     names.join(", ")
                 },
             ),
-            ("Sound", "With its screen".to_string()),
-            ("Who", who),
+            (tr("Sound"), tr("With its screen")),
+            (tr("Who"), who),
         ] {
             let r = adw::ActionRow::builder()
                 .title(k)
@@ -585,7 +596,7 @@ impl Wizard {
             .and_then(|cur| self.snap.setups.iter().find(|u| u.name == cur).cloned());
         self.next.set_sensitive(false);
         self.back.set_sensitive(false);
-        self.next.set_label("Starting…");
+        self.next.set_label(&tr("Starting…"));
         let w = self.clone();
         let lend = self.desktop_screens();
         glib::spawn_future_local(async move {
@@ -595,7 +606,7 @@ impl Wizard {
                     lend.iter().try_for_each(|o| hyprseatd::desktop::lend(o))
                 })
                 .await
-                .unwrap_or_else(|_| Err(String::from("it stopped half way")));
+                .unwrap_or_else(|_| Err(tr("it stopped half way")));
                 if let Err(e) = r {
                     w.c.toast(&ui::sentence(&e));
                     w.back.set_sensitive(true);
@@ -620,7 +631,7 @@ impl Wizard {
                         .await;
                     }
                     w.dialog.close();
-                    w.c.toast(&format!("{seat} started"));
+                    w.c.toast(&trf!("{seat} started", seat = seat));
                 }
                 Err(e) => {
                     w.c.toast(&ui::sentence(&e));

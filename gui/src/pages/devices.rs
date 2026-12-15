@@ -6,7 +6,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use hyprseatd::api::{self, Op};
 
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct Devices {
@@ -15,9 +17,9 @@ struct Devices {
 }
 
 pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, _header, column) = ui::page("Devices", None);
+    let (view, _header, column) = ui::page(&tr("Devices"), None);
     let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some("Find a device, a port or a seat"));
+    search.set_placeholder_text(Some(&tr("Find a device, a port or a seat")));
     column.append(&search);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
     column.append(&body);
@@ -44,19 +46,27 @@ fn where_words(d: &api::Device) -> String {
             .iter()
             .map(|w| {
                 let (who, ro) = match w.strip_suffix(":ro") {
-                    Some(x) => (x, " (read only)"),
-                    None => (w.as_str(), ""),
+                    Some(x) => (x, true),
+                    None => (w.as_str(), false),
                 };
-                let who = if who == "seat0" { "your desktop" } else { who };
-                format!("{who}{ro}")
+                let who = if who == "seat0" {
+                    tr("your desktop")
+                } else {
+                    who.to_string()
+                };
+                if ro {
+                    trf!("{who} (read only)", who = who)
+                } else {
+                    who
+                }
             })
             .collect();
-        return format!("Shared with {}", with.join(", "));
+        return trf!("Shared with {who}", who = with.join(", "));
     }
     match &d.seat {
-        Some(seat) => format!("On {seat}"),
-        None if !d.selectable => "Kept on your desktop: your way back in".into(),
-        None => "On your desktop".into(),
+        Some(seat) => trf!("On {seat}", seat = seat),
+        None if !d.selectable => tr("Kept on your desktop: your way back in"),
+        None => tr("On your desktop"),
     }
 }
 
@@ -71,7 +81,9 @@ impl Page for Devices {
             |words: &[&str]| q.is_empty() || words.iter().any(|w| w.to_lowercase().contains(&q));
 
         // screens first: they are the seats' too
-        let g = adw::PreferencesGroup::builder().title("Screens").build();
+        let g = adw::PreferencesGroup::builder()
+            .title(tr("Screens"))
+            .build();
         let mut any = false;
         // yours, then the seats' by number, then the free ones
         let mut screens: Vec<&api::Output> = s
@@ -86,10 +98,10 @@ impl Page for Devices {
         });
         for o in screens {
             let owner = match &o.seat {
-                Some(seat) => format!("On {seat}"),
-                None if s.mine(o) => "On your desktop".into(),
-                None if o.connected => "Free".into(),
-                None => "Unplugged".into(),
+                Some(seat) => trf!("On {seat}", seat = seat),
+                None if s.mine(o) => tr("On your desktop"),
+                None if o.connected => tr("Free"),
+                None => tr("Unplugged"),
             };
             let name = state::screen_name(o);
             if !hit(&[&name, &o.name, &owner]) {
@@ -111,31 +123,31 @@ impl Page for Devices {
                 r.add_prefix(&ui::chip(1));
             }
             if o.connected && o.enabled {
-                let b = ui::text_button("Show");
-                b.set_tooltip_text(Some("Show whose screen it is, on it"));
+                let b = ui::text_button(&tr("Show"));
+                b.set_tooltip_text(Some(&tr("Show whose screen it is, on it")));
                 let (c2, n) = (c.clone(), o.name.clone());
                 b.connect_clicked(move |_| ui::show_on(&c2, &n));
                 r.add_suffix(&b);
             }
             // your desktop keeps one screen at least
             if s.mine(o) && s.outputs.iter().filter(|x| s.mine(x)).count() > 1 {
-                let b = ui::text_button("Free for seats");
-                b.set_tooltip_text(Some("Take it off your desktop: a seat can have it"));
+                let b = ui::text_button(&tr("Free for seats"));
+                b.set_tooltip_text(Some(&tr("Take it off your desktop: a seat can have it")));
                 let (c2, n) = (c.clone(), o.name.clone());
                 b.connect_clicked(move |_| {
                     let n2 = n.clone();
                     ui::desktop(&c2, vec![n.clone()], true, move |c| {
-                        c.toast(&format!("{n2} is free for the seats"))
+                        c.toast(&trf!("{n2} is free for the seats", n2 = n2))
                     })
                 });
                 r.add_suffix(&b);
             } else if s.free(o) {
-                let b = ui::text_button("Use on my desktop");
+                let b = ui::text_button(&tr("Use on my desktop"));
                 let (c2, n) = (c.clone(), o.name.clone());
                 b.connect_clicked(move |_| {
                     let n2 = n.clone();
                     ui::desktop(&c2, vec![n.clone()], false, move |c| {
-                        c.toast(&format!("{n2} is on your desktop again"))
+                        c.toast(&trf!("{n2} is on your desktop again", n2 = n2))
                     })
                 });
                 r.add_suffix(&b);
@@ -148,18 +160,18 @@ impl Page for Devices {
         }
 
         // then the USB devices, by where they are: yours, each seat's, shared
-        let mut groups: Vec<(String, Vec<&api::Device>)> = vec![("On your desktop".into(), vec![])];
+        let mut groups: Vec<(String, Vec<&api::Device>)> = vec![(tr("On your desktop"), vec![])];
         for st in s.numbered() {
-            groups.push((format!("On {}", st.seat), vec![]));
+            groups.push((trf!("On {seat}", seat = st.seat), vec![]));
         }
-        groups.push(("Shared".into(), vec![]));
+        groups.push((tr("Shared"), vec![]));
         for d in &s.devices {
             let key = if !d.shared.is_empty() {
-                "Shared".to_string()
+                tr("Shared")
             } else {
                 match &d.seat {
-                    Some(seat) => format!("On {seat}"),
-                    None => "On your desktop".into(),
+                    Some(seat) => trf!("On {seat}", seat = seat),
+                    None => tr("On your desktop"),
                 }
             };
             let words = where_words(d);
@@ -182,9 +194,9 @@ impl Page for Devices {
         }
         if self.column.first_child().is_none() {
             self.column.append(&ui::placeholder(&if q.is_empty() {
-                "No device.".to_string()
+                tr("No device.")
             } else {
-                format!("Nothing matches “{q}”.")
+                trf!("Nothing matches “{q}”.", q = q)
             }));
         }
     }
@@ -193,7 +205,7 @@ impl Page for Devices {
 fn row(c: &C, s: &Snapshot, d: &api::Device) -> adw::ActionRow {
     let r = adw::ActionRow::builder()
         .title(if d.hub {
-            format!("{} (USB hub)", d.name)
+            trf!("{name} (USB hub)", name = d.name)
         } else {
             d.name.clone()
         })
@@ -227,22 +239,22 @@ fn menu(c: &C, s: &Snapshot, d: &api::Device) -> gtk::MenuButton {
     };
     if !d.shared.is_empty() {
         add(
-            "Stop sharing".into(),
+            tr("Stop sharing"),
             Op::Share {
                 device: d.id.clone(),
                 with: vec![],
             },
-            "Back on your desktop only".into(),
+            tr("Back on your desktop only"),
         );
     } else {
         if d.seat.is_some() {
             add(
-                "Move to your desktop".into(),
+                tr("Move to your desktop"),
                 Op::Assign {
                     device: d.id.clone(),
                     seat: None,
                 },
-                "Moved to your desktop".into(),
+                tr("Moved to your desktop"),
             );
         }
         for st in s.numbered() {
@@ -250,17 +262,17 @@ fn menu(c: &C, s: &Snapshot, d: &api::Device) -> gtk::MenuButton {
                 continue;
             }
             add(
-                format!("Move to {}", st.seat),
+                trf!("Move to {seat}", seat = st.seat),
                 Op::Assign {
                     device: d.id.clone(),
                     seat: Some(st.seat.clone()),
                 },
-                format!("Moved to {}", st.seat),
+                trf!("Moved to {seat}", seat = st.seat),
             );
         }
     }
     if !s.seats.is_empty() {
-        let b = gtk::Button::with_label("Share…");
+        let b = gtk::Button::with_label(&tr("Share…"));
         b.add_css_class("flat");
         if let Some(l) = b.child().and_downcast::<gtk::Label>() {
             l.set_xalign(0.0);
@@ -274,7 +286,7 @@ fn menu(c: &C, s: &Snapshot, d: &api::Device) -> gtk::MenuButton {
     }
     pop.set_child(Some(&col));
     let m = gtk::MenuButton::builder()
-        .label("Move…")
+        .label(tr("Move…"))
         .popover(&pop)
         .valign(gtk::Align::Center)
         .build();
@@ -286,29 +298,29 @@ fn menu(c: &C, s: &Snapshot, d: &api::Device) -> gtk::MenuButton {
 fn share_dialog(c: &C, d: &api::Device) {
     let s = c.snapshot();
     let dialog = adw::Dialog::builder()
-        .title(format!("Share {}", d.name))
+        .title(trf!("Share {name}", name = d.name))
         .content_width(440)
         .build();
     let view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     header.set_show_end_title_buttons(false);
     header.set_show_start_title_buttons(false);
-    let cancel = gtk::Button::with_label("Cancel");
-    let share = gtk::Button::with_label("Share");
+    let cancel = gtk::Button::with_label(&tr("Cancel"));
+    let share = gtk::Button::with_label(&tr("Share"));
     share.add_css_class("suggested-action");
     header.pack_start(&cancel);
     header.pack_end(&share);
     view.add_top_bar(&header);
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder()
-        .title("With")
-        .description(
+        .title(tr("With"))
+        .description(tr(
             "Each has it at once: its files, its sound, its camera. Never its keys or buttons.",
-        )
+        ))
         .build();
     let mut checks = Vec::new();
     let mine = adw::SwitchRow::builder()
-        .title("Your desktop")
+        .title(tr("Your desktop"))
         .active(true)
         .build();
     mine.add_prefix(&ui::chip(1));
@@ -326,8 +338,8 @@ fn share_dialog(c: &C, d: &api::Device) {
     page.add(&g);
     let g2 = adw::PreferencesGroup::new();
     let ro = adw::SwitchRow::builder()
-        .title("Read only for the seats")
-        .subtitle("Its files can be opened there, not changed")
+        .title(tr("Read only for the seats"))
+        .subtitle(tr("Its files can be opened there, not changed"))
         .build();
     g2.add(&ro);
     page.add(&g2);
@@ -362,7 +374,7 @@ fn share_dialog(c: &C, d: &api::Device) {
                     device: id.clone(),
                     with,
                 },
-                "Shared",
+                tr("Shared"),
             );
         });
     }

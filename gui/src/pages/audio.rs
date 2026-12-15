@@ -5,7 +5,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use hyprseatd::api::Op;
 
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct Audio {
@@ -13,7 +15,7 @@ struct Audio {
 }
 
 pub fn new(_c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, _header, column) = ui::page("Sound", None);
+    let (view, _header, column) = ui::page(&tr("Sound"), None);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
     column.append(&body);
     ("audio", view.upcast(), Rc::new(Audio { column: body }))
@@ -26,42 +28,48 @@ impl Page for Audio {
             return;
         }
         let g = adw::PreferencesGroup::builder()
-            .title("Speakers of the screens")
+            .title(tr("Speakers of the screens"))
             .description(
-                "A screen’s sound plays where the screen is, unless you send it to another seat: then until that seat stops.",
+                tr("A screen’s sound plays where the screen is, unless you send it to another seat: then until that seat stops."),
             )
             .build();
         if !s.sound {
             g.add(
                 &adw::ActionRow::builder()
-                    .title("Hyprseat’s sound service is not running")
-                    .subtitle("The screens’ speakers belong to your desktop, as without Hyprseat")
+                    .title(tr("Hyprseat’s sound service is not running"))
+                    .subtitle(tr(
+                        "The screens’ speakers belong to your desktop, as without Hyprseat",
+                    ))
                     .build(),
             );
         } else if s.audio.is_empty() {
             g.add(
                 &adw::ActionRow::builder()
-                    .title("No screen has speakers")
+                    .title(tr("No screen has speakers"))
                     .build(),
             );
         }
         for a in &s.audio {
             let o = s.output(&a.output);
             let plays = match a.to.as_str() {
-                "seat0" => "your desktop",
-                "nobody" => "nobody: its seat shows the login screen",
-                t => t,
+                "seat0" => tr("your desktop"),
+                "nobody" => tr("nobody: its seat shows the login screen"),
+                t => t.to_string(),
             };
             let r = adw::ComboRow::builder()
                 .title(
                     o.map(state::screen_name)
                         .unwrap_or_else(|| a.output.clone()),
                 )
-                .subtitle(format!("{} · plays on {plays}", a.output))
+                .subtitle(trf!(
+                    "{output} · plays on {plays}",
+                    output = a.output,
+                    plays = plays
+                ))
                 .build();
             // the screen's own seat first, then everyone
             let mut keys: Vec<Option<String>> = vec![None, Some("seat0".into())];
-            let mut labels = vec!["With its screen".to_string(), "Your desktop".to_string()];
+            let mut labels = vec![tr("With its screen"), tr("Your desktop")];
             for st in s.numbered() {
                 keys.push(Some(st.seat.clone()));
                 labels.push(st.seat.clone());
@@ -90,9 +98,9 @@ impl Page for Audio {
                         to: to.clone(),
                     },
                     match &to {
-                        None => "Sound follows its screen".to_string(),
-                        Some(t) if t == "seat0" => "Sound plays on your desktop".to_string(),
-                        Some(t) => format!("Sound plays on {t}"),
+                        None => tr("Sound follows its screen"),
+                        Some(t) if t == "seat0" => tr("Sound plays on your desktop"),
+                        Some(t) => trf!("Sound plays on {t}", t = t),
                     },
                 );
             });

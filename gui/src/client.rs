@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::i18n::tr;
 use gtk::gio;
 use hyprseatd::api::{self, Op, Request, Response};
 use hyprseatd::unix;
@@ -22,7 +23,7 @@ fn send(sock: &std::os::fd::OwnedFd, op: Op, wait: Duration) -> Result<Response,
     unix::send(sock, &req, &[]).map_err(|e| e.to_string())?;
     let d = unix::recv(sock, api::MAX_MESSAGE, Some(wait)).map_err(|e| e.to_string())?;
     if d.hangup() {
-        return Err("Hyprseat's service hung up".into());
+        return Err(tr("Hyprseat’s service hung up"));
     }
     let r: Response = serde_json::from_slice(&d.data).map_err(|e| e.to_string())?;
     match r.error {
@@ -32,7 +33,7 @@ fn send(sock: &std::os::fd::OwnedFd, op: Op, wait: Duration) -> Result<Response,
 }
 
 fn connect() -> Result<std::os::fd::OwnedFd, String> {
-    unix::connect(&socket()).map_err(|_| "Hyprseat's service is not running".to_string())
+    unix::connect(&socket()).map_err(|_| tr("Hyprseat’s service is not running"))
 }
 
 /// One request, blocking (starting a seat waits for its compositor: up to two minutes).
@@ -54,19 +55,19 @@ pub async fn ask_raw(op: Op) -> Result<Response, String> {
         let d = unix::recv(&sock, api::MAX_MESSAGE, Some(Duration::from_secs(120)))
             .map_err(|e| e.to_string())?;
         if d.hangup() {
-            return Err("Hyprseat's service hung up".to_string());
+            return Err(tr("Hyprseat’s service hung up"));
         }
         serde_json::from_slice::<Response>(&d.data).map_err(|e| e.to_string())
     })
     .await
-    .unwrap_or_else(|_| Err("the request failed".into()))
+    .unwrap_or_else(|_| Err(tr("the request failed")))
 }
 
 /// One request, off the main thread.
 pub async fn ask(op: Op) -> Result<Response, String> {
     gio::spawn_blocking(move || call(op))
         .await
-        .unwrap_or_else(|_| Err("the request failed".into()))
+        .unwrap_or_else(|_| Err(tr("the request failed")))
 }
 
 /// Something changed (the kind, or "all" after the service came back): from a watch connection,

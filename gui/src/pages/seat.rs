@@ -6,7 +6,9 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use hyprseatd::api::{self, Op};
 
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct Detail {
@@ -28,10 +30,10 @@ pub fn open(c: &C, seat: &str) {
     view.add_top_bar(&adw::HeaderBar::new());
     let page = adw::PreferencesPage::new();
     view.set_content(Some(&page));
-    let stop = gtk::Button::with_label("Stop seat…");
+    let stop = gtk::Button::with_label(&tr("Stop seat…"));
     stop.add_css_class("destructive-action");
     stop.add_css_class("pill");
-    let restart = gtk::Button::with_label("Restart…");
+    let restart = gtk::Button::with_label(&tr("Restart…"));
     restart.add_css_class("pill");
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     bar.set_halign(gtk::Align::Center);
@@ -99,28 +101,37 @@ impl Page for Detail {
 
         let who = adw::PreferencesGroup::new();
         let row = adw::ActionRow::builder()
-            .title(ui::person(&st.user).unwrap_or("Nobody signed in"))
+            .title(
+                ui::person(&st.user)
+                    .map(String::from)
+                    .unwrap_or_else(|| tr("Nobody signed in")),
+            )
             .subtitle(ui::state_words(&st.state, &st.user).0)
             .build();
         row.add_prefix(&ui::chip(n));
         who.add(&row);
 
-        let screens = adw::PreferencesGroup::builder().title("Screens").build();
+        let screens = adw::PreferencesGroup::builder()
+            .title(tr("Screens"))
+            .build();
         for name in &st.outputs {
             let o = s.output(name);
             let r = adw::ActionRow::builder()
                 .title(o.map(state::screen_name).unwrap_or_else(|| name.clone()))
                 .subtitle(match o {
                     Some(o) if o.connected => match &o.mode {
-                        Some(m) => format!("{name} · {m}"),
+                        Some(m) => trf!("{name} · {m}", name = name, m = m),
                         None => name.clone(),
                     },
-                    _ => format!("{name} · unplugged or off; the seat takes it when it is on"),
+                    _ => trf!(
+                        "{name} · unplugged or off; the seat takes it when it is on",
+                        name = name
+                    ),
                 })
                 .build();
             if o.is_some_and(|o| o.connected) && st.state != "waiting" {
-                let b = ui::text_button("Show");
-                b.set_tooltip_text(Some("Show the seat's name on this screen"));
+                let b = ui::text_button(&tr("Show"));
+                b.set_tooltip_text(Some(&tr("Show the seat's name on this screen")));
                 let (c2, name) = (c.clone(), name.clone());
                 b.connect_clicked(move |_| ui::show_on(&c2, &name));
                 r.add_suffix(&b);
@@ -128,12 +139,14 @@ impl Page for Detail {
             screens.add(&r);
         }
 
-        let devices = adw::PreferencesGroup::builder().title("Devices").build();
+        let devices = adw::PreferencesGroup::builder()
+            .title(tr("Devices"))
+            .build();
         if s.admin {
             devices.set_header_suffix(Some(&add_menu(c, s, &st.seat)));
         }
         if st.devices.is_empty() {
-            devices.add(&adw::ActionRow::builder().title("None").build());
+            devices.add(&adw::ActionRow::builder().title(tr("None")).build());
         }
         for id in &st.devices {
             let r = adw::ActionRow::builder()
@@ -141,8 +154,8 @@ impl Page for Detail {
                 .subtitle(id)
                 .build();
             if s.admin {
-                let b = ui::text_button("Give back");
-                b.set_tooltip_text(Some("Back to your desktop, at once"));
+                let b = ui::text_button(&tr("Give back"));
+                b.set_tooltip_text(Some(&tr("Back to your desktop, at once")));
                 let (c2, id) = (c.clone(), id.clone());
                 b.connect_clicked(move |_| {
                     c2.act(
@@ -150,7 +163,7 @@ impl Page for Detail {
                             device: id.clone(),
                             seat: None,
                         },
-                        "Given back to your desktop",
+                        tr("Given back to your desktop"),
                     )
                 });
                 r.add_suffix(&b);
@@ -176,7 +189,7 @@ fn add_menu(c: &C, s: &Snapshot, seat: &str) -> gtk::MenuButton {
         .filter(|d| d.seat.is_none() && d.shared.is_empty() && d.selectable)
         .collect();
     if mine.is_empty() {
-        col.append(&ui::placeholder("Nothing on your desktop can move."));
+        col.append(&ui::placeholder(&tr("Nothing on your desktop can move.")));
     }
     for d in mine {
         let b = gtk::Button::with_label(&format!("{} · {}", d.name, d.id));
@@ -192,14 +205,14 @@ fn add_menu(c: &C, s: &Snapshot, seat: &str) -> gtk::MenuButton {
                     device: id.clone(),
                     seat: Some(seat.clone()),
                 },
-                format!("Moved to {seat}"),
+                trf!("Moved to {seat}", seat = seat),
             );
         });
         col.append(&b);
     }
     pop.set_child(Some(&col));
     let m = gtk::MenuButton::builder()
-        .label("Add…")
+        .label(tr("Add…"))
         .popover(&pop)
         .valign(gtk::Align::Center)
         .build();
@@ -214,37 +227,44 @@ pub fn stop(c: &C, st: &api::SeatStatus) {
 
 fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
     let body = match ui::person(&st.user) {
-        Some(p) => format!(
-            "{p}’s desktop closes, and what is not saved there is lost. Its devices come back to you; its screens stay free."
-        ),
-        None => "The login screen goes away. Its devices come back to you; its screens stay free.".into(),
+        Some(p) => trf!("{p}’s desktop closes, and what is not saved there is lost. Its devices come back to you; its screens stay free.", p = p),
+        None => tr("The login screen goes away. Its devices come back to you; its screens stay free."),
     };
     let st = st.clone();
     let seat = st.seat.clone();
-    c.confirm(&format!("Stop {seat}?"), &body, "Stop", true, move |c| {
-        if let Some(d) = close {
-            d.close();
-        }
-        c.run(Op::Stop { seat: seat.clone() }, move |c, _| {
-            crate::recent::remember(&st);
-            ui::stopped(c, &seat, st.outputs.clone())
-        });
-    });
+    c.confirm(
+        &trf!("Stop {seat}?", seat = seat),
+        &body,
+        "Stop",
+        true,
+        move |c| {
+            if let Some(d) = close {
+                d.close();
+            }
+            c.run(Op::Stop { seat: seat.clone() }, move |c, _| {
+                crate::recent::remember(&st);
+                ui::stopped(c, &seat, st.outputs.clone())
+            });
+        },
+    );
 }
 
 /// Asks, then stops the seat and starts it again as it was: for a desktop that hangs.
 pub fn restart(c: &C, st: &api::SeatStatus) {
     let body = match ui::person(&st.user) {
         Some(p) => {
-            format!("{p}’s desktop closes and opens again; what is not saved there is lost.")
+            trf!(
+                "{p}’s desktop closes and opens again; what is not saved there is lost.",
+                p = p
+            )
         }
-        None => "The login screen starts again.".into(),
+        None => tr("The login screen starts again."),
     };
     let st = st.clone();
     c.confirm(
-        &format!("Restart {}?", st.seat),
+        &trf!("Restart {seat}?", seat = st.seat),
         &body,
-        "Restart",
+        &tr("Restart"),
         true,
         move |c| {
             let c2 = c.clone();

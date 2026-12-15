@@ -5,7 +5,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use hyprseatd::api::{self, Op};
 
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, C};
 
 pub struct Menu {
@@ -26,7 +28,7 @@ impl Menu {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
         col.append(&list);
         col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let save = gtk::Button::with_label("Save what runs now…");
+        let save = gtk::Button::with_label(&tr("Save what runs now…"));
         save.add_css_class("flat");
         if let Some(l) = save.child().and_downcast::<gtk::Label>() {
             l.set_xalign(0.0);
@@ -35,7 +37,7 @@ impl Menu {
         popover.set_child(Some(&col));
         let button = gtk::MenuButton::builder()
             .popover(&popover)
-            .tooltip_text("Setups: what runs, saved to come back to")
+            .tooltip_text(tr("Setups: what runs, saved to come back to"))
             .build();
         {
             let (c, pop) = (c.clone(), popover.clone());
@@ -53,13 +55,18 @@ impl Menu {
 
     pub fn render(&self, c: &C, s: &Snapshot) {
         self.button.set_visible(s.admin);
+        // the name alone keeps the header short; the tooltip says what it is
         self.button.set_label(&match &s.current {
-            Some(n) => format!("Setup · {n}"),
-            None => "Setup".into(),
+            Some(n) => n.clone(),
+            None => tr("Setup"),
         });
+        self.button.set_tooltip_text(Some(&match &s.current {
+            Some(n) => trf!("Setup · {n}", n = n),
+            None => tr("Setups: what runs, saved to come back to"),
+        }));
         ui::empty_box(&self.list);
         if s.setups.is_empty() {
-            let l = ui::placeholder("Nothing saved yet.");
+            let l = ui::placeholder(&tr("Nothing saved yet."));
             self.list.append(&l);
         }
         for u in &s.setups {
@@ -94,18 +101,23 @@ impl Menu {
                     }
                 });
             }
-            let del = ui::icon_button("user-trash-symbolic", &format!("Delete {}", u.name));
+            let del = ui::icon_button("user-trash-symbolic", &trf!("Delete {name}", name = u.name));
             {
                 let (c, name, pop) = (c.clone(), u.name.clone(), self.popover.clone());
                 del.connect_clicked(move |_| {
                     pop.popdown();
                     let n = name.clone();
                     c.confirm(
-                        &format!("Delete {name}?"),
-                        "What runs now does not change.",
-                        "Delete",
+                        &trf!("Delete {name}?", name = name),
+                        &tr("What runs now does not change."),
+                        &tr("Delete"),
                         true,
-                        move |c| c.act(Op::SetupDelete { name: n.clone() }, format!("{n} deleted")),
+                        move |c| {
+                            c.act(
+                                Op::SetupDelete { name: n.clone() },
+                                trf!("{n} deleted", n = n),
+                            )
+                        },
                     );
                 });
             }
@@ -119,17 +131,18 @@ impl Menu {
 
 fn starts_words(s: &Snapshot, u: &api::Setup) -> String {
     match u.starts.as_str() {
-        "login" => "when I log in".into(),
+        "login" => tr("when I log in"),
         "outputs" => {
             let outs: Vec<&String> = u.seats.iter().flat_map(|x| &x.outputs).collect();
             match outs.as_slice() {
-                [one] => format!(
-                    "when the {} turns on",
-                    s.output(one)
+                [one] => trf!(
+                    "when the {screen} turns on",
+                    screen = s
+                        .output(one)
                         .map(state::screen_name)
                         .unwrap_or_else(|| (*one).clone())
                 ),
-                _ => "when its screens turn on".into(),
+                _ => tr("when its screens turn on"),
             }
         }
         _ => String::new(),
@@ -140,13 +153,13 @@ fn starts_words(s: &Snapshot, u: &api::Setup) -> String {
 fn describe(s: &Snapshot, u: &api::Setup) -> String {
     let names: Vec<&str> = u.seats.iter().map(|x| x.seat.as_str()).collect();
     let seats = match names.as_slice() {
-        [] => "No seat".to_string(),
+        [] => tr("No seat"),
         [one] => (*one).to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => trf!("{list} and {last}", list = rest.join(", "), last = last),
     };
     match starts_words(s, u) {
         w if w.is_empty() => seats,
-        w => format!("{seats} · {w}"),
+        w => trf!("{seats} · {w}", seats = seats, w = w),
     }
 }
 
@@ -185,7 +198,7 @@ fn and_list(v: &[String]) -> String {
     match v {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => trf!("{list} and {last}", list = rest.join(", "), last = last),
     }
 }
 
@@ -194,32 +207,41 @@ fn switch(c: &C, u: &api::Setup) {
     let (stop, again, start) = plan(&s, u);
     let mut lines = Vec::new();
     if !stop.is_empty() {
-        lines.push(format!(
-            "Stops {}: what is not saved there is lost.",
-            and_list(&stop)
+        lines.push(trf!(
+            "Stops {seats}: what is not saved there is lost.",
+            seats = and_list(&stop)
         ));
     }
     if !again.is_empty() {
-        lines.push(format!("Starts {} again, as saved.", and_list(&again)));
+        lines.push(trf!(
+            "Starts {seats} again, as saved.",
+            seats = and_list(&again)
+        ));
     }
     if !start.is_empty() {
-        lines.push(format!("Starts {}.", and_list(&start)));
+        lines.push(trf!("Starts {seats}.", seats = and_list(&start)));
     }
     if lines.is_empty() {
-        lines.push("The seats are already as saved; shares and sound follow it.".into());
+        lines.push(tr(
+            "The seats are already as saved; shares and sound follow it.",
+        ));
     }
     let name = u.name.clone();
     c.confirm(
-        &format!("Switch to {name}?"),
+        &trf!("Switch to {name}?", name = name),
         &lines.join("\n"),
-        "Switch",
+        &tr("Switch"),
         !stop.is_empty() || !again.is_empty(),
         move |c| {
             let n = name.clone();
             c.run(Op::SetupApply { name: n.clone() }, move |c, r| {
                 match r.problems.unwrap_or_default().as_slice() {
-                    [] => c.toast(&format!("Switched to {n}")),
-                    p => c.toast(&format!("Switched to {n}, except: {}", p.join("; "))),
+                    [] => c.toast(&trf!("Switched to {n}", n = n)),
+                    p => c.toast(&trf!(
+                        "Switched to {n}, except: {problems}",
+                        n = n,
+                        problems = p.join("; ")
+                    )),
                 }
             });
         },
@@ -230,15 +252,15 @@ fn switch(c: &C, u: &api::Setup) {
 pub fn save_dialog(c: &C) {
     let s = c.snapshot();
     let dialog = adw::Dialog::builder()
-        .title("Save what runs now")
+        .title(tr("Save what runs now"))
         .content_width(480)
         .build();
     let view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     header.set_show_end_title_buttons(false);
     header.set_show_start_title_buttons(false);
-    let cancel = gtk::Button::with_label("Cancel");
-    let save = gtk::Button::with_label("Save");
+    let cancel = gtk::Button::with_label(&tr("Cancel"));
+    let save = gtk::Button::with_label(&tr("Save"));
     save.add_css_class("suggested-action");
     header.pack_start(&cancel);
     header.pack_end(&save);
@@ -246,19 +268,23 @@ pub fn save_dialog(c: &C) {
     let page = adw::PreferencesPage::new();
 
     let g = adw::PreferencesGroup::new();
-    let name = adw::EntryRow::builder().title("Name").build();
+    let name = adw::EntryRow::builder().title(tr("Name")).build();
     if let Some(cur) = &s.current {
         name.set_text(cur);
     }
     g.add(&name);
     page.add(&g);
 
-    let seats = adw::PreferencesGroup::builder().title("Seats").build();
+    let seats = adw::PreferencesGroup::builder().title(tr("Seats")).build();
     let mut seat_checks = Vec::new();
     for st in s.numbered() {
         let r = adw::SwitchRow::builder()
             .title(&st.seat)
-            .subtitle(ui::person(&st.user).unwrap_or("Login screen"))
+            .subtitle(
+                ui::person(&st.user)
+                    .map(String::from)
+                    .unwrap_or_else(|| tr("Login screen")),
+            )
             .active(true)
             .build();
         r.add_prefix(&ui::chip(s.number(&st.seat).unwrap_or(0)));
@@ -266,15 +292,19 @@ pub fn save_dialog(c: &C) {
         seat_checks.push((st.seat.clone(), r));
     }
     if s.seats.is_empty() {
-        seats.add(&adw::ActionRow::builder().title("No seat runs now").build());
+        seats.add(
+            &adw::ActionRow::builder()
+                .title(tr("No seat runs now"))
+                .build(),
+        );
     }
     page.add(&seats);
 
-    let also = adw::PreferencesGroup::builder().title("Also").build();
+    let also = adw::PreferencesGroup::builder().title(tr("Also")).build();
     let mut share_checks = Vec::new();
     for d in s.devices.iter().filter(|d| !d.shared.is_empty()) {
         let r = adw::SwitchRow::builder()
-            .title(format!("{} shared", d.name))
+            .title(trf!("{name} shared", name = d.name))
             .subtitle(format!("with {}", d.shared.join(", ")))
             .active(true)
             .build();
@@ -288,13 +318,13 @@ pub fn save_dialog(c: &C) {
             .map(state::screen_name)
             .unwrap_or_else(|| a.output.clone());
         let to = if a.to == "seat0" {
-            "your desktop".to_string()
+            tr("your desktop")
         } else {
             a.to.clone()
         };
         let r = adw::SwitchRow::builder()
-            .title(format!("Sound of the {screen}"))
-            .subtitle(format!("plays on {to}"))
+            .title(trf!("Sound of the {screen}", screen = screen))
+            .subtitle(trf!("plays on {to}", to = to))
             .active(true)
             .build();
         also.add(&r);
@@ -305,18 +335,19 @@ pub fn save_dialog(c: &C) {
     }
 
     let when = adw::PreferencesGroup::new();
-    let starts = adw::ComboRow::builder().title("Starts").build();
+    let starts = adw::ComboRow::builder().title(tr("Starts")).build();
     let outs: Vec<String> = s.seats.iter().flat_map(|x| x.outputs.clone()).collect();
     let by_outputs = match outs.as_slice() {
-        [one] => format!(
-            "When the {} turns on",
-            s.output(one)
+        [one] => trf!(
+            "When the {screen} turns on",
+            screen = s
+                .output(one)
                 .map(state::screen_name)
                 .unwrap_or_else(|| one.clone())
         ),
-        _ => "When its screens turn on".into(),
+        _ => tr("When its screens turn on"),
     };
-    let model = gtk::StringList::new(&["When I pick it", "When I log in", &by_outputs]);
+    let model = gtk::StringList::new(&[&tr("When I pick it"), &tr("When I log in"), &by_outputs]);
     starts.set_model(Some(&model));
     when.add(&starts);
     page.add(&when);
@@ -356,7 +387,7 @@ pub fn save_dialog(c: &C) {
                 starts: ["manual", "login", "outputs"][starts.selected().min(2) as usize].into(),
             };
             d.close();
-            c.act(op, format!("Saved as {n}"));
+            c.act(op, trf!("Saved as {n}", n = n));
         });
     }
     dialog.present(Some(&c.window));

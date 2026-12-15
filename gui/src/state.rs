@@ -1,5 +1,7 @@
 //! What the app shows: everything the service reports, asked again when it says something changed.
 
+use crate::i18n::tr;
+use crate::trf;
 use hyprseatd::api::{self, Op};
 use hyprseatd::policy::Policy;
 
@@ -137,7 +139,7 @@ pub fn screen_name(o: &api::Output) -> String {
     // a laptop's panel says little about itself, and it is the one in front of you anyway
     let built_in = ["eDP", "LVDS", "DSI"].iter().any(|p| o.name.starts_with(p));
     if o.model.is_empty() && built_in {
-        return "Built-in screen".into();
+        return tr("Built-in screen");
     }
     if !o.model.is_empty() {
         let maker = maker_name(&o.maker);
@@ -148,7 +150,7 @@ pub fn screen_name(o: &api::Output) -> String {
     }
     match maker_name(&o.maker) {
         "" => o.name.clone(),
-        m => format!("{m} screen"),
+        m => trf!("{m} screen", m = m),
     }
 }
 
@@ -182,21 +184,25 @@ pub fn maker_name(pnp: &str) -> &str {
 /// "Keyboard, mouse": what a list of devices is, in words.
 pub fn devices_in_words(s: &Snapshot, ids: &[String]) -> String {
     if ids.is_empty() {
-        return "no devices".into();
+        return tr("no devices");
     }
     let names: Vec<String> = ids
         .iter()
         .map(|id| match s.device(id) {
-            Some(d) if d.hub => "USB hub".into(),
+            Some(d) if d.hub => tr("USB hub"),
             Some(d) => d.name.clone(),
-            None if !id.contains(':') => format!("Port {id}"),
-            None => "Unplugged device".into(),
+            None if !id.contains(':') => trf!("Port {id}", id = id),
+            None => tr("Unplugged device"),
         })
         .collect();
     if names.len() <= 2 {
         names.join(", ")
     } else {
-        format!("{}, {} more", names[..2].join(", "), names.len() - 2)
+        trf!(
+            "{names}, {n} more",
+            names = names[..2].join(", "),
+            n = names.len() - 2
+        )
     }
 }
 

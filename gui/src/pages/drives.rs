@@ -7,7 +7,9 @@ use gtk::glib;
 use hyprseatd::api::{self, Op};
 
 use crate::client;
+use crate::i18n::tr;
 use crate::state::Snapshot;
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct Drives {
@@ -15,8 +17,8 @@ struct Drives {
 }
 
 pub fn new(_c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, _header, column) = ui::page("Drives", None);
-    let note = gtk::Label::new(Some("Safe to unplug once nobody has it open."));
+    let (view, _header, column) = ui::page(&tr("Drives"), None);
+    let note = gtk::Label::new(Some(&tr("Safe to unplug once nobody has it open.")));
     note.add_css_class("dim-label");
     note.set_xalign(0.0);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
@@ -32,9 +34,9 @@ impl Page for Drives {
             return;
         }
         if s.media.is_empty() {
-            self.column.append(&ui::placeholder(
+            self.column.append(&ui::placeholder(&tr(
                 "No stick or disk is plugged into a seat or shared.",
-            ));
+            )));
         }
         for m in &s.media {
             let name = s
@@ -55,7 +57,7 @@ impl Page for Drives {
                 )
                 .build();
             if m.doors.iter().any(|d| d.user == s.me) {
-                let b = ui::text_button("Eject for me");
+                let b = ui::text_button(&tr("Eject for me"));
                 let (c2, m2) = (c.clone(), m.clone());
                 b.connect_clicked(move |_| eject(&c2, &m2, false));
                 g.set_header_suffix(Some(&b));
@@ -67,7 +69,7 @@ impl Page for Drives {
                     .find(|x| ui::person(&x.user) == Some(d.user.as_str()));
                 let r = adw::ActionRow::builder()
                     .title(if d.user == s.me {
-                        format!("{} (you)", d.user)
+                        trf!("{user} (you)", user = d.user)
                     } else {
                         d.user.clone()
                     })
@@ -77,10 +79,10 @@ impl Page for Drives {
                     Some(st) => r.add_prefix(&ui::chip(s.number(&st.seat).unwrap_or(0))),
                     None => r.add_prefix(&ui::chip(1)),
                 }
-                let how = gtk::Label::new(Some(if d.readonly {
-                    "Read only"
+                let how = gtk::Label::new(Some(&if d.readonly {
+                    tr("Read only")
                 } else {
-                    "Read, write"
+                    tr("Read, write")
                 }));
                 how.add_css_class("dim-label");
                 r.add_suffix(&how);
@@ -89,7 +91,7 @@ impl Page for Drives {
             if m.doors.is_empty() {
                 g.add(
                     &adw::ActionRow::builder()
-                        .title("Nobody has it open now")
+                        .title(tr("Nobody has it open now"))
                         .build(),
                 );
             }
@@ -115,19 +117,22 @@ fn eject(c: &C, m: &api::Media, force: bool) {
         match r {
             Ok(r) if r.ok => {
                 let text = if r.unplug.unwrap_or_default().is_empty() {
-                    format!("{label} closed for you; others still have it")
+                    trf!(
+                        "{label} closed for you; others still have it",
+                        label = label
+                    )
                 } else {
-                    format!("{label} can be unplugged")
+                    trf!("{label} can be unplugged", label = label)
                 };
                 let t = adw::Toast::new(&text);
-                t.set_button_label(Some("Open again"));
+                t.set_button_label(Some(&tr("Open again")));
                 let (c2, dev) = (c.clone(), m.device.clone());
                 t.connect_button_clicked(move |_| {
                     c2.act(
                         Op::Mount {
                             device: dev.clone(),
                         },
-                        "Open again",
+                        tr("Open again"),
                     );
                 });
                 c.toasts.add_toast(t);
@@ -136,12 +141,12 @@ fn eject(c: &C, m: &api::Media, force: bool) {
                 let who = r.busy.unwrap_or_default();
                 let m2 = m.clone();
                 c.confirm(
-                    &format!("{label} is in use"),
-                    &format!(
-                        "Open in {}. Close it first, or eject anyway: whatever is not saved there is lost.",
-                        who.join(", ")
+                    &trf!("{label} is in use", label = label),
+                    &trf!(
+                        "Open in {apps}. Close it first, or eject anyway: whatever is not saved there is lost.",
+                        apps = who.join(", ")
                     ),
-                    "Eject anyway",
+                    &tr("Eject anyway"),
                     true,
                     move |c| eject(c, &m2, true),
                 );

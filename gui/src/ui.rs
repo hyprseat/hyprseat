@@ -8,7 +8,9 @@ use gtk::{gio, glib};
 use hyprseatd::api::{self, Op, Response};
 
 use crate::client;
+use crate::i18n::tr;
 use crate::state::{self, Snapshot};
+use crate::trf;
 
 pub trait Page {
     fn render(&self, c: &C, s: &Snapshot);
@@ -110,7 +112,7 @@ impl Ctx {
         then: impl FnOnce(&C) + 'static,
     ) {
         let d = adw::AlertDialog::new(Some(heading), Some(body));
-        d.add_response("cancel", "Cancel");
+        d.add_response("cancel", &tr("Cancel"));
         d.add_response("yes", yes);
         d.set_response_appearance(
             "yes",
@@ -263,7 +265,7 @@ pub fn desktop(c: &C, outputs: Vec<String>, lend: bool, done: impl FnOnce(&C) + 
             Ok::<(), String>(())
         })
         .await
-        .unwrap_or_else(|_| Err("it stopped half way".into()));
+        .unwrap_or_else(|_| Err(tr("it stopped half way")));
         match r {
             Ok(()) => done(&c),
             Err(e) => c.toast(&sentence(&e)),
@@ -293,7 +295,7 @@ pub fn start_again(c: &C, st: &api::SeatStatus) {
         let seat2 = seat.clone();
         c.run(op, move |c, _| {
             crate::recent::forget(&seat2);
-            c.toast(&format!("{seat2} started"));
+            c.toast(&trf!("{seat2} started", seat2 = seat2));
         });
     };
     if lend.is_empty() {
@@ -306,14 +308,14 @@ pub fn start_again(c: &C, st: &api::SeatStatus) {
 /// A seat stopped: its screens stay free for the next one, and the toast offers them back to the
 /// desktop.
 pub fn stopped(c: &C, seat: &str, outputs: Vec<String>) {
-    let t = adw::Toast::new(&format!("{seat} stopped"));
+    let t = adw::Toast::new(&trf!("{seat} stopped", seat = seat));
     t.set_timeout(8);
     if !outputs.is_empty() {
-        t.set_button_label(Some("Use on my desktop"));
+        t.set_button_label(Some(&tr("Use on my desktop")));
         let c2 = c.clone();
         t.connect_button_clicked(move |_| {
             desktop(&c2, outputs.clone(), false, |c| {
-                c.toast("Back on your desktop")
+                c.toast(&tr("Back on your desktop"))
             })
         });
     }
@@ -344,7 +346,7 @@ pub fn show_on(c: &C, output: &str) {
         });
     let spawned = overlay.map(|o| {
         std::process::Command::new(o)
-            .args(["--title", "Your desktop", "--output", output])
+            .args(["--title", &tr("Your desktop"), "--output", output])
             .stdin(std::process::Stdio::null())
             .spawn()
     });
@@ -353,18 +355,18 @@ pub fn show_on(c: &C, output: &str) {
             // reaped when it is done
             std::thread::spawn(move || child.wait());
         }
-        _ => c.toast("Hyprseat's overlay is not installed"),
+        _ => c.toast(&tr("Hyprseat's overlay is not installed")),
     }
 }
 
 /// What a seat is doing, in words, and its dot's class.
-pub fn state_words(state: &str, user: &str) -> (&'static str, &'static str) {
+pub fn state_words(state: &str, user: &str) -> (String, &'static str) {
     match state {
-        "starting" => ("Starting", "start"),
-        "waiting" => ("Screen off", "wait"),
-        "greeter" => ("Login screen", "login"),
-        _ if person(user).is_none() => ("Login screen", "login"),
-        _ => ("In use", "use"),
+        "starting" => (tr("Starting"), "start"),
+        "waiting" => (tr("Screen off"), "wait"),
+        "greeter" => (tr("Login screen"), "login"),
+        _ if person(user).is_none() => (tr("Login screen"), "login"),
+        _ => (tr("In use"), "use"),
     }
 }
 
@@ -382,7 +384,7 @@ pub fn state_badge(state: &str, user: &str) -> gtk::Box {
     dot.add_css_class(class);
     dot.set_valign(gtk::Align::Center);
     b.append(&dot);
-    let l = gtk::Label::new(Some(words));
+    let l = gtk::Label::new(Some(&words));
     l.add_css_class("dim-label");
     b.append(&l);
     b

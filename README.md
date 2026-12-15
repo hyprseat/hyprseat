@@ -116,6 +116,9 @@ You need:
 - for the app, GTK 4.14 and libadwaita 1.6 or newer; for showing a seat's name on its screens,
   pango and cairo.
 
+The app speaks English and Italian, by your locale (`LANG`, `LANGUAGE`). Its words are in
+`gui/po/`: `scripts/po-update.sh` collects new ones for translators.
+
 ```sh
 sudo scripts/dev-install.sh install <stage>   # the patched compositor in /opt/hyprseat, PAM, the policy
 sudo scripts/install.sh                       # builds Hyprseat and installs it there, with its services

@@ -12,7 +12,9 @@ use gtk::{gio, glib};
 use hyprseatd::api::{self, Op};
 
 use crate::client;
+use crate::i18n::{tr, trn};
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui;
 
 const APP_ID: &str = "io.github.hyprseat.Hyprseat.Panel";
@@ -54,14 +56,14 @@ pub fn run(background: bool) -> glib::ExitCode {
 fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Hyprseat")
+        .title(tr("Hyprseat"))
         .default_width(380)
         .default_height(560)
         .hide_on_close(true)
         .build();
     let view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
-    let title = adw::WindowTitle::new("Your seat", "");
+    let title = adw::WindowTitle::new(&tr("Your seat"), "");
     header.set_title_widget(Some(&title));
     view.add_top_bar(&header);
     let page = adw::PreferencesPage::new();
@@ -70,9 +72,9 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
     actions.set_halign(gtk::Align::Center);
     actions.set_margin_top(6);
     actions.set_margin_bottom(12);
-    let lock = gtk::Button::with_label("Lock");
+    let lock = gtk::Button::with_label(&tr("Lock"));
     lock.add_css_class("pill");
-    let out = gtk::Button::with_label("Sign out…");
+    let out = gtk::Button::with_label(&tr("Sign out…"));
     out.add_css_class("pill");
     actions.append(&lock);
     actions.append(&out);
@@ -123,11 +125,11 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
         out.connect_clicked(move |_| {
             let Some(p) = w.upgrade() else { return };
             let d = adw::AlertDialog::new(
-                Some("Sign out?"),
-                Some("What is not saved is lost. The seat shows the login screen again, for the next person."),
+                Some(&tr("Sign out?")),
+                Some(&tr("What is not saved is lost. The seat shows the login screen again, for the next person.")),
             );
-            d.add_response("cancel", "Cancel");
-            d.add_response("out", "Sign out");
+            d.add_response("cancel", &tr("Cancel"));
+            d.add_response("out", &tr("Sign out"));
             d.set_response_appearance("out", adw::ResponseAppearance::Destructive);
             d.set_default_response(Some("cancel"));
             let w2 = Rc::downgrade(&p);
@@ -218,7 +220,7 @@ impl Panel {
             let g = adw::PreferencesGroup::new();
             g.add(
                 &adw::ActionRow::builder()
-                    .title("Hyprseat’s service is not running")
+                    .title(tr("Hyprseat’s service is not running"))
                     .subtitle(ui::sentence(s.error.as_deref().unwrap_or("")))
                     .build(),
             );
@@ -230,7 +232,7 @@ impl Panel {
         self.actions.set_visible(seat.is_some());
         match seat {
             Some(st) => self.title.set_title(&st.seat),
-            None => self.title.set_title("Your desktop"),
+            None => self.title.set_title(&tr("Your desktop")),
         }
         self.title.set_subtitle(&s.me);
 
@@ -238,11 +240,11 @@ impl Panel {
             let shared = s.device(&m.device).is_some_and(|d| !d.shared.is_empty());
             let g = adw::PreferencesGroup::new();
             let r = adw::ActionRow::builder()
-                .title("USB stick plugged in")
+                .title(tr("USB stick plugged in"))
                 .subtitle(if shared {
-                    "Shared with you: the others it is shared with see it too"
+                    tr("Shared with you: the others it is shared with see it too")
                 } else {
-                    "Yours, nobody else sees it"
+                    tr("Yours, nobody else sees it")
                 })
                 .build();
             r.add_prefix(&gtk::Image::from_icon_name(
@@ -255,7 +257,7 @@ impl Panel {
             groups.push(g);
         }
 
-        let g = adw::PreferencesGroup::builder().title("Drives").build();
+        let g = adw::PreferencesGroup::builder().title(tr("Drives")).build();
         let mut any = false;
         for m in &s.media {
             let Some(door) = m.doors.iter().find(|d| d.user == s.me) else {
@@ -267,12 +269,17 @@ impl Panel {
             let r = adw::ActionRow::builder()
                 .title(label)
                 .subtitle(match (door.readonly, others) {
-                    (true, 0) => "Read only".to_string(),
+                    (true, 0) => tr("Read only"),
                     (false, 0) => door.path.clone(),
-                    (ro, n) => format!(
-                        "{}also open on {n} other seat{}",
-                        if ro { "Read only · " } else { "" },
-                        if n == 1 { "" } else { "s" }
+                    (true, n) => trn(
+                        "Read only · also open on {n} other seat",
+                        "Read only · also open on {n} other seats",
+                        n,
+                    ),
+                    (false, n) => trn(
+                        "Also open on {n} other seat",
+                        "Also open on {n} other seats",
+                        n,
                     ),
                 })
                 .build();
@@ -280,7 +287,7 @@ impl Panel {
                 "drive-removable-media-symbolic",
             ));
             r.add_suffix(&open_button(&door.path, false));
-            let eject = ui::text_button("Eject");
+            let eject = ui::text_button(&tr("Eject"));
             {
                 let (w, dev, label) = (Rc::downgrade(self), m.device.clone(), label.clone());
                 eject.connect_clicked(move |_| {
@@ -294,10 +301,10 @@ impl Panel {
             if let Some((dev, who)) = self.busy.borrow().clone() {
                 if dev == m.device {
                     let b = adw::ActionRow::builder()
-                        .title(format!("Open in {}", who.join(", ")))
-                        .subtitle("Close it, or force: what is not saved there is lost.")
+                        .title(trf!("Open in {apps}", apps = who.join(", ")))
+                        .subtitle(tr("Close it, or force: what is not saved there is lost."))
                         .build();
-                    let force = ui::text_button("Force eject");
+                    let force = ui::text_button(&tr("Force eject"));
                     force.add_css_class("destructive-action");
                     let (w, dev, label) = (Rc::downgrade(self), m.device.clone(), label.clone());
                     force.connect_clicked(move |_| {
@@ -314,10 +321,10 @@ impl Panel {
             any = true;
             let r = adw::ActionRow::builder()
                 .title(label)
-                .subtitle("Closed for you: unplug it, or mount it again")
+                .subtitle(tr("Closed for you: unplug it, or mount it again"))
                 .build();
             r.add_prefix(&gtk::Image::from_icon_name("media-eject-symbolic"));
-            let b = ui::text_button("Mount");
+            let b = ui::text_button(&tr("Mount"));
             let (w, dev) = (Rc::downgrade(self), dev.clone());
             b.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
@@ -330,7 +337,7 @@ impl Panel {
         if !any {
             g.add(
                 &adw::ActionRow::builder()
-                    .title("No stick plugged in")
+                    .title(tr("No stick plugged in"))
                     .build(),
             );
         }
@@ -344,7 +351,7 @@ impl Panel {
             .collect();
         if !shared.is_empty() {
             let g = adw::PreferencesGroup::builder()
-                .title("Shared with you")
+                .title(tr("Shared with you"))
                 .build();
             for d in shared {
                 let n = d.shared.len() - 1;
@@ -352,9 +359,9 @@ impl Panel {
                     &adw::ActionRow::builder()
                         .title(&d.name)
                         .subtitle(if n == 0 {
-                            "Only you".to_string()
+                            tr("Only you")
                         } else {
-                            format!("Also on {n} other seat{}", if n == 1 { "" } else { "s" })
+                            trn("Also on {n} other seat", "Also on {n} other seats", n)
                         })
                         .build(),
                 );
@@ -363,12 +370,17 @@ impl Panel {
         }
 
         if let Some(st) = seat {
-            let g = adw::PreferencesGroup::builder().title("This seat").build();
+            let g = adw::PreferencesGroup::builder()
+                .title(tr("This seat"))
+                .build();
             for id in &st.devices {
                 g.add(
                     &adw::ActionRow::builder()
                         .title(state::devices_in_words(&s, std::slice::from_ref(id)))
-                        .subtitle(format!("port {}", id.split(':').next().unwrap_or("")))
+                        .subtitle(trf!(
+                            "port {port}",
+                            port = id.split(':').next().unwrap_or("")
+                        ))
                         .build(),
                 );
             }
@@ -411,9 +423,9 @@ impl Panel {
                     p.busy.borrow_mut().take();
                     p.ejected.borrow_mut().push((dev.clone(), label.clone()));
                     p.toast(&if r.unplug.unwrap_or_default().is_empty() {
-                        format!("{label} closed for you. Another seat still has it open: leave it plugged in.")
+                        trf!("{label} closed for you. Another seat still has it open: leave it plugged in.", label = label)
                     } else {
-                        format!("{label} can be unplugged")
+                        trf!("{label} can be unplugged", label = label)
                     });
                 }
                 Ok(r) if r.busy.as_ref().is_some_and(|b| !b.is_empty()) => {
@@ -459,11 +471,11 @@ fn ours(entry: &str, seat: Option<&str>) -> bool {
 /// Opens a folder in the user's file manager.
 fn open_button(path: &str, suggested: bool) -> gtk::Button {
     let b = if suggested {
-        let b = ui::text_button("Open");
+        let b = ui::text_button(&tr("Open"));
         b.add_css_class("suggested-action");
         b
     } else {
-        ui::icon_button("folder-open-symbolic", "Open")
+        ui::icon_button("folder-open-symbolic", &tr("Open"))
     };
     let uri = gio::File::for_path(path).uri();
     b.connect_clicked(move |b| {

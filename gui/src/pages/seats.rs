@@ -6,8 +6,10 @@ use std::rc::Rc;
 use adw::prelude::*;
 use hyprseatd::api;
 
+use crate::i18n::tr;
 use crate::pages::{newseat, seat, setups};
 use crate::state::{self, Snapshot};
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,13 +34,13 @@ struct Seats {
 }
 
 pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, header, column) = ui::page("Seats", None);
+    let (view, header, column) = ui::page(&tr("Seats"), None);
     let title = header
         .title_widget()
         .and_downcast::<adw::WindowTitle>()
         .expect("a window title");
 
-    let new_seat = gtk::Button::with_label("New seat");
+    let new_seat = gtk::Button::with_label(&tr("New seat"));
     new_seat.add_css_class("suggested-action");
     header.pack_end(&new_seat);
     let setup = setups::Menu::new(c);
@@ -73,7 +75,7 @@ pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
     tabs_box.set_halign(gtk::Align::Start);
     bar.append(&tabs_box);
     let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some("Find a seat or person"));
+    search.set_placeholder_text(Some(&tr("Find a seat or person")));
     search.set_hexpand(true);
     search.set_halign(gtk::Align::Fill);
     search.set_width_chars(16);
@@ -92,7 +94,7 @@ pub fn new(c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
 
     let down = adw::StatusPage::builder()
         .icon_name("network-offline-symbolic")
-        .title("Hyprseat's service is not running")
+        .title(tr("Hyprseat's service is not running"))
         .build();
     let stack = gtk::Stack::new();
     stack.add_named(&view, Some("up"));
@@ -141,7 +143,7 @@ fn screens_words(s: &Snapshot, outputs: &[String]) -> String {
         .iter()
         .map(|o| match s.output(o) {
             Some(out) if out.connected => state::screen_name(out),
-            Some(out) => format!("{} (off)", state::screen_name(out)),
+            Some(out) => trf!("{screen} (off)", screen = state::screen_name(out)),
             None => o.clone(),
         })
         .collect();
@@ -161,9 +163,9 @@ fn matches(f: Filter, st: &api::SeatStatus) -> bool {
 impl Page for Seats {
     fn render(&self, c: &C, s: &Snapshot) {
         if !s.reached {
-            self.down.set_description(Some(&format!(
-                "The app shows and changes seats through hyprseatd. Once it runs, this fills in.\n\n{}",
-                ui::sentence(s.error.as_deref().unwrap_or(""))
+            self.down.set_description(Some(&trf!(
+                "The app shows and changes seats through hyprseatd. Once it runs, this fills in.\n\n{error}",
+                error = ui::sentence(s.error.as_deref().unwrap_or(""))
             )));
             self.stack.set_visible_child_name("down");
             return;
@@ -174,9 +176,9 @@ impl Page for Seats {
         let free = s.outputs.iter().filter(|o| s.free(o)).count();
         let shown = s.outputs.iter().filter(|o| o.connected).count();
         self.title.set_subtitle(&match (shown, free) {
-            (1, _) => "1 screen".to_string(),
-            (n, 0) => format!("{n} screens"),
-            (n, f) => format!("{n} screens · {f} free"),
+            (1, _) => tr("1 screen"),
+            (n, 0) => trf!("{n} screens", n = n),
+            (n, f) => trf!("{n} screens · {f} free", n = n, f = f),
         });
 
         self.render_screens(c, s);
@@ -185,12 +187,12 @@ impl Page for Seats {
             let n = s.seats.iter().filter(|st| matches(*f, st)).count()
                 + usize::from(matches!(f, Filter::All | Filter::Use));
             let label = match f {
-                Filter::All => "All",
-                Filter::Use => "In use",
-                Filter::Login => "Login screen",
-                Filter::Off => "Screen off",
+                Filter::All => tr("All"),
+                Filter::Use => tr("In use"),
+                Filter::Login => tr("Login screen"),
+                Filter::Off => tr("Screen off"),
             };
-            b.set_label(&format!("{label}  {n}"));
+            b.set_label(&trf!("{label}  {n}", label = label, n = n));
         }
 
         ui::empty_box(&self.list);
@@ -205,15 +207,15 @@ impl Page for Seats {
             .map(|o| o.name.clone())
             .collect();
         if matches!(f, Filter::All | Filter::Use)
-            && (q.is_empty() || "your desktop".contains(&q) || s.me.contains(&q))
+            && (q.is_empty() || tr("your desktop").to_lowercase().contains(&q) || s.me.contains(&q))
         {
             let r = adw::ActionRow::builder()
-                .title("Your desktop")
+                .title(tr("Your desktop"))
                 .subtitle(format!(
                     "{} · {}",
                     s.me,
                     if mine.is_empty() {
-                        "No screen".into()
+                        tr("No screen")
                     } else {
                         screens_words(s, &mine)
                     }
@@ -228,7 +230,9 @@ impl Page for Seats {
             if !matches(f, st) {
                 continue;
             }
-            let who = ui::person(&st.user).unwrap_or("Nobody signed in");
+            let who = ui::person(&st.user)
+                .map(String::from)
+                .unwrap_or_else(|| tr("Nobody signed in"));
             if !q.is_empty()
                 && !st.seat.to_lowercase().contains(&q)
                 && !who.to_lowercase().contains(&q)
@@ -275,11 +279,13 @@ impl Page for Seats {
             self.list.append(&list);
         }
         if !stopped.is_empty() {
-            let sec = ui::section("Stopped lately", None);
+            let sec = ui::section(&tr("Stopped lately"), None);
             sec.set_margin_top(18);
             let l = ui::boxed_list();
             for st in &stopped {
-                let who = ui::person(&st.user).unwrap_or("Login screen");
+                let who = ui::person(&st.user)
+                    .map(String::from)
+                    .unwrap_or_else(|| tr("Login screen"));
                 let r = adw::ActionRow::builder()
                     .title(&st.seat)
                     .subtitle(format!(
@@ -294,19 +300,22 @@ impl Page for Seats {
                     .outputs
                     .iter()
                     .find_map(|o| s.output(o).and_then(|x| x.seat.clone()));
-                let start = ui::text_button("Start");
+                let start = ui::text_button(&tr("Start"));
                 match &taken {
                     Some(other) => {
                         start.set_sensitive(false);
-                        start.set_tooltip_text(Some(&format!("Its screen is {other}’s now")));
+                        start.set_tooltip_text(Some(&trf!(
+                            "Its screen is {other}’s now",
+                            other = other
+                        )));
                     }
-                    None => start.set_tooltip_text(Some("Start it again as it was")),
+                    None => start.set_tooltip_text(Some(&tr("Start it again as it was"))),
                 }
                 {
                     let (c2, st) = (c.clone(), st.clone());
                     start.connect_clicked(move |_| ui::start_again(&c2, &st));
                 }
-                let forget = ui::icon_button("window-close-symbolic", "Forget it");
+                let forget = ui::icon_button("window-close-symbolic", &tr("Forget it"));
                 forget.add_css_class("flat");
                 {
                     let (c2, seat) = (c.clone(), st.seat.clone());
@@ -324,9 +333,9 @@ impl Page for Seats {
         }
         if !any && stopped.is_empty() {
             self.list.append(&ui::placeholder(&if q.is_empty() {
-                "None.".to_string()
+                tr("None.")
             } else {
-                format!("No seat matches “{q}”.")
+                trf!("No seat matches “{q}”.", q = q)
             }));
         }
     }
@@ -336,7 +345,7 @@ impl Seats {
     /// The screens, drawn roughly as they are: a tile for each, the number of the seat it shows.
     fn render_screens(&self, c: &C, s: &Snapshot) {
         ui::empty_box(&self.screens);
-        let sec = ui::section("Screens", None);
+        let sec = ui::section(&tr("Screens"), None);
         let flow = gtk::FlowBox::new();
         flow.set_selection_mode(gtk::SelectionMode::None);
         flow.set_homogeneous(false);
@@ -364,7 +373,7 @@ impl Seats {
             }
         }
         if tiles.is_empty() {
-            sec.append(&ui::placeholder("No screen is plugged in."));
+            sec.append(&ui::placeholder(&tr("No screen is plugged in.")));
         }
         for (o, n, class) in tiles {
             flow.insert(&tile(c, s, o, n, class), -1);
@@ -397,8 +406,8 @@ fn tile(c: &C, s: &Snapshot, o: &api::Output, n: Option<usize>, class: &str) -> 
     }
     b.append(&face);
     let label = match class {
-        "free" => format!("{} · free", o.name),
-        "off" => format!("{} · off", o.name),
+        "free" => trf!("{name} · free", name = o.name),
+        "off" => trf!("{name} · off", name = o.name),
         _ => o.name.clone(),
     };
     let l = gtk::Label::new(Some(&label));
@@ -407,9 +416,9 @@ fn tile(c: &C, s: &Snapshot, o: &api::Output, n: Option<usize>, class: &str) -> 
     l.set_xalign(0.0);
     b.append(&l);
     let owner = match (class, o.seat.as_deref()) {
-        ("yours", _) => "your desktop".to_string(),
-        ("free", _) => "free".to_string(),
-        (_, Some(seat)) => format!("seat {seat}"),
+        ("yours", _) => tr("your desktop"),
+        ("free", _) => tr("free"),
+        (_, Some(seat)) => trf!("seat {seat}", seat = seat),
         _ => String::new(),
     };
     b.set_tooltip_text(Some(&format!("{} · {owner}", state::screen_name(o))));
@@ -436,11 +445,11 @@ fn tile(c: &C, s: &Snapshot, o: &api::Output, n: Option<usize>, class: &str) -> 
 fn actions(c: &C, st: &api::SeatStatus) -> gtk::MenuButton {
     let pop = gtk::Popover::new();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let show = gtk::Button::with_label("Show its name on its screens");
+    let show = gtk::Button::with_label(&tr("Show its name on its screens"));
     show.add_css_class("flat");
-    let restart = gtk::Button::with_label("Restart…");
+    let restart = gtk::Button::with_label(&tr("Restart…"));
     restart.add_css_class("flat");
-    let stop = gtk::Button::with_label("Stop…");
+    let stop = gtk::Button::with_label(&tr("Stop…"));
     stop.add_css_class("flat");
     for b in [&show, &restart, &stop] {
         if let Some(l) = b.child().and_downcast::<gtk::Label>() {
@@ -453,7 +462,7 @@ fn actions(c: &C, st: &api::SeatStatus) -> gtk::MenuButton {
         .icon_name("view-more-symbolic")
         .popover(&pop)
         .valign(gtk::Align::Center)
-        .tooltip_text(format!("More for {}", st.seat))
+        .tooltip_text(trf!("More for {seat}", seat = st.seat))
         .build();
     m.add_css_class("flat");
     {

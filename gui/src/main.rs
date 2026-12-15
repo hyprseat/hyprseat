@@ -12,6 +12,7 @@
 //! service's socket (/run/hyprseat/api.sock).
 
 mod client;
+mod i18n;
 mod pages;
 mod panel;
 mod recent;
@@ -23,6 +24,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::i18n::{n_, tr};
 use crate::ui::{Ctx, Page};
 
 const APP_ID: &str = "io.github.hyprseat.Hyprseat";
@@ -98,32 +100,32 @@ struct Entry {
 const ENTRIES: [Entry; 6] = [
     Entry {
         id: "seats",
-        title: "Seats",
+        title: n_("Seats"),
         icon: "video-display-symbolic",
     },
     Entry {
         id: "devices",
-        title: "Devices",
+        title: n_("Devices"),
         icon: "input-mouse-symbolic",
     },
     Entry {
         id: "drives",
-        title: "Drives",
+        title: n_("Drives"),
         icon: "drive-removable-media-symbolic",
     },
     Entry {
         id: "audio",
-        title: "Sound",
+        title: n_("Sound"),
         icon: "audio-speakers-symbolic",
     },
     Entry {
         id: "people",
-        title: "People",
+        title: n_("People"),
         icon: "system-users-symbolic",
     },
     Entry {
         id: "system",
-        title: "System",
+        title: n_("System"),
         icon: "emblem-system-symbolic",
     },
 ];
@@ -135,7 +137,7 @@ fn build(app: &adw::Application, start: &Start) {
     }
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Hyprseat")
+        .title(tr("Hyprseat"))
         .default_width(1100)
         .default_height(760)
         .width_request(360)
@@ -170,7 +172,7 @@ fn build(app: &adw::Application, start: &Start) {
         row.set_margin_start(6);
         row.set_margin_end(6);
         row.append(&gtk::Image::from_icon_name(e.icon));
-        let l = gtk::Label::new(Some(e.title));
+        let l = gtk::Label::new(Some(&tr(e.title)));
         l.set_xalign(0.0);
         l.set_hexpand(true);
         row.append(&l);
@@ -186,7 +188,7 @@ fn build(app: &adw::Application, start: &Start) {
     }
     let sidebar_view = adw::ToolbarView::new();
     let sh = adw::HeaderBar::new();
-    sh.set_title_widget(Some(&adw::WindowTitle::new("Hyprseat", "")));
+    sh.set_title_widget(Some(&adw::WindowTitle::new(&tr("Hyprseat"), "")));
     sidebar_view.add_top_bar(&sh);
     let side_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let scroll = gtk::ScrolledWindow::builder()
@@ -207,11 +209,11 @@ fn build(app: &adw::Application, start: &Start) {
     sidebar_view.set_content(Some(&side_box));
 
     let sidebar = adw::NavigationPage::builder()
-        .title("Hyprseat")
+        .title(tr("Hyprseat"))
         .child(&sidebar_view)
         .build();
     let content = adw::NavigationPage::builder()
-        .title("Seats")
+        .title(tr("Seats"))
         .child(&stack)
         .build();
     let split = adw::NavigationSplitView::builder()
@@ -228,7 +230,7 @@ fn build(app: &adw::Application, start: &Start) {
             let id = row.widget_name();
             stack.set_visible_child_name(&id);
             if let Some(e) = ENTRIES.iter().find(|e| e.id == id.as_str()) {
-                content.set_title(e.title);
+                content.set_title(&tr(e.title));
             }
             split.set_show_content(true);
         });
@@ -261,7 +263,7 @@ fn build(app: &adw::Application, start: &Start) {
         who.set_text(&if !s.reached {
             String::new()
         } else if s.admin {
-            format!("{} · admin", s.me)
+            trf!("{me} · admin", me = s.me)
         } else {
             s.me.clone()
         });

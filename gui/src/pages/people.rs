@@ -5,7 +5,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use hyprseatd::api::Op;
 
+use crate::i18n::tr;
 use crate::state::Snapshot;
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct People {
@@ -13,7 +15,7 @@ struct People {
 }
 
 pub fn new(_c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, _header, column) = ui::page("People", None);
+    let (view, _header, column) = ui::page(&tr("People"), None);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
     column.append(&body);
     ("people", view.upcast(), Rc::new(People { column: body }))
@@ -36,14 +38,14 @@ fn role_group(
     for n in names {
         let r = adw::ActionRow::builder()
             .title(if *n == s.me {
-                format!("{n} (you)")
+                trf!("{n} (you)", n = n)
             } else {
                 n.clone()
             })
             .build();
         r.add_prefix(&gtk::Image::from_icon_name("avatar-default-symbolic"));
         if s.admin && !single && !(role == "admin" && *n == s.me) {
-            let b = ui::icon_button("list-remove-symbolic", &format!("Remove {n}"));
+            let b = ui::icon_button("list-remove-symbolic", &trf!("Remove {n}", n = n));
             let (c2, role, n2) = (c.clone(), role.to_string(), n.clone());
             b.connect_clicked(move |_| {
                 c2.act(
@@ -52,7 +54,7 @@ fn role_group(
                         role: role.clone(),
                         name: n2.clone(),
                     },
-                    format!("{n2} removed"),
+                    trf!("{n2} removed", n2 = n2),
                 );
             });
             r.add_suffix(&b);
@@ -60,14 +62,14 @@ fn role_group(
         g.add(&r);
     }
     if names.is_empty() {
-        g.add(&adw::ActionRow::builder().title("Nobody").build());
+        g.add(&adw::ActionRow::builder().title(tr("Nobody")).build());
     }
     if s.admin {
         let e = adw::EntryRow::builder()
             .title(match (single, names.is_empty()) {
-                (true, true) => "Its user name",
-                (true, false) => "Use another account",
-                _ => "Add someone by their user name",
+                (true, true) => tr("Its user name"),
+                (true, false) => tr("Use another account"),
+                _ => tr("Add someone by their user name"),
             })
             .show_apply_button(true)
             .build();
@@ -84,7 +86,7 @@ fn role_group(
                     role: role.clone(),
                     name: name.clone(),
                 },
-                format!("{name} added"),
+                trf!("{name} added", name = name),
             );
         });
         g.add(&e);
@@ -102,16 +104,16 @@ impl Page for People {
             c,
             s,
             "admin",
-            "Admins",
-            "Make and change seats, and lend them their screens",
+            &tr("Admins"),
+            &tr("Make and change seats, and lend them their screens"),
             &s.policy.admins,
         ));
         self.column.append(&role_group(
             c,
             s,
             "user",
-            "Seat users",
-            "May sit at a seat, with their own desktop",
+            &tr("Seat users"),
+            &tr("May sit at a seat, with their own desktop"),
             &s.policy.users,
         ));
         let greeter: Vec<String> = s.policy.greeter.iter().cloned().collect();
@@ -119,17 +121,17 @@ impl Page for People {
             c,
             s,
             "greeter",
-            "Login screen account",
-            "Runs the login screens, and owns nothing else",
+            &tr("Login screen account"),
+            &tr("Runs the login screens, and owns nothing else"),
             &greeter,
         ));
         let g = adw::PreferencesGroup::builder()
-            .title("Seat users can’t")
+            .title(tr("Seat users can’t"))
             .build();
         for t in [
-            "Suspend, restart or turn off the computer",
-            "Take a device or a screen",
-            "See the drives and sound of other seats",
+            tr("Suspend, restart or turn off the computer"),
+            tr("Take a device or a screen"),
+            tr("See the drives and sound of other seats"),
         ] {
             g.add(&adw::ActionRow::builder().title(t).build());
         }

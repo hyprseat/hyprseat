@@ -8,7 +8,9 @@ use gtk::glib;
 use hyprseatd::api::{Op, Response};
 
 use crate::client;
+use crate::i18n::tr;
 use crate::state::Snapshot;
+use crate::trf;
 use crate::ui::{self, Page, C};
 
 struct System {
@@ -17,7 +19,7 @@ struct System {
 }
 
 pub fn new(_c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
-    let (view, _header, column) = ui::page("System", None);
+    let (view, _header, column) = ui::page(&tr("System"), None);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
     column.append(&body);
     (
@@ -33,7 +35,7 @@ pub fn new(_c: &C) -> (&'static str, gtk::Widget, Rc<dyn Page>) {
 impl Page for System {
     fn render(&self, c: &C, s: &Snapshot) {
         ui::empty_box(&self.column);
-        let g = adw::PreferencesGroup::builder().title("Checks").build();
+        let g = adw::PreferencesGroup::builder().title(tr("Checks")).build();
         let check = |title: &str, ok: bool, yes: &str, no: &str| {
             let r = adw::ActionRow::builder()
                 .title(title)
@@ -54,32 +56,38 @@ impl Page for System {
         let version = hello
             .as_ref()
             .and_then(|h| h.daemon.clone())
-            .map(|v| format!("Running, version {v}"))
-            .unwrap_or_else(|| "Running".into());
+            .map(|v| trf!("Running, version {v}", v = v))
+            .unwrap_or_else(|| tr("Running"));
         g.add(&check(
-            "Hyprseat’s service",
+            &tr("Hyprseat’s service"),
             s.reached,
             &version,
-            &ui::sentence(s.error.as_deref().unwrap_or("Not running")),
+            &ui::sentence(
+                s.error
+                    .as_deref()
+                    .map(String::from)
+                    .unwrap_or_else(|| tr("Not running"))
+                    .as_str(),
+            ),
         ));
         if s.reached && s.admin {
             let lends = hello.as_ref().and_then(|h| h.provider).unwrap_or(false);
             let r = check(
-                "Your session lends screens",
+                &tr("Your session lends screens"),
                 lends,
-                "Seats can start on the screens you free",
-                "Seats can’t have a screen until it does",
+                &tr("Seats can start on the screens you free"),
+                &tr("Seats can’t have a screen until it does"),
             );
             if !lends {
-                let b = ui::text_button("Start");
-                b.set_tooltip_text(Some(
+                let b = ui::text_button(&tr("Start"));
+                b.set_tooltip_text(Some(&tr(
                     "Lend screens from this session (and from now on, with it)",
-                ));
+                )));
                 let c2 = c.clone();
                 b.connect_clicked(move |b| {
                     b.set_sensitive(false);
                     match start_lending() {
-                        Ok(()) => c2.toast("Your session lends screens now"),
+                        Ok(()) => c2.toast(&tr("Your session lends screens now")),
                         Err(e) => c2.toast(&ui::sentence(&e)),
                     }
                     // the service hears it in a moment
@@ -99,30 +107,33 @@ impl Page for System {
             .count();
         if s.reached && stuck > 0 {
             g.add(&check(
-                "Screens",
+                &tr("Screens"),
                 false,
                 "",
-                &format!("{stuck} of the seats’ screens unplugged or off"),
+                &trf!(
+                    "{stuck} of the seats’ screens unplugged or off",
+                    stuck = stuck
+                ),
             ));
         }
         self.column.append(&g);
 
         if s.reached && s.admin {
             let g = adw::PreferencesGroup::builder()
-                .title("Something stuck?")
+                .title(tr("Something stuck?"))
                 .description(
-                    "A keyboard or port stopped working? This hands back anything left stuck after a crash. Running seats are not touched.",
+                    tr("A keyboard or port stopped working? This hands back anything left stuck after a crash. Running seats are not touched."),
                 )
                 .build();
-            let b = gtk::Button::with_label("Unstick devices");
+            let b = gtk::Button::with_label(&tr("Unstick devices"));
             b.set_halign(gtk::Align::Start);
             b.add_css_class("pill");
             let c2 = c.clone();
             b.connect_clicked(move |_| {
                 c2.run(Op::Recover, |c, r| {
                     match r.recovered.unwrap_or_default().as_slice() {
-                        [] => c.toast("Nothing was stuck"),
-                        list => c.toast(&format!("Handed back: {}", list.join(", "))),
+                        [] => c.toast(&tr("Nothing was stuck")),
+                        list => c.toast(&trf!("Handed back: {list}", list = list.join(", "))),
                     }
                 });
             });
