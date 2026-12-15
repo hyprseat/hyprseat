@@ -513,8 +513,14 @@ class DaemonSeat(unittest.TestCase):
         return a
 
     def a_env(self):
+        state = Path(self.workdir) / "state-a"
+        if not state.exists():
+            state.mkdir()
+            os.chown(state, *self.user)
         return {"PATH": "/usr/bin", "HYPRSEAT_AGENT": str(self.agent_path), "XDG_RUNTIME_DIR": str(self.a.runtime),
-                "WAYLAND_DISPLAY": str(self.a.runtime / self.a.wayland_display())}
+                "WAYLAND_DISPLAY": str(self.a.runtime / self.a.wayland_display()),
+                "HYPRLAND_INSTANCE_SIGNATURE": self.a.signature() or "", "HYPRSEAT_HYPRCTL": str(harness.HYPRCTL),
+                "XDG_STATE_HOME": str(state)}
 
     def agent_log(self, seat):
         try:
@@ -891,6 +897,35 @@ class DaemonSeat(unittest.TestCase):
             return [s["namespace"] for mon in (data or {}).values() for level in mon["levels"].values() for s in level]
         except (ValueError, KeyError, TypeError, AttributeError):
             return []
+
+    def test_lend_and_reclaim_a_screen_of_the_desktop(self):
+        """A screen goes from A's desktop to a seat and back where it was, with the CLI, as A's user."""
+        a = self.start_a(outputs=3)
+        # Virtual-3 starts on A's desktop, right of Virtual-1
+        a.eval('hl.monitor({ output = "Virtual-3", leasable = false, mode = "1024x768", position = "1920x0", scale = "1" })')
+        wait_for(lambda: a.monitors().get("Virtual-3"), 10, "Virtual-3 on A's desktop")
+        place = lambda: next(((m["x"], m["y"], m["width"]) for m in a.hyprctl("monitors", "all") if m["name"] == "Virtual-3"), None)
+        before = place()
+        r = self.cli("lend", "Virtual-3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: not a.monitors().get("Virtual-3"), 10, "Virtual-3 off A's desktop")
+        # the last screen of the desktop is not lent
+        r = self.cli("lend", "Virtual-1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("only screen", r.stderr)
+        self.assertTrue(a.monitors().get("Virtual-1"))
+        # a seat takes it, and it is not reclaimed from under the seat
+        self.start_seat(output="Virtual-3")
+        r = self.cli("reclaim", "Virtual-3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stop e2e first", r.stderr)
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        wait_for(lambda: self.outputs().get("Virtual-3", ("", ""))[1] == "-", 10, "Virtual-3 free")
+        r = self.cli("reclaim", "Virtual-3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: a.monitors().get("Virtual-3"), 10, "Virtual-3 back on A's desktop")
+        self.assertEqual(place(), before, "Virtual-3 came back elsewhere")
 
     def test_show_puts_a_seats_name_on_its_screen(self):
         self.start_a()

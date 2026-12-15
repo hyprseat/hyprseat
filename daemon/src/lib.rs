@@ -5,6 +5,7 @@ pub mod api;
 pub mod audio;
 pub mod broker;
 pub mod channels;
+pub mod desktop;
 pub mod events;
 pub mod greeter;
 pub mod identify;

@@ -4,6 +4,8 @@
 //!   hyprseat [--socket PATH] devices
 //!   hyprseat [--socket PATH] outputs
 //!   hyprseat [--socket PATH] show <output> [--seconds N]
+//!   hyprseat [--socket PATH] lend <output>
+//!   hyprseat [--socket PATH] reclaim <output>
 //!   hyprseat [--socket PATH] watch
 //!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
 //!   hyprseat [--socket PATH] stop <seat>
@@ -24,6 +26,10 @@
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter> <name>]
+//!
+//! `lend` takes a screen off your desktop for the seats, and `reclaim` puts it back where it was
+//! (through your compositor, as you: see daemon/src/desktop.rs); a screen a seat uses is not
+//! reclaimed.
 //!
 //! `provide` runs for the whole of the primary session (`exec-once = hyprseat provide`) and ends
 //! with it: the daemon asks it for the outputs its seats need, and it starts a lease agent for each
@@ -86,6 +92,7 @@
 //! the daemon writes /etc/hyprseat/policy.conf.
 
 use hyprseatd::api::{self, Op, ProviderRequest, Request, Response};
+use hyprseatd::desktop;
 use hyprseatd::greeter::SddmConfig;
 use hyprseatd::policy::{self, Policy};
 use hyprseatd::seat::{self, User};
@@ -445,7 +452,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -529,6 +536,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
             } else {
                 return Err(format!("{output} shows nothing now"));
             }
+        }
+        "lend" => {
+            let output = args.next().ok_or("lend needs an output")?;
+            desktop::lend(&output)?;
+            println!("{output} left your desktop: a seat can use it now");
+        }
+        "reclaim" => {
+            let output = args.next().ok_or("reclaim needs an output")?;
+            // a seat on it would lose its picture; without the service, no seat runs
+            if let Ok(r) = call(&socket, Op::Outputs) {
+                let all = r.outputs.unwrap_or_default();
+                if let Some(seat) = all
+                    .iter()
+                    .find(|o| o.name == output)
+                    .and_then(|o| o.seat.as_ref())
+                {
+                    return Err(format!("{output} is {seat}'s: stop {seat} first"));
+                }
+            }
+            desktop::reclaim(&output)?;
+            println!("{output} is on your desktop again");
         }
         "watch" => {
             let sock = unix::connect(&socket)

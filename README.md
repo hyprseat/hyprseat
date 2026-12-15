@@ -129,7 +129,7 @@ user with no password) to the policy.
 ```sh
 hyprseat doctor                     # 1. what is missing (changes nothing)
 hyprseat devices                    # 2. the USB devices and ports you can give away
-hyprctl eval 'hl.monitor({ output = "HDMI-A-1", leasable = true })'   # 3. offer a monitor
+hyprseat lend HDMI-A-1             # 3. take a monitor off your desktop, for the seats
 hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 4. a seat
 hyprseat status
 ```
@@ -154,6 +154,7 @@ exec-once = hyprseat-app --panel --background    # in their hyprland.conf
 | `devices` · `outputs` | USB devices, hubs and ports · screens; and who holds them |
 | `identify` | press a key or move a mouse: it names that device |
 | `show <output>` | the name of its seat on that screen, for a few seconds |
+| `lend <output>` · `reclaim <output>` | take a screen off your desktop for the seats · put it back where it was |
 | `assign <claim> <seat>` · `unassign <claim>` | move a device now, even in use · give it back to you |
 | `share <claim> <seat>[:ro]...` · `unshare <claim>` | share with the seats named (`seat0`: you) · end the share |
 | `media` · `eject [--force] <claim>\|<path>` · `mount <claim>` | mounted sticks · close your side of one · open it again |
