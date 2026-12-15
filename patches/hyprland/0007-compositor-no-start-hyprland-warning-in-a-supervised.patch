@@ -1,0 +1,50 @@
+From b540231cf475e4d75696085bff09ed1e9ec424a7 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 08:56:50 +0100
+Subject: [PATCH] compositor: no start-hyprland warning in a supervised session
+
+A session started with AQ_SUPERVISOR_FD has a watchdog already: its
+supervisor decides what happens when the compositor dies, and a restart
+by start-hyprland would not get its devices back. Skip the warning (and
+its log line) there.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/Compositor.cpp | 5 ++++-
+ src/main.cpp       | 3 ++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/Compositor.cpp b/src/Compositor.cpp
+index e2258f8..2b202a1 100644
+--- a/src/Compositor.cpp
++++ b/src/Compositor.cpp
+@@ -926,7 +926,10 @@ void CCompositor::performUserChecks() {
+                                                  12000, ICON_WARNING);
+     }
+ 
+-    if (!m_watchdogWriteFd.isValid() && !*PNOWATCHDOG)
++    // a supervised session (AQ_SUPERVISOR_FD) has its watchdog already: the supervisor decides what
++    // happens when the compositor dies, and a restart by start-hyprland would not get its devices
++    const bool SUPERVISED = m_aqBackend->hasSession() && m_aqBackend->session->supervised();
++    if (!m_watchdogWriteFd.isValid() && !*PNOWATCHDOG && !SUPERVISED)
+         Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_WATCHDOG), CHyprColor{1.0, 0.1, 0.1, 1.0}, 15000, ICON_WARNING);
+ 
+     if (!g_pHyprRenderer->fp16Supported())
+diff --git a/src/main.cpp b/src/main.cpp
+index ac4a42e..fdfbbcc 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -283,7 +283,8 @@ int main(int argc, char** argv) {
+         g_pCompositor->m_startLockedCommand = startLockedCommand;
+     }
+ 
+-    if (!watchdogOk && !verifyConfig)
++    // a supervised session's supervisor is its watchdog (see CCompositor::performUserChecks)
++    if (!watchdogOk && !verifyConfig && !getenv("AQ_SUPERVISOR_FD"))
+         LOG(Log::WARN, "WARNING: Hyprland is being launched without start-hyprland. This is highly advised against.");
+ 
+     g_pCompositor->initServer(socketName, socketFd);
+-- 
+2.56.1
+

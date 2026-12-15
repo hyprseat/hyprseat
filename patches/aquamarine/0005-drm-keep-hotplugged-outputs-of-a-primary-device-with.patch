@@ -1,0 +1,33 @@
+From eb90b6c0b8efe5d88edf1f56cebcbd722fb83a2e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:00:05 +0100
+Subject: [PATCH 5/5] drm: keep hotplugged outputs of a primary device without
+ a renderer
+
+connect() dropped a newly connected output when the backend's own renderer
+could not be set up, while onReady() emits outputs regardless. Only a
+secondary GPU needs that renderer (to blit), so a primary device without an
+EGL device (VKMS, for one) lost every output connected after startup.
+---
+ src/backend/drm/DRM.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 31df41d..0e4ea2f 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -2182,9 +2182,12 @@ void Aquamarine::SDRMConnector::connect(drmModeConnector* connector) {
+     if (!backend->backend->ready)
+         return;
+ 
++    // only a secondary GPU needs its renderer to show anything (blits); like onReady(), a primary
++    // device without one (e.g. no EGL device, as on VKMS) still gets its output
+     if (!backend->updateSecondaryRendererState()) {
+         backend->backend->log(AQ_LOG_ERROR, std::format("drm: Failed to update renderer state for {} on connect", szName));
+-        return;
++        if (backend->shouldBlit())
++            return;
+     }
+ 
+     auto primaryBackend = backend->primary ? backend->primary : backend;

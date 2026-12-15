@@ -1,0 +1,42 @@
+From b8b0f3fa6905b6d74ade6c19f188026cae7695fe Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:48:16 +0100
+Subject: [PATCH 4/5] backend: reopen DRM nodes of a supervised session without
+ sub-leasing
+
+A supervised session usually runs on a lease. A lessee may not create
+leases and cannot authenticate a newly opened primary node, so the usual
+reopen dance always failed on devices without a render node. Skip both:
+dumb buffers and PRIME need no authentication since Linux 5.2.
+---
+ src/backend/Backend.cpp | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/backend/Backend.cpp b/src/backend/Backend.cpp
+index dbd7147..e2466ae 100644
+--- a/src/backend/Backend.cpp
++++ b/src/backend/Backend.cpp
+@@ -328,8 +328,12 @@ void Aquamarine::CBackend::onNewGpu(std::string path) {
+ // Yoinked from wlroots, render/allocator/allocator.c
+ // Ref-counting reasons, see https://gitlab.freedesktop.org/mesa/drm/-/merge_requests/110
+ int Aquamarine::CBackend::reopenDRMNode(int drmFD, bool allowRenderNode) {
++    // A supervised session usually drives a lease: a lessee may not lease further, and it cannot
++    // authenticate a new file either (the magic belongs to the top-level master). Neither is
++    // needed: dumb buffers and PRIME work unauthenticated since Linux 5.2.
++    const bool SUPERVISED = session && session->supervised();
+ 
+-    if (drmIsMaster(drmFD)) {
++    if (!SUPERVISED && drmIsMaster(drmFD)) {
+         // Only recent kernels support empty leases
+         uint32_t lesseeID = 0;
+         int      leaseFD  = drmModeCreateLease(drmFD, nullptr, 0, O_CLOEXEC, &lesseeID);
+@@ -368,7 +372,7 @@ int Aquamarine::CBackend::reopenDRMNode(int drmFD, bool allowRenderNode) {
+     free(name);
+ 
+     // We need to authenticate if we are using a DRM primary node and are the master
+-    if (drmIsMaster(drmFD) && drmGetNodeTypeFromFd(newFD) == DRM_NODE_PRIMARY) {
++    if (!SUPERVISED && drmIsMaster(drmFD) && drmGetNodeTypeFromFd(newFD) == DRM_NODE_PRIMARY) {
+         drm_magic_t magic;
+         if (int ret = drmGetMagic(newFD, &magic); ret < 0) {
+             log(AQ_LOG_ERROR, std::format("reopenDRMNode: drmGetMagic failed: {}", strerror(-ret)));

@@ -1,0 +1,38 @@
+From 4a58a428699f1072649fdd8adef0c9037775ab79 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:46:37 +0100
+Subject: [PATCH 2/5] core: run on supervised aquamarine sessions
+
+When AQ_SUPERVISOR_FD is set, aquamarine gets its devices from a supervisor
+(usually a DRM lease). The DRM backend is then mandatory, with no nested
+Wayland fallback.
+---
+ src/Compositor.cpp | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/Compositor.cpp b/src/Compositor.cpp
+index 63a5d77..e2258f8 100644
+--- a/src/Compositor.cpp
++++ b/src/Compositor.cpp
+@@ -318,12 +318,16 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_HEADLESS;
+     option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
+     implementations.emplace_back(option);
++    // a supervised session (aquamarine's AQ_SUPERVISOR_FD) runs on the DRM device it is handed, or not at all
++    const bool SUPERVISED     = getenv("AQ_SUPERVISOR_FD");
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_DRM;
+-    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
+-    implementations.emplace_back(option);
+-    option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
+-    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
++    option.backendRequestMode = SUPERVISED ? Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY : Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
+     implementations.emplace_back(option);
++    if (!SUPERVISED) {
++        option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
++        option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
++        implementations.emplace_back(option);
++    }
+ 
+     m_aqBackend = CBackend::create(implementations, options);
+ 

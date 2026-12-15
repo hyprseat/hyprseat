@@ -1,0 +1,335 @@
+From 097332adb5259a873bbec00a815e087a7e4ea588 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:39:02 +0100
+Subject: [PATCH 2/5] drm: survive replacement of the KMS file of a device
+
+Lets a session swap the open file behind a DRM device, e.g. when a lease is
+revoked and later granted again, without tearing down the backend: the fd
+number the compositor and its renderer know stays the same.
+
+- Two new session device change events: REVOKED removes every output, drops
+  CRTCs/planes and the commit thread, and takes the KMS fd out of the poll
+  set; REPLACED (fd now refers to a new open file) redoes client caps,
+  resources and the dumb allocator, then rescans outputs.
+- Framebuffers and the dumb allocator keep a reference to the file they were
+  created on (kmsFile) and release their objects there. Mode object IDs are
+  global and recycled, so releasing a stale FB id on the new file could
+  destroy an unrelated framebuffer. Stale FB attachments are reimported.
+- No KMS disable commit on a revoked file.
+---
+ include/aquamarine/allocator/DRMDumb.hpp |  6 ++
+ include/aquamarine/backend/DRM.hpp       | 13 ++++
+ include/aquamarine/backend/Session.hpp   |  2 +
+ src/allocator/DRMDumb.cpp                | 11 +++
+ src/backend/drm/DRM.cpp                  | 95 +++++++++++++++++++++---
+ 5 files changed, 116 insertions(+), 11 deletions(-)
+
+diff --git a/include/aquamarine/allocator/DRMDumb.hpp b/include/aquamarine/allocator/DRMDumb.hpp
+index a5eca2c..b650541 100644
+--- a/include/aquamarine/allocator/DRMDumb.hpp
++++ b/include/aquamarine/allocator/DRMDumb.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <hyprutils/os/FileDescriptor.hpp>
++
+ #include "Allocator.hpp"
+ 
+ namespace Aquamarine {
+@@ -43,6 +45,9 @@ namespace Aquamarine {
+       public:
+         ~CDRMDumbAllocator();
+         static Hyprutils::Memory::CSharedPointer<CDRMDumbAllocator> create(int drmfd_, Hyprutils::Memory::CWeakPointer<CBackend> backend_);
++        // same, but the allocator keeps the file alive for as long as it exists
++        static Hyprutils::Memory::CSharedPointer<CDRMDumbAllocator> create(Hyprutils::Memory::CSharedPointer<Hyprutils::OS::CFileDescriptor> file_,
++                                                                           Hyprutils::Memory::CWeakPointer<CBackend>                         backend_);
+ 
+         virtual Hyprutils::Memory::CSharedPointer<IBuffer>          acquire(const SAllocatorBufferParams& params, Hyprutils::Memory::CSharedPointer<CSwapchain> swapchain_);
+         virtual Hyprutils::Memory::CSharedPointer<CBackend>         getBackend();
+@@ -61,6 +66,7 @@ namespace Aquamarine {
+         Hyprutils::Memory::CWeakPointer<CBackend>                    backend;
+ 
+         int                                                          drmfd = -1;
++        Hyprutils::Memory::CSharedPointer<Hyprutils::OS::CFileDescriptor> file;
+ 
+         friend class CDRMDumbBuffer;
+         friend class CDRMRenderer;
+diff --git a/include/aquamarine/backend/DRM.hpp b/include/aquamarine/backend/DRM.hpp
+index 25e27da..7bbb4ba 100644
+--- a/include/aquamarine/backend/DRM.hpp
++++ b/include/aquamarine/backend/DRM.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <hyprutils/os/FileDescriptor.hpp>
++
+ #include "./Backend.hpp"
+ #include "../allocator/Swapchain.hpp"
+ #include "../output/Output.hpp"
+@@ -95,6 +97,10 @@ namespace Aquamarine {
+         // true if the original buffer is gone and this has been released.
+         bool dead = false;
+ 
++        // the KMS file this FB was created on. A supervised session can swap the backend's
++        // file (lease revoked and re-granted); stale FBs must be released on their own file.
++        Hyprutils::Memory::CSharedPointer<Hyprutils::OS::CFileDescriptor> kmsFile;
++
+       private:
+         CDRMFB(Hyprutils::Memory::CSharedPointer<IBuffer> buffer_, Hyprutils::Memory::CWeakPointer<CDRMBackend> backend_);
+         uint32_t submitBuffer();
+@@ -548,6 +554,13 @@ namespace Aquamarine {
+         std::chrono::microseconds                                     commitLeadTime = std::chrono::microseconds{2000};
+ 
+         Hyprutils::Memory::CSharedPointer<CDRMDumbAllocator>          dumbAllocator;
++
++        // a private reference to the current KMS file (same open file description as gpu->fd).
++        // Objects that may outlive a device replacement hold it, so they clean up on the right file.
++        Hyprutils::Memory::CSharedPointer<Hyprutils::OS::CFileDescriptor> kmsFile;
++        bool                                                              kmsRevoked = false;
++        void                                                              onKMSRevoked();
++        void                                                              onKMSReplaced();
+         bool                                                          cpuCopyFallback  = false;
+ 
+         bool                                                          atomic = false;
+diff --git a/include/aquamarine/backend/Session.hpp b/include/aquamarine/backend/Session.hpp
+index 431c971..7f79233 100644
+--- a/include/aquamarine/backend/Session.hpp
++++ b/include/aquamarine/backend/Session.hpp
+@@ -39,6 +39,8 @@ namespace Aquamarine {
+         enum eChangeEventType : uint32_t {
+             AQ_SESSION_EVENT_CHANGE_HOTPLUG = 0,
+             AQ_SESSION_EVENT_CHANGE_LEASE,
++            AQ_SESSION_EVENT_CHANGE_REVOKED,  // supervised session: the device lost its KMS objects
++            AQ_SESSION_EVENT_CHANGE_REPLACED, // supervised session: fd now refers to a new open of the device
+         };
+ 
+         struct SChangeEvent {
+diff --git a/src/allocator/DRMDumb.cpp b/src/allocator/DRMDumb.cpp
+index 1a3f5fe..3f53fdf 100644
+--- a/src/allocator/DRMDumb.cpp
++++ b/src/allocator/DRMDumb.cpp
+@@ -138,6 +138,17 @@ SP<CDRMDumbAllocator> Aquamarine::CDRMDumbAllocator::create(int drmfd_, Hyprutil
+     return a;
+ }
+ 
++SP<CDRMDumbAllocator> Aquamarine::CDRMDumbAllocator::create(SP<Hyprutils::OS::CFileDescriptor> file_, Hyprutils::Memory::CWeakPointer<CBackend> backend_) {
++    if (!file_ || !file_->isValid())
++        return nullptr;
++
++    auto a = create(file_->get(), backend_);
++    if (a)
++        a->file = file_;
++
++    return a;
++}
++
+ SP<IBuffer> Aquamarine::CDRMDumbAllocator::acquire(const SAllocatorBufferParams& params, SP<CSwapchain> swapchain_) {
+     auto buf = SP<IBuffer>(new CDRMDumbBuffer(params, self, swapchain_));
+     if (!buf->good())
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 20772d3..893e995 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -285,7 +285,7 @@ SP<CDRMBackend> Aquamarine::CDRMBackend::fromGpu(std::string path, SP<CBackend>
+ 
+     drmBackend->grabFormats();
+ 
+-    drmBackend->dumbAllocator = CDRMDumbAllocator::create(gpu->fd, backend);
++    drmBackend->dumbAllocator = CDRMDumbAllocator::create(drmBackend->kmsFile, backend);
+ 
+     // so that session can handle udev change/remove events for this gpu
+     backend->session->sessionDevices.push_back(gpu);
+@@ -369,7 +369,7 @@ std::vector<SP<CDRMBackend>> Aquamarine::CDRMBackend::attempt(SP<CBackend> backe
+             newPrimary = drmBackend;
+         }
+ 
+-        drmBackend->dumbAllocator = CDRMDumbAllocator::create(gpu->fd, backend);
++        drmBackend->dumbAllocator = CDRMDumbAllocator::create(drmBackend->kmsFile, backend);
+ 
+         backends.emplace_back(drmBackend);
+ 
+@@ -1105,6 +1105,12 @@ bool Aquamarine::CDRMBackend::registerGPU(SP<CSessionDevice> gpu_, SP<CDRMBacken
+     gpu     = gpu_;
+     primary = primary_;
+ 
++    kmsFile = makeShared<Hyprutils::OS::CFileDescriptor>(fcntl(gpu->fd, F_DUPFD_CLOEXEC, 0));
++    if (!kmsFile->isValid()) {
++        backend->log(AQ_LOG_ERROR, std::format("drm: Failed to duplicate the KMS fd of {}", gpu->path));
++        return false;
++    }
++
+     auto driverFromName = [](const std::string_view name) {
+         if (name == "i915" || name == "xe")
+             return AQ_BACKEND_GPU_DRIVER_INTEL;
+@@ -1147,7 +1153,10 @@ bool Aquamarine::CDRMBackend::registerGPU(SP<CSessionDevice> gpu_, SP<CDRMBacken
+         } else if (E.type == CSessionDevice::AQ_SESSION_EVENT_CHANGE_LEASE) {
+             backend->log(AQ_LOG_DEBUG, std::format("drm: Got a lease event for {}", gpuName));
+             scanLeases();
+-        }
++        } else if (E.type == CSessionDevice::AQ_SESSION_EVENT_CHANGE_REVOKED)
++            onKMSRevoked();
++        else if (E.type == CSessionDevice::AQ_SESSION_EVENT_CHANGE_REPLACED)
++            onKMSReplaced();
+     });
+ 
+     listeners.gpuRemove = gpu->events.remove.listen([this] {
+@@ -1367,12 +1376,64 @@ void Aquamarine::CDRMBackend::scanLeases() {
+     drmFree(lessees);
+ }
+ 
++void Aquamarine::CDRMBackend::onKMSRevoked() {
++    if (kmsRevoked)
++        return;
++
++    backend->log(AQ_LOG_DEBUG, std::format("drm: KMS access to {} was revoked, removing its outputs", gpuName));
++
++    // outputs go first: disconnecting releases their framebuffers on the old file
++    kmsRevoked = true;
++    for (auto& conn : connectors) {
++        conn->disconnect();
++    }
++    connectors.clear();
++
++    stopCommitThread();
++    crtcs.clear();
++    planes.clear();
++    dumbAllocator.reset();
++
++    // objects still alive (buffers held by clients, cursors) keep their own reference to the old file
++    kmsFile.reset();
++
++    backend->events.pollFDsChanged.emit();
++}
++
++void Aquamarine::CDRMBackend::onKMSReplaced() {
++    backend->log(AQ_LOG_DEBUG, std::format("drm: KMS device of {} was replaced, rescanning", gpuName));
++
++    if (!kmsRevoked)
++        onKMSRevoked();
++
++    kmsFile = makeShared<Hyprutils::OS::CFileDescriptor>(fcntl(gpu->fd, F_DUPFD_CLOEXEC, 0));
++    if (!kmsFile->isValid()) {
++        backend->log(AQ_LOG_ERROR, std::format("drm: Failed to duplicate the new KMS fd of {}", gpuName));
++        return;
++    }
++
++    // client caps (atomic, universal planes) belong to the open file, so set them up again
++    if (!checkFeatures() || !initResources()) {
++        backend->log(AQ_LOG_ERROR, std::format("drm: Failed to set up the new KMS device of {}", gpuName));
++        return;
++    }
++
++    dumbAllocator = CDRMDumbAllocator::create(kmsFile, backend);
++    kmsRevoked    = false;
++
++    backend->events.pollFDsChanged.emit();
++
++    recheckOutputs();
++}
++
+ bool Aquamarine::CDRMBackend::start() {
+     return true;
+ }
+ 
+ std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>> Aquamarine::CDRMBackend::pollFDs() {
+-    std::vector<SP<SPollFD>> fds = {makeShared<SPollFD>(gpu->fd, [this]() { dispatchEvents(); })};
++    std::vector<SP<SPollFD>> fds;
++    if (!kmsRevoked)
++        fds.emplace_back(makeShared<SPollFD>(gpu->fd, [this]() { dispatchEvents(); }));
+     if (commitThread)
+         fds.emplace_back(makeShared<SPollFD>(commitThread->completionFD(), [this]() { dispatchCommitResults(); }));
+     return fds;
+@@ -2145,7 +2206,7 @@ void Aquamarine::SDRMConnector::disconnect() {
+ 
+     // normal output commits reject disconnected connectors, so disable KMS
+     // directly before releasing the output and its framebuffer references.
+-    if (crtc && backend->backend->session && backend->backend->session->active && output->enabledState) {
++    if (crtc && backend->backend->session && backend->backend->session->active && output->enabledState && !backend->kmsRevoked) {
+         const auto QUEUE_KEY = crtc->id;
+         if (backend->pauseCommitQueue(QUEUE_KEY)) {
+             CScopeGuard             resume([this, QUEUE_KEY] { backend->resumeCommitQueue(QUEUE_KEY); });
+@@ -3339,9 +3400,19 @@ SP<CDRMFB> Aquamarine::CDRMFB::create(SP<IBuffer> buffer_, Hyprutils::Memory::CW
+     if (isNew)
+         *isNew = true;
+ 
++    if (!backend_ || !backend_->kmsFile)
++        return nullptr; // KMS access revoked
++
+     if (auto at = buffer_->attachments.get<CDRMBufferAttachment>()) {
+         fb = at->fb;
+         TRACE(backend_->log(AQ_LOG_TRACE, std::format("drm: CDRMFB: buffer has drmfb attachment with fb {:x}", (uintptr_t)fb.get())));
++
++        // imported on a KMS file the backend no longer uses (device replaced): import again
++        if (fb && fb->backend == backend_ && fb->kmsFile != backend_->kmsFile) {
++            buffer_->attachments.removeByType<CDRMBufferAttachment>();
++            buffer_->attachments.removeByType<CDRMBufferUnimportable>();
++            fb.reset();
++        }
+     }
+ 
+     if (fb) {
+@@ -3361,6 +3432,7 @@ SP<CDRMFB> Aquamarine::CDRMFB::create(SP<IBuffer> buffer_, Hyprutils::Memory::CW
+ }
+ 
+ Aquamarine::CDRMFB::CDRMFB(SP<IBuffer> buffer_, Hyprutils::Memory::CWeakPointer<CDRMBackend> backend_) : buffer(buffer_), backend(backend_) {
++    kmsFile = backend->kmsFile;
+     import();
+ }
+ 
+@@ -3378,7 +3450,7 @@ void Aquamarine::CDRMFB::import() {
+ 
+     // TODO: check format
+     for (int i = 0; i < attrs.planes; ++i) {
+-        int ret = drmPrimeFDToHandle(backend->gpu->fd, attrs.fds.at(i), &boHandles[i]);
++        int ret = drmPrimeFDToHandle(kmsFile->get(), attrs.fds.at(i), &boHandles[i]);
+         if (ret) {
+             backend->backend->log(AQ_LOG_ERROR, "drm: drmPrimeFDToHandle failed");
+             drop();
+@@ -3414,6 +3486,7 @@ void Aquamarine::CDRMFB::reimport() {
+     dropped       = false;
+     handlesClosed = false;
+     boHandles     = {0, 0, 0, 0};
++    kmsFile       = backend->kmsFile;
+ 
+     import();
+ }
+@@ -3444,7 +3517,7 @@ void Aquamarine::CDRMFB::closeHandles() {
+         if (exists)
+             continue;
+ 
+-        if (drmCloseBufferHandle(backend->gpu->fd, boHandles.at(i)))
++        if (drmCloseBufferHandle(kmsFile->get(), boHandles.at(i)))
+             backend->backend->log(AQ_LOG_ERROR, "drm: drmCloseBufferHandle failed");
+     }
+ 
+@@ -3464,9 +3537,9 @@ void Aquamarine::CDRMFB::drop() {
+ 
+     TRACE(backend->backend->log(AQ_LOG_TRACE, std::format("drm: dropping buffer {}", id)));
+ 
+-    int ret = drmModeCloseFB(backend->gpu->fd, id);
++    int ret = drmModeCloseFB(kmsFile->get(), id);
+     if (ret == -EINVAL)
+-        ret = drmModeRmFB(backend->gpu->fd, id);
++        ret = drmModeRmFB(kmsFile->get(), id);
+ 
+     if (ret)
+         backend->backend->log(AQ_LOG_ERROR, std::format("drm: Failed to close a buffer: {}", strerror(-ret)));
+@@ -3488,7 +3561,7 @@ uint32_t Aquamarine::CDRMFB::submitBuffer() {
+         TRACE(backend->backend->log(AQ_LOG_TRACE,
+                                     std::format("drm: Using drmModeAddFB2WithModifiers to import buffer into KMS: Size {} with format {} and mod 0x{:x} : {}", attrs.size,
+                                                 fourccToName(attrs.format), attrs.modifier, drmModifierToName(attrs.modifier))));
+-        if (drmModeAddFB2WithModifiers(backend->gpu->fd, attrs.size.x, attrs.size.y, attrs.format, boHandles.data(), attrs.strides.data(), attrs.offsets.data(), mods.data(),
++        if (drmModeAddFB2WithModifiers(kmsFile->get(), attrs.size.x, attrs.size.y, attrs.format, boHandles.data(), attrs.strides.data(), attrs.offsets.data(), mods.data(),
+                                        &newID, DRM_MODE_FB_MODIFIERS)) {
+             backend->backend->log(AQ_LOG_ERROR, "drm: Failed to submit a buffer with drmModeAddFB2WithModifiers");
+             return 0;
+@@ -3503,7 +3576,7 @@ uint32_t Aquamarine::CDRMFB::submitBuffer() {
+                                     std::format("drm: Using drmModeAddFB2 to import buffer into KMS: Size {} with format {} and mod 0x{:x} : {}", attrs.size,
+                                                 fourccToName(attrs.format), attrs.modifier, drmModifierToName(attrs.modifier))));
+ 
+-        if (drmModeAddFB2(backend->gpu->fd, attrs.size.x, attrs.size.y, attrs.format, boHandles.data(), attrs.strides.data(), attrs.offsets.data(), &newID, 0)) {
++        if (drmModeAddFB2(kmsFile->get(), attrs.size.x, attrs.size.y, attrs.format, boHandles.data(), attrs.strides.data(), attrs.offsets.data(), &newID, 0)) {
+             backend->backend->log(AQ_LOG_ERROR, "drm: Failed to submit a buffer with drmModeAddFB2");
+             return 0;
+         }

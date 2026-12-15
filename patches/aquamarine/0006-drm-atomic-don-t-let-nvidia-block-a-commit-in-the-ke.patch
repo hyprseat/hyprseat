@@ -1,0 +1,92 @@
+From b12ae8b12b24c82b098030c80a4d2fb1e774a699 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 17:43:29 +0100
+Subject: [PATCH] drm/atomic: don't let nvidia block a commit in the kernel
+
+nvidia-drm makes a blocking commit wait until every flip queued on its crtcs
+has signalled, and the flip event it waits for can be held back for as long
+as it waits. A disable or modeset then stalls the compositor for the driver's
+3 s timeout, logged as "Flip event timeout on head N" (followed by a WARNING
+in __nv_drm_handle_flip_event when the event shows up late).
+
+On an RTX laptop, disabling an HDMI output that keeps redrawing stalled 8 and
+14 times in 30; traced, every stalled commit was the disable, issued a couple
+of milliseconds after the previous flip landed, and its event arrived 0.2 ms
+after the driver gave up waiting.
+
+Submit blocking commits as nonblocking on nvidia and wait out EBUSY here,
+falling back to a blocking commit after 300 ms. With that: 0 stalls in 60.
+AQ_NO_NVIDIA_UNBLOCK=1 restores the old behaviour.
+---
+ include/aquamarine/backend/drm/Atomic.hpp |  1 +
+ src/backend/drm/impl/Atomic.cpp           | 30 ++++++++++++++++++++++-
+ 2 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/include/aquamarine/backend/drm/Atomic.hpp b/include/aquamarine/backend/drm/Atomic.hpp
+index 735f95d..c87f30d 100644
+--- a/include/aquamarine/backend/drm/Atomic.hpp
++++ b/include/aquamarine/backend/drm/Atomic.hpp
+@@ -53,6 +53,7 @@ namespace Aquamarine {
+         bool         failed = false;
+ 
+       private:
++        int                                              submit(uint32_t flags, uintptr_t flipID);
+         void                                             destroyBlob(uint32_t id);
+         void                                             commitBlob(uint32_t* current, uint32_t next);
+         void                                             rollbackBlob(uint32_t* current, uint32_t next);
+diff --git a/src/backend/drm/impl/Atomic.cpp b/src/backend/drm/impl/Atomic.cpp
+index 350dd95..8523b7d 100644
+--- a/src/backend/drm/impl/Atomic.cpp
++++ b/src/backend/drm/impl/Atomic.cpp
+@@ -8,6 +8,8 @@
+ #include <sys/mman.h>
+ #include <sstream>
+ #include <optional>
++#include <chrono>
++#include <thread>
+ #include "Shared.hpp"
+ #include "aquamarine/output/Output.hpp"
+ 
+@@ -336,6 +338,32 @@ void Aquamarine::CDRMAtomicRequest::addConnectorCursor(Hyprutils::Memory::CShare
+         planeProps(connector->crtc->cursor, nullptr, 0, {});
+ }
+ 
++int Aquamarine::CDRMAtomicRequest::submit(uint32_t flags, uintptr_t flipID) {
++    // nvidia-drm makes a blocking commit wait, in the kernel, until every flip queued on its crtcs has
++    // signalled, and the event it waits for can be held back for as long as it waits: a disable or
++    // modeset then stalls the caller for the driver's 3 s timeout ("Flip event timeout"). Submit such
++    // commits without blocking instead, and wait out busy crtcs here.
++    static const bool NO_UNBLOCK = envEnabled("AQ_NO_NVIDIA_UNBLOCK");
++    if ((flags & (DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_ATOMIC_TEST_ONLY)) || backend->gpuDriver() != AQ_BACKEND_GPU_DRIVER_NVIDIA || NO_UNBLOCK)
++        return drmModeAtomicCommit(backend->gpu->fd, req, flags, rc<void*>(flipID));
++
++    using namespace std::chrono;
++    const auto DEADLINE = steady_clock::now() + 300ms;
++    while (true) {
++        const int RET = drmModeAtomicCommit(backend->gpu->fd, req, flags | DRM_MODE_ATOMIC_NONBLOCK, rc<void*>(flipID));
++        const int ERR = RET == -1 ? errno : -RET;
++        if (RET == 0 || ERR != EBUSY)
++            return RET;
++
++        if (steady_clock::now() >= DEADLINE) {
++            backend->log(AQ_LOG_DEBUG, "atomic drm request: crtc still busy, committing blocking");
++            return drmModeAtomicCommit(backend->gpu->fd, req, flags, rc<void*>(flipID));
++        }
++
++        std::this_thread::sleep_for(1ms);
++    }
++}
++
+ bool Aquamarine::CDRMAtomicRequest::commit(uint32_t flagssss) {
+     static auto flagsToStr = [](uint32_t flags) {
+         std::ostringstream result;
+@@ -363,7 +391,7 @@ bool Aquamarine::CDRMAtomicRequest::commit(uint32_t flagssss) {
+     const bool WANTSFLIP = conn && conn->crtc && (flagssss & DRM_MODE_PAGE_FLIP_EVENT) && !(flagssss & DRM_MODE_ATOMIC_TEST_ONLY);
+     const auto FLIPID    = WANTSFLIP ? conn->crtc->armPageFlip(conn, flagssss & DRM_MODE_PAGE_FLIP_ASYNC) : uintptr_t{0};
+ 
+-    if (auto ret = drmModeAtomicCommit(backend->gpu->fd, req, flagssss, rc<void*>(FLIPID)); ret) {
++    if (auto ret = submit(flagssss, FLIPID); ret) {
+         backend->log((flagssss & DRM_MODE_ATOMIC_TEST_ONLY) ? AQ_LOG_DEBUG : AQ_LOG_ERROR,
+                      std::format("atomic drm request: failed to commit: {}, flags: {}", strerror(ret == -1 ? errno : -ret), flagsToStr(flagssss)));
+ 

@@ -1,0 +1,108 @@
+From 19701d01539ec073286ed86c53ea382563021396 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 18:12:25 +0100
+Subject: [PATCH] output: keep the cursor on its monitor when monitors come and
+ go
+
+When an output went away, the cursor was warped to the middle of another
+monitor even if it was not on the one leaving. And when the layout moved a
+monitor (an output coming back in front of it, with position auto), the
+cursor kept its global position and ended up on a different monitor.
+
+Warp the cursor in onDisconnect only if it was on the leaving output, and
+make arrange() move the cursor along with the monitor it is on. A returning
+output still has its old position until it is arranged, which may overlap
+the monitor the cursor is on: the monitor the cursor was on after the last
+arrange wins.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/output/Monitor.cpp                |  8 +++++---
+ src/state/MonitorLayoutController.cpp | 22 ++++++++++++++++++++++
+ src/state/MonitorLayoutController.hpp |  3 ++-
+ 3 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index f513caf..2b7baf9 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -428,7 +428,8 @@ void CMonitor::onDisconnect(bool destroy) {
+         g_pHyprRenderer->glBackend()->destroyMonitorResources(m_self);
+ 
+     // Cleanup everything. Move windows back, snap cursor, shit.
+-    PHLMONITOR BACKUPMON = nullptr;
++    const bool CURSORHERE = logicalBox().containsPoint(Pointer::mgr()->position());
++    PHLMONITOR BACKUPMON  = nullptr;
+     for (auto const& m : State::monitorState()->monitors()) {
+         if (m.get() != this) {
+             BACKUPMON = m;
+@@ -475,8 +476,9 @@ void CMonitor::onDisconnect(bool destroy) {
+     State::Workspace::monitorDisconnected(m_self.lock());
+ 
+     if (BACKUPMON) {
+-        // snap cursor
+-        Pointer::pointerController()->warpTo(BACKUPMON->m_position + BACKUPMON->m_transformedSize / 2.F, true);
++        // snap the cursor if it was here: one on another monitor stays where it is
++        if (CURSORHERE)
++            Pointer::pointerController()->warpTo(BACKUPMON->m_position + BACKUPMON->m_transformedSize / 2.F, true);
+     } else {
+         Desktop::focusState()->surface().reset();
+         Desktop::focusState()->window().reset();
+diff --git a/src/state/MonitorLayoutController.cpp b/src/state/MonitorLayoutController.cpp
+index 622f644..661288b 100644
+--- a/src/state/MonitorLayoutController.cpp
++++ b/src/state/MonitorLayoutController.cpp
+@@ -11,6 +11,7 @@
+ #include "../managers/eventLoop/EventLoopManager.hpp"
+ #include "../notification/NotificationOverlay.hpp"
+ #include "../output/Monitor.hpp"
++#include "../pointer/PointerManager.hpp"
+ #include "../protocols/XDGOutput.hpp"
+ #include "../render/Renderer.hpp"
+ #include "../xwayland/XWayland.hpp"
+@@ -68,9 +69,30 @@ void CMonitorLayoutController::arrange() const {
+         arrangeableMonitors.push_back(arrangeable);
+     }
+ 
++    // the cursor stays on the monitor it is on: when the layout moves that monitor, it moves along. A monitor
++    // coming back still has its old position until it is arranged, possibly the one another monitor took in
++    // the meantime: the cursor is on the monitor it was on last time, if that one still contains it.
++    const auto CURSOR   = Pointer::mgr()->position();
++    const auto CONTAINS = [&](const PHLMONITOR& m) { return m && m->m_enabled && m->logicalBox().containsPoint(CURSOR); };
++    PHLMONITOR cursorMonitor = m_cursorMonitor.lock();
++    if (!CONTAINS(cursorMonitor)) {
++        cursorMonitor.reset();
++        for (const auto& m : State::monitorState()->monitors()) {
++            if (CONTAINS(m)) {
++                cursorMonitor = m;
++                break;
++            }
++        }
++    }
++    const auto CURSORMONPOS = cursorMonitor ? cursorMonitor->m_position : Vector2D{};
++
+     LOG(Log::DEBUG, "arrangeMonitors: {} to arrange", arrangeableMonitors.size());
+     State::monitorPositionController()->arrange(arrangeableMonitors, *PXWLFORCESCALEZERO);
+ 
++    if (cursorMonitor && cursorMonitor->m_position != CURSORMONPOS)
++        Pointer::mgr()->warpTo(CURSOR + cursorMonitor->m_position - CURSORMONPOS);
++    m_cursorMonitor = cursorMonitor;
++
+     for (const auto& m : State::monitorState()->monitors()) {
+         g_pHyprRenderer->arrangeLayersForMonitor(m->m_id);
+     }
+diff --git a/src/state/MonitorLayoutController.hpp b/src/state/MonitorLayoutController.hpp
+index fa819bb..895c433 100644
+--- a/src/state/MonitorLayoutController.hpp
++++ b/src/state/MonitorLayoutController.hpp
+@@ -18,7 +18,8 @@ namespace State {
+         bool                isVRRActiveOnAnyMonitor() const;
+ 
+       private:
+-        bool m_scheduled = false;
++        bool                  m_scheduled = false;
++        mutable PHLMONITORREF m_cursorMonitor; // the monitor the cursor was on after the last arrange
+     };
+ 
+     UP<CMonitorLayoutController>& monitorLayoutController();

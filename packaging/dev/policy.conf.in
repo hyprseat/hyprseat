@@ -1,0 +1,13 @@
+# Hyprseat policy (development install). Root's and not writable by anyone else, or hyprseatd
+# refuses it. Edit it with `hyprseat policy add|remove <role> <name>` (admins): the daemon checks
+# and rewrites this file. See docs/design/hyprseatd.md, "Policy".
+
+# manages seats: lends outputs and USB devices, edits the policy, may suspend/power off (one line each)
+admin = @ADMIN@
+# may log in on a seat (one line each; never root, never an admin)
+#user = bob
+# the account seats' login screens run as (a system account: no password, no groups, no other
+# role); without it a seat starts only with a user named on the command line
+#greeter = hyprseat-greeter
+# ports allowed although the firmware does not report them removable (never fixed ones)
+#allow-port = 5-1

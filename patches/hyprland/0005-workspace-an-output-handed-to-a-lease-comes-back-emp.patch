@@ -1,0 +1,124 @@
+From 7ff1bab39a7ee04bc818e8c9164997ccee8ea4ae Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:47:22 +0100
+Subject: [PATCH 5/5] workspace: an output handed to a lease comes back empty
+
+When a leasable monitor rule takes an output off the desktop, its workspaces
+move to another monitor as on any disconnect, but are no longer recorded to
+return: the output may stay with its lessee for hours, and its windows coming
+back would pull them away from where the user has been working since. The
+output comes back with a new workspace instead. Workspace rules that bind a
+default workspace to the output still apply.
+---
+ src/state/workspace/LifecyclePolicy.cpp       |  9 +++-
+ src/state/workspace/LifecyclePolicy.hpp       |  2 +
+ .../workspace/LifecyclePolicyAdapter.cpp      |  1 +
+ tests/state/WorkspaceLifecyclePolicy.cpp      | 42 +++++++++++++++++++
+ 4 files changed, 52 insertions(+), 2 deletions(-)
+
+diff --git a/src/state/workspace/LifecyclePolicy.cpp b/src/state/workspace/LifecyclePolicy.cpp
+index bac3cbf..3929546 100644
+--- a/src/state/workspace/LifecyclePolicy.cpp
++++ b/src/state/workspace/LifecyclePolicy.cpp
+@@ -96,7 +96,12 @@ void CMonitorLifecyclePolicy::monitorDisconnected(const SMonitorSnapshot& monito
+     if (monitor.address.empty())
+         return;
+ 
+-    if (monitor.activeWorkspace && !monitor.activeWorkspace->address.empty())
++    if (monitor.handedOver) {
++        // the user keeps working without this output, likely for long: when it comes back it starts
++        // empty instead of pulling workspaces away from where they have been since
++        m_rememberedActiveWorkspaces.erase(monitor.address);
++        std::erase_if(m_returnMonitors, [&monitor](const auto& entry) { return entry.second == monitor.address; });
++    } else if (monitor.activeWorkspace && !monitor.activeWorkspace->address.empty())
+         m_rememberedActiveWorkspaces.insert_or_assign(monitor.address, *monitor.activeWorkspace);
+ 
+     const auto MONITORS   = context.monitors();
+@@ -111,7 +116,7 @@ void CMonitorLifecyclePolicy::monitorDisconnected(const SMonitorSnapshot& monito
+             continue;
+ 
+         const auto RETURN = std::ranges::find_if(m_returnMonitors, [&workspace](const auto& entry) { return entry.first == workspace.identity; });
+-        if (ON_DISCONNECTING_MONITOR && !monitor.fallback && RETURN == m_returnMonitors.end())
++        if (ON_DISCONNECTING_MONITOR && !monitor.fallback && !monitor.handedOver && RETURN == m_returnMonitors.end())
+             m_returnMonitors.emplace_back(workspace.identity, monitor.address);
+ 
+         if (BACKUP != MONITORS.end())
+diff --git a/src/state/workspace/LifecyclePolicy.hpp b/src/state/workspace/LifecyclePolicy.hpp
+index fda079d..d68185e 100644
+--- a/src/state/workspace/LifecyclePolicy.hpp
++++ b/src/state/workspace/LifecyclePolicy.hpp
+@@ -22,6 +22,8 @@ namespace State::Workspace {
+         std::string                       address;
+         std::optional<SWorkspaceIdentity> activeWorkspace;
+         bool                              fallback = false;
++        // disabled to be handed to a DRM lease: its workspaces move away for good, nothing comes back
++        bool                              handedOver = false;
+     };
+ 
+     struct SWorkspaceSnapshot {
+diff --git a/src/state/workspace/LifecyclePolicyAdapter.cpp b/src/state/workspace/LifecyclePolicyAdapter.cpp
+index ef0aecb..e991c49 100644
+--- a/src/state/workspace/LifecyclePolicyAdapter.cpp
++++ b/src/state/workspace/LifecyclePolicyAdapter.cpp
+@@ -40,6 +40,7 @@ static SMonitorSnapshot monitorSnapshot(const PHLMONITOR& monitor) {
+         .address         = monitor->m_name,
+         .activeWorkspace = monitor->m_activeWorkspace ? std::optional{workspaceIdentity(monitor->m_activeWorkspace)} : std::nullopt,
+         .fallback        = monitor->m_isUnsafeFallback,
++        .handedOver      = monitor->m_activeMonitorRule.m_leasable,
+     };
+ }
+ 
+diff --git a/tests/state/WorkspaceLifecyclePolicy.cpp b/tests/state/WorkspaceLifecyclePolicy.cpp
+index d51cda1..11215b0 100644
+--- a/tests/state/WorkspaceLifecyclePolicy.cpp
++++ b/tests/state/WorkspaceLifecyclePolicy.cpp
+@@ -208,6 +208,48 @@ TEST(WorkspaceLifecyclePolicy, disconnectRemembersActiveAddressAndReconnectResto
+               }));
+ }
+ 
++TEST(WorkspaceLifecyclePolicy, handedOverMonitorComesBackEmpty) {
++    CMonitorLifecyclePolicy policy;
++    CFakePolicyContext      context;
++    context.m_monitors = {
++        monitor("monitor:left", "workspace:left"),
++        monitor("monitor:right", "workspace:right"),
++    };
++    context.m_workspaces = {
++        workspace("workspace:left", "monitor:left"),
++        workspace("workspace:right", "monitor:right"),
++    };
++    context.m_defaultCandidates["monitor:left"] = {{identity("workspace:new"), std::nullopt}};
++
++    // an earlier, ordinary disconnect left a way back to monitor:left; handing it over forgets it
++    policy.monitorDisconnected(context.m_monitors.front(), context);
++    context.removeMonitor("monitor:left");
++    context.m_monitors.emplace_back(monitor("monitor:left"));
++    policy.monitorConnected(context.m_monitors.back(), context);
++    ASSERT_EQ(context.workspace(identity("workspace:left")).monitorAddress, "monitor:left");
++    context.m_monitors.back().activeWorkspace = identity("workspace:left");
++
++    auto handedOver       = context.m_monitors.back();
++    handedOver.handedOver = true;
++    policy.monitorDisconnected(handedOver, context);
++
++    EXPECT_FALSE(policy.rememberedActiveWorkspace("monitor:left").has_value());
++    EXPECT_FALSE(policy.returnMonitorAddress(identity("workspace:left")).has_value());
++    EXPECT_EQ(context.workspace(identity("workspace:left")).monitorAddress, "monitor:right");
++
++    context.removeMonitor("monitor:left");
++    context.m_monitors.emplace_back(monitor("monitor:left"));
++    context.m_actions.clear();
++    policy.monitorConnected(context.m_monitors.back(), context);
++
++    EXPECT_EQ(context.workspace(identity("workspace:left")).monitorAddress, "monitor:right");
++    EXPECT_EQ(context.m_actions,
++              (std::vector<SRecordedAction>{
++                  {SRecordedAction::eType::CREATE, "workspace:new", "monitor:left"},
++                  {SRecordedAction::eType::ACTIVATE, "workspace:new", "monitor:left"},
++              }));
++}
++
+ TEST(WorkspaceLifecyclePolicy, reconnectToleratesWorkspaceDestructionDuringMove) {
+     CMonitorLifecyclePolicy policy;
+     CFakePolicyContext      context;

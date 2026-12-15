@@ -1,0 +1,434 @@
+From 2faca9f5a7846ca18939743884107e00dd6aa940 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:46:37 +0100
+Subject: [PATCH 1/5] drm-lease: offer desktop outputs through a leasable
+ monitor rule
+
+wp_drm_lease_v1 only offered non-desktop (VR) outputs. A monitor rule can
+now reserve an ordinary output for leasing:
+
+    hl.monitor({ output = "HDMI-A-1", leasable = true })
+
+- A leasable output is not part of the desktop (like disabled) and is
+  offered to lease clients. Making it a desktop output again (rule change,
+  or a wlr-output-management client enabling it) withdraws the offer and
+  revokes an active lease, so the compositor always gets the output back.
+- Leasing a desktop output needs the new drm-lease permission
+  (hl.permission(..., "drm-lease", ...)) under enforce_permissions.
+  Non-desktop outputs keep working as before.
+- Withdrawn connectors can no longer be leased.
+---
+ .../lua/bindings/LuaBindingsConfigRules.cpp   |  7 +++
+ src/config/shared/monitor/MonitorRule.cpp     |  6 ++-
+ src/config/shared/monitor/MonitorRule.hpp     |  5 ++
+ .../shared/monitor/MonitorRuleManager.cpp     |  6 ++-
+ src/i18n/Engine.cpp                           |  2 +
+ src/i18n/Engine.hpp                           |  1 +
+ .../permissions/DynamicPermissionManager.cpp  |  2 +
+ .../permissions/DynamicPermissionManager.hpp  |  1 +
+ src/output/Monitor.cpp                        | 41 ++++++++++++++--
+ src/output/Monitor.hpp                        |  2 +
+ src/protocols/DRMLease.cpp                    | 49 ++++++++++++++++++-
+ src/protocols/DRMLease.hpp                    |  3 ++
+ tests/config/MonitorParser.cpp                | 22 +++++++++
+ 13 files changed, 137 insertions(+), 10 deletions(-)
+
+diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+index 25b1c04..234ffb5 100644
+--- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
++++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+@@ -100,6 +100,11 @@ namespace {
+              p.rule().m_disabled = *sc<const Config::BOOL*>(v->data());
+              return true;
+          }},
++        {"leasable", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); },
++         [](ILuaConfigValue* v, CMonitorRuleParser& p) {
++             p.rule().m_leasable = *sc<const Config::BOOL*>(v->data());
++             return true;
++         }},
+         {"transform", []() -> ILuaConfigValue* { return new CLuaConfigInt(0, 0, 7); },
+          [](ILuaConfigValue* v, CMonitorRuleParser& p) {
+              p.rule().m_transform = sc<wl_output_transform>(*sc<const Config::INTEGER*>(v->data()));
+@@ -612,6 +617,8 @@ static int hlPermission(lua_State* L) {
+         type = PERMISSION_TYPE_KEYBOARD;
+     else if (typeStr == "input-capture")
+         type = PERMISSION_TYPE_INPUT_CAPTURE;
++    else if (typeStr == "drm-lease")
++        type = PERMISSION_TYPE_DRM_LEASE;
+ 
+     if (modeStr == "ask")
+         mode = PERMISSION_RULE_ALLOW_MODE_ASK;
+diff --git a/src/config/shared/monitor/MonitorRule.cpp b/src/config/shared/monitor/MonitorRule.cpp
+index cbc7da6..a349d04 100644
+--- a/src/config/shared/monitor/MonitorRule.cpp
++++ b/src/config/shared/monitor/MonitorRule.cpp
+@@ -4,6 +4,10 @@
+ 
+ using namespace Config;
+ 
++bool CMonitorRule::disablesDesktop() const {
++    return m_disabled || m_leasable;
++}
++
+ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) const {
+     // hard props
+     const auto SAME_RES          = m_resolution == other.m_resolution;
+@@ -11,7 +15,7 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
+     const auto SAME_SCALE        = m_scale == other.m_scale; // scale is hard due to checks
+     const auto SAME_BITNESS      = other.m_enable10bit == m_enable10bit;
+     const auto SAME_DRM_MODELINE = !std::memcmp(&m_drmMode, &other.m_drmMode, sizeof(m_drmMode));
+-    const auto SAME_ENABLED      = other.m_disabled == m_disabled;
++    const auto SAME_ENABLED      = other.m_disabled == m_disabled && other.m_leasable == m_leasable;
+ 
+     if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE)
+         return COMPARISON_NO_MATCH;
+diff --git a/src/config/shared/monitor/MonitorRule.hpp b/src/config/shared/monitor/MonitorRule.hpp
+index b5ebb48..0452ecc 100644
+--- a/src/config/shared/monitor/MonitorRule.hpp
++++ b/src/config/shared/monitor/MonitorRule.hpp
+@@ -38,6 +38,10 @@ namespace Config {
+ 
+         eMonitorRuleComparisonResult compare(const CMonitorRule& other) const;
+ 
++        // the output is not part of the desktop (disabled, or reserved for leasing)
++
++        bool                         disablesDesktop() const;
++
+         eAutoDirs                    m_autoDir       = DIR_AUTO_NONE;
+         std::string                  m_name          = "";
+         Vector2D                     m_resolution    = Vector2D();
+@@ -45,6 +49,7 @@ namespace Config {
+         float                        m_scale         = -1;
+         float                        m_refreshRate   = 60; // Hz
+         bool                         m_disabled      = false;
++        bool                         m_leasable      = false; // not used by the desktop: offered to wp_drm_lease_v1 clients
+         wl_output_transform          m_transform     = WL_OUTPUT_TRANSFORM_NORMAL;
+         std::string                  m_mirrorOf      = "";
+         bool                         m_enable10bit   = false;
+diff --git a/src/config/shared/monitor/MonitorRuleManager.cpp b/src/config/shared/monitor/MonitorRuleManager.cpp
+index 0cbe9fd..c48f346 100644
+--- a/src/config/shared/monitor/MonitorRuleManager.cpp
++++ b/src/config/shared/monitor/MonitorRuleManager.cpp
+@@ -51,6 +51,8 @@ CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
+ 
+         LOG(Log::DEBUG, " > overriding enabled: {} -> {}", !rule.m_disabled, !CONFIG->enabled);
+         rule.m_disabled = !CONFIG->enabled;
++        if (CONFIG->enabled)
++            rule.m_leasable = false;
+ 
+         if ((CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_MODE) || (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_CUSTOM_MODE)) {
+             LOG(Log::DEBUG, " > overriding mode: {:.0f}x{:.0f}@{:.2f}Hz -> {:.0f}x{:.0f}@{:.2f}Hz", rule.m_resolution.x, rule.m_resolution.y, rule.m_refreshRate,
+@@ -182,8 +184,8 @@ void CMonitorRuleManager::ensureMonitorStatus() {
+         if (!m->m_output)
+             continue;
+ 
+-        if (m->m_enabled == m->m_activeMonitorRule.m_disabled)
+-            m->m_activeMonitorRule.m_disabled ? m->onDisconnect() : m->onConnect(true);
++        if (m->m_enabled == m->m_activeMonitorRule.disablesDesktop())
++            m->m_activeMonitorRule.disablesDesktop() ? m->onDisconnect() : m->onConnect(true);
+     }
+ 
+     for (auto const& w : Desktop::windowState()->windows()) {
+diff --git a/src/i18n/Engine.cpp b/src/i18n/Engine.cpp
+index df925c6..c39c729 100644
+--- a/src/i18n/Engine.cpp
++++ b/src/i18n/Engine.cpp
+@@ -223,6 +223,8 @@ I18n::CI18nEngine::CI18nEngine() {
+     registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_KEYBOARD, "A new keyboard has been detected: <b>{keyboard}</b>.\n\nDo you want to allow it to operate?");
+     huEngine->registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_INPUT_CAPTURE,
+                             "An application <b>{app}</b> is trying to capture your inputs.\n\nDo you want to allow it to do so?");
++    registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_DRM_LEASE,
++                  "An application <b>{app}</b> is trying to take over a display, which will stop showing your desktop.\n\nDo you want to allow it to?");
+     registerEntry("en_US", TXT_KEY_PERMISSION_UNKNOWN_NAME, "(unknown)");
+     registerEntry("en_US", TXT_KEY_PERMISSION_TITLE, "Permission request");
+     registerEntry("en_US", TXT_KEY_PERMISSION_PERSISTENCE_HINT, "Hint: you can set persistent rules for these in the Hyprland config file.");
+diff --git a/src/i18n/Engine.hpp b/src/i18n/Engine.hpp
+index 46ed815..dee4e23 100644
+--- a/src/i18n/Engine.hpp
++++ b/src/i18n/Engine.hpp
+@@ -20,6 +20,7 @@ namespace I18n {
+         TXT_KEY_PERMISSION_REQUEST_PLUGIN,
+         TXT_KEY_PERMISSION_REQUEST_KEYBOARD,
+         TXT_KEY_PERMISSION_REQUEST_INPUT_CAPTURE,
++        TXT_KEY_PERMISSION_REQUEST_DRM_LEASE,
+         TXT_KEY_PERMISSION_UNKNOWN_NAME,
+         TXT_KEY_PERMISSION_TITLE,
+         TXT_KEY_PERMISSION_PERSISTENCE_HINT,
+diff --git a/src/managers/permissions/DynamicPermissionManager.cpp b/src/managers/permissions/DynamicPermissionManager.cpp
+index dbe6fd8..edc6dc9 100644
+--- a/src/managers/permissions/DynamicPermissionManager.cpp
++++ b/src/managers/permissions/DynamicPermissionManager.cpp
+@@ -56,6 +56,7 @@ static const char* permissionToString(eDynamicPermissionType type) {
+         case PERMISSION_TYPE_KEYBOARD: return "PERMISSION_TYPE_KEYBOARD";
+         case PERMISSION_TYPE_CURSOR_POS: return "PERMISSION_TYPE_CURSOR_POS";
+         case PERMISSION_TYPE_INPUT_CAPTURE: return "PERMISSION_TYPE_INPUT_CAPTURE";
++        case PERMISSION_TYPE_DRM_LEASE: return "PERMISSION_TYPE_DRM_LEASE";
+     }
+ 
+     return "error";
+@@ -259,6 +260,7 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
+         case PERMISSION_TYPE_KEYBOARD: description = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_REQUEST_KEYBOARD, {{"keyboard", binaryPath}}); break;
+         case PERMISSION_TYPE_UNKNOWN: description = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_REQUEST_UNKNOWN, {{"app", appName}}); break;
+         case PERMISSION_TYPE_INPUT_CAPTURE: description = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_REQUEST_INPUT_CAPTURE, {{"app", appName}}); break;
++        case PERMISSION_TYPE_DRM_LEASE: description = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_REQUEST_DRM_LEASE, {{"app", appName}}); break;
+     }
+ 
+     std::vector<std::string> options;
+diff --git a/src/managers/permissions/DynamicPermissionManager.hpp b/src/managers/permissions/DynamicPermissionManager.hpp
+index 7f7d79c..3b78809 100644
+--- a/src/managers/permissions/DynamicPermissionManager.hpp
++++ b/src/managers/permissions/DynamicPermissionManager.hpp
+@@ -20,6 +20,7 @@ enum eDynamicPermissionType : uint8_t {
+     PERMISSION_TYPE_KEYBOARD,
+     PERMISSION_TYPE_CURSOR_POS,
+     PERMISSION_TYPE_INPUT_CAPTURE,
++    PERMISSION_TYPE_DRM_LEASE,
+ };
+ 
+ enum eDynamicPermissionRuleSource : uint8_t {
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 7775fca..f513caf 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -278,7 +278,7 @@ void CMonitor::onConnect(bool noRule) {
+     // get monitor rule that matches
+     auto monitorRule = Config::monitorRuleMgr()->get(m_self.lock());
+ 
+-    if (m_enabled && !monitorRule.m_disabled) {
++    if (m_enabled && !monitorRule.disablesDesktop()) {
+         auto cpy = monitorRule;
+         applyMonitorRule(std::move(cpy));
+ 
+@@ -289,17 +289,20 @@ void CMonitor::onConnect(bool noRule) {
+     }
+ 
+     // if it's disabled, disable and ignore
+-    if (monitorRule.m_disabled) {
++    if (monitorRule.disablesDesktop()) {
+ 
+         m_output->state->resetExplicitFences();
+         m_output->state->setEnabled(false);
+ 
+-        if (!m_state.commit())
++        if (!m_isBeingLeased && !m_state.commit())
+             LOG(Log::ERR, "Couldn't commit disabled state on output {}", m_name);
+ 
+         m_enabled = false;
+ 
+         m_listeners.frame.reset();
++
++        if (monitorRule.m_leasable)
++            offerForLease();
+         return;
+     }
+ 
+@@ -381,6 +384,25 @@ void CMonitor::onConnect(bool noRule) {
+     Event::bus()->m_events.monitor.added.emit(m_self.lock());
+ }
+ 
++void CMonitor::offerForLease() {
++    for (auto& [name, lease] : PROTO::lease) {
++        if (!lease || m_output->getBackend() != lease->getBackend())
++            continue;
++
++        lease->offer(m_self.lock());
++    }
++}
++
++void CMonitor::withdrawFromLease() {
++    if (m_output->nonDesktop)
++        return;
++
++    for (auto& [name, lease] : PROTO::lease) {
++        if (lease)
++            lease->withdraw(m_self.lock());
++    }
++}
++
+ void CMonitor::onDisconnect(bool destroy) {
+     Event::bus()->m_events.monitor.preRemoved.emit(m_self.lock());
+     CScopeGuard x = {[this]() {
+@@ -672,21 +694,30 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+     const auto RULE = &pMonitorRule;
+ 
+     // if it's disabled, disable and ignore
+-    if (RULE->m_disabled) {
++    if (RULE->disablesDesktop()) {
+         m_output->state->resetExplicitFences();
+         m_output->state->setAdaptiveSync(false);
+         m_output->state->setEnabled(false);
+ 
++        const bool LEASABLE = RULE->m_leasable;
+         m_activeMonitorRule = std::move(pMonitorRule);
+ 
+-        if (!m_state.commit())
++        if (!m_isBeingLeased && !m_state.commit())
+             LOG(Log::WARN, "state.commit() failed in CMonitor::applyMonitorRule");
+ 
++        if (LEASABLE)
++            offerForLease();
++        else
++            withdrawFromLease();
++
+         m_events.modeChanged.emit();
+ 
+         return true;
+     }
+ 
++    // a desktop output: take it back if it was offered for leasing
++    withdrawFromLease();
++
+     // don't touch VR headsets
+     if (m_output->nonDesktop)
+         return true;
+diff --git a/src/output/Monitor.hpp b/src/output/Monitor.hpp
+index c37e48c..d0ee497 100644
+--- a/src/output/Monitor.hpp
++++ b/src/output/Monitor.hpp
+@@ -262,6 +262,8 @@ namespace Monitor {
+         // methods
+         void         onConnect(bool noRule);
+         void         onDisconnect(bool destroy = false);
++        void         offerForLease();
++        void         withdrawFromLease();
+         void         applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
+         void         addDamage(const pixman_region32_t* rg);
+         void         addDamage(const CRegion& rg);
+diff --git a/src/protocols/DRMLease.cpp b/src/protocols/DRMLease.cpp
+index 61433df..a2b0d01 100644
+--- a/src/protocols/DRMLease.cpp
++++ b/src/protocols/DRMLease.cpp
+@@ -1,6 +1,7 @@
+ #include "DRMLease.hpp"
+ #include "../Compositor.hpp"
+ #include "../output/Monitor.hpp"
++#include "../managers/permissions/DynamicPermissionManager.hpp"
+ #include "../event/EventBus.hpp"
+ #include "drm-lease-v1.hpp"
+ #include "managers/eventLoop/EventLoopManager.hpp"
+@@ -36,13 +37,21 @@ CDRMLeaseResource::CDRMLeaseResource(SP<CWpDrmLeaseV1> resource_, SP<CDRMLeaseRe
+     });
+ 
+     for (auto const& m : m_requested) {
+-        if (!m->m_monitor || m->m_monitor->m_isBeingLeased) {
+-            LOG(Log::ERR, "Rejecting lease: no monitor or monitor is being leased for {}", (m->m_monitor ? m->m_monitor->m_name : "null"));
++        if (!m || m->m_dead || !m->m_monitor || m->m_monitor->m_isBeingLeased) {
++            LOG(Log::ERR, "Rejecting lease: no monitor, withdrawn, or monitor is being leased for {}", (m && m->m_monitor ? m->m_monitor->m_name : "null"));
+             m_resource->sendFinished();
+             return;
+         }
+     }
+ 
++    // a desktop output (offered through a leasable monitor rule) is a privileged ask, unlike a VR headset
++    if (std::ranges::any_of(m_requested, [](const auto& m) { return !m->m_monitor->m_output->nonDesktop; }) &&
++        g_pDynamicPermissionManager->clientPermissionMode(m_resource->client(), PERMISSION_TYPE_DRM_LEASE) != PERMISSION_RULE_ALLOW_MODE_ALLOW) {
++        LOG(Log::ERR, "Rejecting lease: client is not allowed to lease desktop outputs");
++        m_resource->sendFinished();
++        return;
++    }
++
+     // grant the lease if it is seemingly valid
+ 
+     LOG(Log::DEBUG, "Leasing outputs: {}", [this]() {
+@@ -195,6 +204,14 @@ CDRMLeaseConnectorResource::CDRMLeaseConnectorResource(WP<CDRMLeaseDeviceResourc
+     });
+ }
+ 
++void CDRMLeaseConnectorResource::withdraw() {
++    if (m_dead)
++        return;
++
++    m_resource->sendWithdrawn();
++    m_dead = true;
++}
++
+ bool CDRMLeaseConnectorResource::good() {
+     return m_resource->resource();
+ }
+@@ -352,6 +369,34 @@ void CDRMLeaseProtocol::offer(PHLMONITOR monitor) {
+     }
+ }
+ 
++void CDRMLeaseProtocol::withdraw(PHLMONITOR monitor) {
++    const bool OFFERED = std::ranges::find(m_offeredOutputs, monitor) != m_offeredOutputs.end();
++    std::erase_if(m_offeredOutputs, [monitor](const auto& e) { return e.expired() || e == monitor; });
++
++    // the compositor takes the output back: revoke leases that include it
++    for (auto const& l : m_leases) {
++        if (!l->m_lease || !l->m_lease->active)
++            continue;
++
++        if (std::ranges::any_of(l->m_requested, [monitor](const auto& c) { return c && c->m_monitor == monitor; })) {
++            LOG(Log::DEBUG, "Revoking the lease of {}: the output is no longer leasable", monitor->m_name);
++            l->m_lease->terminate();
++        }
++    }
++
++    if (!OFFERED)
++        return;
++
++    for (auto const& c : m_connectors) {
++        if (c->m_monitor == monitor)
++            c->withdraw();
++    }
++
++    for (auto const& m : m_managers) {
++        m->m_resource->sendDone();
++    }
++}
++
+ std::string CDRMLeaseProtocol::getDeviceName() {
+     return m_deviceName;
+ }
+diff --git a/src/protocols/DRMLease.hpp b/src/protocols/DRMLease.hpp
+index 603453c..59f2bc8 100644
+--- a/src/protocols/DRMLease.hpp
++++ b/src/protocols/DRMLease.hpp
+@@ -59,6 +59,7 @@ class CDRMLeaseConnectorResource {
+ 
+     bool                                  good();
+     void                                  sendData();
++    void                                  withdraw();
+ 
+     WP<CDRMLeaseConnectorResource>        m_self;
+     WP<CDRMLeaseDeviceResource>           m_parent;
+@@ -100,6 +101,8 @@ class CDRMLeaseProtocol : public IWaylandProtocol {
+     virtual void                           bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
+ 
+     void                                   offer(PHLMONITOR monitor);
++    // stop offering a monitor; ends any lease that includes it
++    void                                   withdraw(PHLMONITOR monitor);
+ 
+     SP<Aquamarine::IBackendImplementation> getBackend();
+     std::string                            getDeviceName();
+diff --git a/tests/config/MonitorParser.cpp b/tests/config/MonitorParser.cpp
+index d64da05..059730e 100644
+--- a/tests/config/MonitorParser.cpp
++++ b/tests/config/MonitorParser.cpp
+@@ -248,3 +248,25 @@ TEST(Config, monitorParserSetMirror) {
+     parser.setMirror("HDMI-A-1");
+     EXPECT_EQ(parser.rule().m_mirrorOf, "HDMI-A-1");
+ }
++
++TEST(Config, monitorRuleLeasable) {
++    CMonitorRule desktop;
++    EXPECT_FALSE(desktop.m_leasable);
++    EXPECT_FALSE(desktop.disablesDesktop());
++
++    CMonitorRule leasable;
++    leasable.m_leasable = true;
++    EXPECT_TRUE(leasable.disablesDesktop());
++
++    CMonitorRule disabled;
++    disabled.m_disabled = true;
++    EXPECT_TRUE(disabled.disablesDesktop());
++
++    // toggling leasable alone must re-apply the rule
++    EXPECT_EQ(desktop.compare(leasable), COMPARISON_NO_MATCH);
++    EXPECT_EQ(disabled.compare(leasable), COMPARISON_NO_MATCH);
++
++    CMonitorRule leasable2;
++    leasable2.m_leasable = true;
++    EXPECT_EQ(leasable.compare(leasable2), COMPARISON_FULL_MATCH);
++}

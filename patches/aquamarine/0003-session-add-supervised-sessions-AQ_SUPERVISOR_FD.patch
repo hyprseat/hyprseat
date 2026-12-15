@@ -1,0 +1,765 @@
+From cada9672ae4d25866953426b344839e82f35ccc6 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:39:15 +0100
+Subject: [PATCH 3/5] session: add supervised sessions (AQ_SUPERVISOR_FD)
+
+A supervised session gets its DRM device and input devices from a trusted
+parent process over an inherited SOCK_SEQPACKET socket instead of opening
+them through libseat. This runs a compositor on a DRM lease without root,
+without a seat and without access to any device node, which is what a
+second seat sharing one GPU needs.
+
+Protocol (fixed 20-byte messages, one fd at most, every request ACKed):
+HELLO, DRM_DEVICE (first message, later a replacement for the same
+device), DRM_REVOKED, INPUT_ADD/INPUT_REMOVE (evdev fds).
+
+- The render node is derived from the DRM fd itself, never guessed.
+- Input goes through a libinput path context whose open_restricted only
+  hands out the fds the supervisor sent; nothing is opened by path.
+- New GPUs from udev are ignored; hotplug of the given device still works.
+- Losing the supervisor ends the session (SIGTERM), since nobody is left to
+  revoke input or move the display.
+- Without AQ_SUPERVISOR_FD nothing changes.
+---
+ include/aquamarine/backend/Session.hpp |  11 +-
+ src/backend/Session.cpp                |  94 ++++--
+ src/backend/Supervisor.cpp             | 395 +++++++++++++++++++++++++
+ src/backend/Supervisor.hpp             |  79 +++++
+ src/backend/drm/DRM.cpp                |   3 +-
+ 5 files changed, 562 insertions(+), 20 deletions(-)
+ create mode 100644 src/backend/Supervisor.cpp
+ create mode 100644 src/backend/Supervisor.hpp
+
+diff --git a/include/aquamarine/backend/Session.hpp b/include/aquamarine/backend/Session.hpp
+index 7f79233..1b7d05e 100644
+--- a/include/aquamarine/backend/Session.hpp
++++ b/include/aquamarine/backend/Session.hpp
+@@ -19,11 +19,14 @@ namespace Aquamarine {
+     class CBackend;
+     class CSession;
+     class CLibinputDevice;
++    class CSessionSupervisor;
+     struct SPollFD;
+ 
+     class CSessionDevice {
+       public:
+         CSessionDevice(Hyprutils::Memory::CSharedPointer<CSession> session_, const std::string& path_);
++        // takes ownership of an already open fd (supervised sessions)
++        CSessionDevice(Hyprutils::Memory::CSharedPointer<CSession> session_, int fd_, const std::string& path_);
+         ~CSessionDevice();
+ 
+         static Hyprutils::Memory::CSharedPointer<CSessionDevice> openIfKMS(Hyprutils::Memory::CSharedPointer<CSession> session_, const std::string& path_);
+@@ -33,7 +36,7 @@ namespace Aquamarine {
+ 
+         int                                                      fd       = -1;
+         int                                                      deviceID = -1;
+-        dev_t                                                    dev;
++        dev_t                                                    dev = 0;
+         std::string                                              path;
+ 
+         enum eChangeEventType : uint32_t {
+@@ -225,6 +228,10 @@ namespace Aquamarine {
+         bool                                                            switchVT(uint32_t vt);
+         void                                                            onReady();
+ 
++        // true when devices are handed over by a supervisor (AQ_SUPERVISOR_FD) instead of libseat
++        bool                                                            supervised() const;
++        Hyprutils::Memory::CSharedPointer<CSessionDevice>               supervisedDRMDevice() const;
++
+         void                                                            dispatchUdevEvents();
+         void                                                            dispatchLibinputEvents();
+         void                                                            dispatchLibseatEvents();
+@@ -242,11 +249,13 @@ namespace Aquamarine {
+       private:
+         Hyprutils::Memory::CWeakPointer<CBackend>               backend;
+         std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>> polls;
++        Hyprutils::Memory::CSharedPointer<CSessionSupervisor>   supervisor;
+ 
+         void                                                    handleLibinputEvent(libinput_event* e);
+         void                                                    handleLibinputTabletToolAxis(libinput_event* e);
+ 
+         friend class CSessionDevice;
+         friend class CLibinputDevice;
++        friend class CSessionSupervisor;
+     };
+ };
+diff --git a/src/backend/Session.cpp b/src/backend/Session.cpp
+index 27abc30..907e092 100644
+--- a/src/backend/Session.cpp
++++ b/src/backend/Session.cpp
+@@ -2,6 +2,7 @@
+ #include <cerrno>
+ #include <fcntl.h>
+ #include "Shared.hpp"
++#include "Supervisor.hpp"
+ 
+ extern "C" {
+ #include <libseat.h>
+@@ -132,6 +133,11 @@ static const libinput_interface libinputListener = {
+ // ------------
+ 
+ Aquamarine::CSessionDevice::CSessionDevice(Hyprutils::Memory::CSharedPointer<CSession> session_, const std::string& path_) : path(path_), session(session_) {
++    if (!session->libseatHandle) {
++        session->backend->log(AQ_LOG_ERROR, std::format("session: no seat to open {} with", path_));
++        return;
++    }
++
+     deviceID = libseat_open_device(session->libseatHandle, path.c_str(), &fd);
+     if (deviceID < 0) {
+         session->backend->log(AQ_LOG_ERROR, std::format("libseat: Couldn't open device at {}", path_));
+@@ -148,6 +154,25 @@ Aquamarine::CSessionDevice::CSessionDevice(Hyprutils::Memory::CSharedPointer<CSe
+     dev = stat_.st_rdev;
+ }
+ 
++Aquamarine::CSessionDevice::CSessionDevice(Hyprutils::Memory::CSharedPointer<CSession> session_, int fd_, const std::string& path_) :
++    fd(fd_), path(path_), session(session_) {
++    struct stat stat_;
++    if (fd < 0 || fstat(fd, &stat_) < 0) {
++        session->backend->log(AQ_LOG_ERROR, std::format("session: Couldn't stat device fd for {}", path_));
++        return;
++    }
++
++    dev = stat_.st_rdev;
++
++    // the render node of the same device, never a guess
++    if (char* renderName = drmGetRenderDeviceNameFromFd(fd); renderName) {
++        renderNodeFd = open(renderName, O_RDWR | O_CLOEXEC);
++        if (renderNodeFd < 0)
++            session->backend->log(AQ_LOG_WARNING, std::format("session: Failed to open render node {}", renderName));
++        free(renderName);
++    }
++}
++
+ Aquamarine::CSessionDevice::~CSessionDevice() {
+     if (deviceID >= 0)
+         if (libseat_close_device(session->libseatHandle, deviceID) < 0)
+@@ -291,10 +316,33 @@ SP<CSessionDevice> Aquamarine::CSessionDevice::openIfKMS(SP<CSession> session_,
+     return nullptr;
+ }
+ 
++void Aquamarine::setupLibinputContext(libinput* context) {
++    libinput_log_set_handler(context, ::libinputLog);
++    libinput_log_set_priority(context, LIBINPUT_LOG_PRIORITY_DEBUG);
++
++#ifdef AQUAMARINE_HAS_LIBINPUT_PLUGINS
++    if (envEnabled("AQ_LIBINPUT_NO_PLUGINS"))
++        backendInUse->log(AQ_LOG_DEBUG, "libinput: plugin loading disabled by AQ_LIBINPUT_NO_PLUGINS");
++    else {
++        libinput_plugin_system_append_default_paths(context);
++
++        if (int ret = libinput_plugin_system_load_plugins(context, LIBINPUT_PLUGIN_SYSTEM_FLAG_NONE); ret < 0) {
++            if (ret == -ENOSYS)
++                backendInUse->log(AQ_LOG_WARNING, "libinput: plugin support is not available in this libinput build");
++            else
++                backendInUse->log(AQ_LOG_WARNING, std::format("libinput: failed to load plugins: {}", strerror(-ret)));
++        }
++    }
++#endif
++}
++
+ SP<CSession> Aquamarine::CSession::attempt(Hyprutils::Memory::CSharedPointer<CBackend> backend_) {
+     if (!backend_)
+         return nullptr;
+ 
++    if (CSessionSupervisor::requested())
++        return CSessionSupervisor::attemptSession(backend_);
++
+     auto session     = makeShared<CSession>();
+     session->backend = backend_;
+     session->self    = session;
+@@ -348,23 +396,7 @@ SP<CSession> Aquamarine::CSession::attempt(Hyprutils::Memory::CSharedPointer<CBa
+         return nullptr;
+     }
+ 
+-    libinput_log_set_handler(session->libinputHandle, ::libinputLog);
+-    libinput_log_set_priority(session->libinputHandle, LIBINPUT_LOG_PRIORITY_DEBUG);
+-
+-#ifdef AQUAMARINE_HAS_LIBINPUT_PLUGINS
+-    if (envEnabled("AQ_LIBINPUT_NO_PLUGINS"))
+-        session->backend->log(AQ_LOG_DEBUG, "libinput: plugin loading disabled by AQ_LIBINPUT_NO_PLUGINS");
+-    else {
+-        libinput_plugin_system_append_default_paths(session->libinputHandle);
+-
+-        if (int ret = libinput_plugin_system_load_plugins(session->libinputHandle, LIBINPUT_PLUGIN_SYSTEM_FLAG_NONE); ret < 0) {
+-            if (ret == -ENOSYS)
+-                session->backend->log(AQ_LOG_WARNING, "libinput: plugin support is not available in this libinput build");
+-            else
+-                session->backend->log(AQ_LOG_WARNING, std::format("libinput: failed to load plugins: {}", strerror(-ret)));
+-        }
+-    }
+-#endif
++    setupLibinputContext(session->libinputHandle);
+ 
+     if (libinput_udev_assign_seat(session->libinputHandle, session->seatName.c_str())) {
+         session->backend->log(AQ_LOG_ERROR, "libinput: failed to assign a seat");
+@@ -378,6 +410,9 @@ Aquamarine::CSession::~CSession() {
+     sessionDevices.clear();
+     libinputDevices.clear();
+ 
++    // holds libinput device refs, release them while the context is alive
++    supervisor.reset();
++
+     if (libinputHandle)
+         libinput_unref(libinputHandle);
+     if (libseatHandle)
+@@ -409,6 +444,14 @@ void Aquamarine::CSession::onReady() {
+     ;
+ }
+ 
++bool Aquamarine::CSession::supervised() const {
++    return !!supervisor;
++}
++
++SP<CSessionDevice> Aquamarine::CSession::supervisedDRMDevice() const {
++    return supervisor ? supervisor->drmDevice : nullptr;
++}
++
+ void Aquamarine::CSession::dispatchUdevEvents() {
+     if (!udevHandle || !udevMonitor)
+         return;
+@@ -439,7 +482,8 @@ void Aquamarine::CSession::dispatchUdevEvents() {
+     }
+ 
+     if (!sessionDevice && action == std::string{"add"}) {
+-        backend->onNewGpu(devnode);
++        if (!supervised()) // a supervised session uses only the devices it is given
++            backend->onNewGpu(devnode);
+         udev_device_unref(device);
+         return;
+     }
+@@ -502,6 +546,9 @@ void Aquamarine::CSession::dispatchLibinputEvents() {
+ }
+ 
+ void Aquamarine::CSession::dispatchLibseatEvents() {
++    if (!libseatHandle)
++        return;
++
+     if (libseat_dispatch(libseatHandle, 0) == -1)
+         backend->log(AQ_LOG_ERROR, "Couldn't dispatch libseat events");
+ }
+@@ -519,6 +566,14 @@ void Aquamarine::CSession::dispatchPendingEventsAsync() {
+ 
+ std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>> Aquamarine::CSession::pollFDs() {
+     // clang-format off
++    if (supervisor) {
++        return {
++            makeShared<SPollFD>(supervisor->fd(), [this](){                 supervisor->dispatch();   }),
++            makeShared<SPollFD>(udev_monitor_get_fd(udevMonitor), [this](){ dispatchUdevEvents();     }),
++            makeShared<SPollFD>(libinput_get_fd(libinputHandle), [this](){  dispatchLibinputEvents(); })
++        };
++    }
++
+     return {
+         makeShared<SPollFD>(libseat_get_fd(libseatHandle), [this](){    dispatchLibseatEvents();  }),
+         makeShared<SPollFD>(udev_monitor_get_fd(udevMonitor), [this](){ dispatchUdevEvents();     }),
+@@ -528,6 +583,9 @@ std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>> Aquamarine::CSession::po
+ }
+ 
+ bool Aquamarine::CSession::switchVT(uint32_t vt) {
++    if (!libseatHandle)
++        return false;
++
+     return libseat_switch_session(libseatHandle, vt) == 0;
+ }
+ 
+diff --git a/src/backend/Supervisor.cpp b/src/backend/Supervisor.cpp
+new file mode 100644
+index 0000000..d8d2733
+--- /dev/null
++++ b/src/backend/Supervisor.cpp
+@@ -0,0 +1,395 @@
++#include "Supervisor.hpp"
++#include <algorithm>
++#include <bit>
++#include <charconv>
++#include <csignal>
++#include <cstdlib>
++#include <cstring>
++#include <format>
++#include <string_view>
++
++extern "C" {
++#include <fcntl.h>
++#include <libinput.h>
++#include <libudev.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <unistd.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++}
++
++using namespace Aquamarine;
++using namespace Hyprutils::Memory;
++using namespace Hyprutils::OS;
++#define SP CSharedPointer
++
++extern Hyprutils::Memory::CSharedPointer<CBackend> backendInUse;
++
++namespace {
++    constexpr uint32_t PROTOCOL_MAGIC     = 0x56535141; // "AQSV"
++    constexpr uint16_t PROTOCOL_VERSION   = 1;
++    constexpr int      STARTUP_TIMEOUT_MS = 5000;
++    constexpr unsigned INPUT_DEVICE_MAJOR = 13;
++
++    enum eMessageType : uint16_t {
++        MSG_DRM_DEVICE   = 0x01,
++        MSG_DRM_REVOKED  = 0x02,
++        MSG_INPUT_ADD    = 0x03,
++        MSG_INPUT_REMOVE = 0x04,
++        MSG_HELLO        = 0x80,
++        MSG_ACK          = 0x81,
++    };
++
++    static_assert(std::endian::native == std::endian::little, "the supervisor protocol is little-endian");
++
++    int supervisedInputOpen(const char* path, int flags, void* data) {
++        return static_cast<CSessionSupervisor*>(data)->openInput(path);
++    }
++
++    void supervisedInputClose(int fd, void* data) {
++        close(fd);
++    }
++
++    const libinput_interface supervisedInputInterface = {
++        .open_restricted  = supervisedInputOpen,
++        .close_restricted = supervisedInputClose,
++    };
++}
++
++bool CSessionSupervisor::requested() {
++    return getenv("AQ_SUPERVISOR_FD");
++}
++
++SP<CSession> CSessionSupervisor::attemptSession(SP<CBackend> backend) {
++    const std::string_view ENV = getenv("AQ_SUPERVISOR_FD") ? getenv("AQ_SUPERVISOR_FD") : "";
++    int                    fdNum = -1;
++    const auto             PARSED = std::from_chars(ENV.data(), ENV.data() + ENV.size(), fdNum);
++
++    if (PARSED.ec != std::errc{} || PARSED.ptr != ENV.data() + ENV.size() || fdNum < 3) {
++        backend->log(AQ_LOG_ERROR, std::format("supervisor: invalid AQ_SUPERVISOR_FD \"{}\"", ENV));
++        return nullptr;
++    }
++
++    int       type = 0;
++    socklen_t len  = sizeof(type);
++    if (getsockopt(fdNum, SOL_SOCKET, SO_TYPE, &type, &len) || type != SOCK_SEQPACKET) {
++        backend->log(AQ_LOG_ERROR, std::format("supervisor: fd {} is not a SOCK_SEQPACKET socket", fdNum));
++        return nullptr;
++    }
++
++    // not for our children
++    fcntl(fdNum, F_SETFD, FD_CLOEXEC);
++    unsetenv("AQ_SUPERVISOR_FD");
++
++    auto session     = makeShared<CSession>();
++    session->backend = backend;
++    session->self    = session;
++    backendInUse     = backend;
++
++    auto supervisor       = makeShared<CSessionSupervisor>();
++    supervisor->session   = session;
++    supervisor->socket    = CFileDescriptor{fdNum};
++    session->supervisor   = supervisor;
++
++    if (!supervisor->send(MSG_HELLO, 0, 0)) {
++        backend->log(AQ_LOG_ERROR, "supervisor: failed to send HELLO");
++        return nullptr;
++    }
++
++    pollfd pfd = {.fd = fdNum, .events = POLLIN, .revents = 0};
++    if (poll(&pfd, 1, STARTUP_TIMEOUT_MS) != 1) {
++        backend->log(AQ_LOG_ERROR, "supervisor: no DRM device received in time");
++        return nullptr;
++    }
++
++    SMessage        msg;
++    CFileDescriptor drmFD;
++    if (supervisor->receive(msg, drmFD, true) != eRecv::OK || msg.type != MSG_DRM_DEVICE || !drmFD.isValid()) {
++        supervisor->send(MSG_ACK, msg.seq, -EPROTO);
++        backend->log(AQ_LOG_ERROR, "supervisor: expected DRM_DEVICE as the first message");
++        return nullptr;
++    }
++
++    const auto STATUS = supervisor->setDRMDevice(std::move(drmFD));
++    supervisor->send(MSG_ACK, msg.seq, STATUS);
++    if (STATUS) {
++        backend->log(AQ_LOG_ERROR, std::format("supervisor: unusable DRM device: {}", strerror(-STATUS)));
++        return nullptr;
++    }
++
++    // udev: hotplug of the device we drive, and device lookups for libinput's path backend
++    session->udevHandle = udev_new();
++    if (!session->udevHandle) {
++        backend->log(AQ_LOG_ERROR, "udev: failed to create a new context");
++        return nullptr;
++    }
++
++    session->udevMonitor = udev_monitor_new_from_netlink(session->udevHandle, "udev");
++    if (!session->udevMonitor) {
++        backend->log(AQ_LOG_ERROR, "udev: failed to create a new udevMonitor");
++        return nullptr;
++    }
++
++    udev_monitor_filter_add_match_subsystem_devtype(session->udevMonitor, "drm", nullptr);
++    udev_monitor_enable_receiving(session->udevMonitor);
++
++    // input devices come only from the supervisor
++    session->libinputHandle = libinput_path_create_context(&supervisedInputInterface, supervisor.get());
++    if (!session->libinputHandle) {
++        backend->log(AQ_LOG_ERROR, "libinput: failed to create a new path context");
++        return nullptr;
++    }
++
++    setupLibinputContext(session->libinputHandle);
++
++    backend->log(AQ_LOG_DEBUG, std::format("supervisor: supervised session on {}", supervisor->drmDevice->path));
++
++    return session;
++}
++
++CSessionSupervisor::~CSessionSupervisor() {
++    // the libinput context outlives us only if the session forgot to destroy us first
++    for (auto& input : inputs) {
++        if (input.device)
++            libinput_device_unref(input.device);
++    }
++}
++
++int CSessionSupervisor::fd() const {
++    return socket.get();
++}
++
++void CSessionSupervisor::log(eBackendLogLevel level, const std::string& msg) {
++    if (const auto SESSION = session.lock(); SESSION && SESSION->backend)
++        SESSION->backend->log(level, msg);
++}
++
++CSessionSupervisor::eRecv CSessionSupervisor::receive(SMessage& msg, CFileDescriptor& fd, bool block) {
++    static_assert(sizeof(SMessage) == 20);
++
++    SMessage buf = {};
++    iovec    iov = {.iov_base = &buf, .iov_len = sizeof(buf)};
++    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * 4)] = {};
++    msghdr                mh                                 = {};
++    mh.msg_iov                                                = &iov;
++    mh.msg_iovlen                                             = 1;
++    mh.msg_control                                            = control;
++    mh.msg_controllen                                         = sizeof(control);
++
++    const auto N = recvmsg(socket.get(), &mh, MSG_CMSG_CLOEXEC | (block ? 0 : MSG_DONTWAIT));
++    if (N == 0)
++        return eRecv::GONE;
++    if (N < 0)
++        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? eRecv::AGAIN : eRecv::GONE;
++
++    // take ownership of every received fd first, so they are closed whatever happens
++    std::vector<CFileDescriptor> fds;
++    bool                         valid = N == sizeof(buf) && !(mh.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
++    for (auto* cmsg = CMSG_FIRSTHDR(&mh); cmsg; cmsg = CMSG_NXTHDR(&mh, cmsg)) {
++        if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS) {
++            valid = false;
++            continue;
++        }
++
++        const size_t COUNT = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++        for (size_t i = 0; i < COUNT; ++i) {
++            int received = -1;
++            std::memcpy(&received, CMSG_DATA(cmsg) + (i * sizeof(int)), sizeof(int));
++            fds.emplace_back(received);
++        }
++    }
++
++    msg = buf;
++
++    if (!valid || buf.magic != PROTOCOL_MAGIC || buf.version != PROTOCOL_VERSION || fds.size() > 1)
++        return eRecv::INVALID;
++
++    if (!fds.empty())
++        fd = std::move(fds.front());
++
++    return eRecv::OK;
++}
++
++bool CSessionSupervisor::send(uint16_t type, uint32_t seq, int32_t status) {
++    const SMessage MSG = {.magic = PROTOCOL_MAGIC, .version = PROTOCOL_VERSION, .type = type, .seq = seq, .device = 0, .status = status};
++    return ::send(socket.get(), &MSG, sizeof(MSG), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(MSG);
++}
++
++void CSessionSupervisor::lost(const std::string& why) {
++    if (gone)
++        return;
++
++    gone = true;
++    log(AQ_LOG_CRITICAL, std::format("supervisor: lost ({}), ending the session", why));
++
++    // the socket stays registered in the event loop: swap it for an fd that is never readable,
++    // which also drops the closed socket from epoll
++    if (const int PLACEHOLDER = open("/dev/null", O_RDONLY | O_CLOEXEC); PLACEHOLDER >= 0) {
++        dup3(PLACEHOLDER, socket.get(), O_CLOEXEC);
++        close(PLACEHOLDER);
++    }
++
++    // nobody is left to revoke our input or move the display: the session must end
++    kill(getpid(), SIGTERM);
++}
++
++void CSessionSupervisor::dispatch() {
++    while (!gone) {
++        SMessage        msg;
++        CFileDescriptor fd;
++
++        const auto      RESULT = receive(msg, fd, false);
++        if (RESULT == eRecv::AGAIN)
++            return;
++        if (RESULT == eRecv::GONE) {
++            lost("socket closed");
++            return;
++        }
++
++        int32_t status = -EPROTO;
++        if (RESULT == eRecv::OK) {
++            switch (msg.type) {
++                case MSG_DRM_DEVICE: status = fd.isValid() ? setDRMDevice(std::move(fd)) : -EPROTO; break;
++                case MSG_DRM_REVOKED: status = fd.isValid() ? -EPROTO : revokeDRMDevice(); break;
++                case MSG_INPUT_ADD: status = fd.isValid() ? addInput(msg.device, std::move(fd)) : -EPROTO; break;
++                case MSG_INPUT_REMOVE: status = fd.isValid() ? -EPROTO : removeInput(msg.device); break;
++                default: break;
++            }
++        }
++
++        if (status)
++            log(AQ_LOG_ERROR, std::format("supervisor: request {} (type {:#x}) failed: {}", msg.seq, msg.type, strerror(-status)));
++
++        if (!send(MSG_ACK, msg.seq, status)) {
++            lost("failed to reply");
++            return;
++        }
++    }
++}
++
++int32_t CSessionSupervisor::setDRMDevice(CFileDescriptor&& fd) {
++    struct stat st = {};
++    if (fstat(fd.get(), &st) || !S_ISCHR(st.st_mode) || drmGetNodeTypeFromFd(fd.get()) != DRM_NODE_PRIMARY)
++        return -EINVAL;
++
++    if (auto* res = drmModeGetResources(fd.get()); res)
++        drmModeFreeResources(res);
++    else
++        return -ENODEV;
++
++    if (!drmDevice) {
++        char*             name = drmGetDeviceNameFromFd2(fd.get());
++        const std::string PATH = name ? name : "";
++        free(name);
++
++        drmDevice = makeShared<CSessionDevice>(session.lock(), fd.take(), PATH);
++        if (!drmDevice->dev) {
++            drmDevice.reset();
++            return -ENODEV;
++        }
++
++        drmRevoked = false;
++        return 0;
++    }
++
++    // a replacement (re-granted lease) must be the same device
++    if (st.st_rdev != drmDevice->dev)
++        return -EXDEV;
++
++    if (!drmRevoked)
++        revokeDRMDevice();
++
++    // keep the fd number: the compositor and its renderer remember it
++    if (dup3(fd.get(), drmDevice->fd, O_CLOEXEC) < 0)
++        return -errno;
++
++    drmRevoked = false;
++    drmDevice->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REPLACED});
++    return 0;
++}
++
++int32_t CSessionSupervisor::revokeDRMDevice() {
++    if (!drmDevice)
++        return -ENODEV;
++
++    if (drmRevoked)
++        return 0;
++
++    drmRevoked = true;
++    drmDevice->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REVOKED});
++    return 0;
++}
++
++int32_t CSessionSupervisor::addInput(uint32_t id, CFileDescriptor&& fd) {
++    const auto SESSION = session.lock();
++    if (!SESSION || !SESSION->libinputHandle || !SESSION->udevHandle)
++        return -ENODEV;
++
++    if (id == 0)
++        return -EINVAL;
++
++    if (std::ranges::any_of(inputs, [id](const auto& i) { return i.id == id; }))
++        return -EEXIST;
++
++    struct stat st = {};
++    if (fstat(fd.get(), &st) || !S_ISCHR(st.st_mode) || major(st.st_rdev) != INPUT_DEVICE_MAJOR)
++        return -EINVAL;
++
++    // libinput's path backend wants the node: it looks the device up in udev
++    std::string path;
++    if (auto* dev = udev_device_new_from_devnum(SESSION->udevHandle, 'c', st.st_rdev); dev) {
++        if (const char* node = udev_device_get_devnode(dev); node)
++            path = node;
++        udev_device_unref(dev);
++    }
++
++    if (path.empty())
++        return -ENODEV;
++
++    if (std::ranges::any_of(inputs, [&path](const auto& i) { return i.path == path; }))
++        return -EEXIST;
++
++    // libinput reads evdev without blocking
++    if (const int FLAGS = fcntl(fd.get(), F_GETFL); FLAGS < 0 || fcntl(fd.get(), F_SETFL, FLAGS | O_NONBLOCK) < 0)
++        return -errno;
++
++    inputs.emplace_back(SInput{.id = id, .path = path, .fd = std::move(fd), .device = nullptr});
++
++    auto* device = libinput_path_add_device(SESSION->libinputHandle, path.c_str());
++    if (!device) {
++        inputs.pop_back();
++        return -EIO;
++    }
++
++    inputs.back().device = libinput_device_ref(device);
++    SESSION->dispatchLibinputEvents();
++    return 0;
++}
++
++int32_t CSessionSupervisor::removeInput(uint32_t id) {
++    const auto SESSION = session.lock();
++    auto       it      = std::ranges::find_if(inputs, [id](const auto& i) { return i.id == id; });
++    if (!SESSION || it == inputs.end())
++        return -ENOENT;
++
++    if (it->device) {
++        libinput_path_remove_device(it->device);
++        libinput_device_unref(it->device);
++    }
++
++    inputs.erase(it);
++    SESSION->dispatchLibinputEvents();
++    return 0;
++}
++
++int CSessionSupervisor::openInput(const char* path) {
++    auto it = std::ranges::find_if(inputs, [path](const auto& i) { return i.path == path; });
++    if (it == inputs.end() || !it->fd.isValid())
++        return -EACCES; // never open a device by ourselves
++
++    const int FD = fcntl(it->fd.get(), F_DUPFD_CLOEXEC, 0);
++    return FD < 0 ? -errno : FD;
++}
+diff --git a/src/backend/Supervisor.hpp b/src/backend/Supervisor.hpp
+new file mode 100644
+index 0000000..a418331
+--- /dev/null
++++ b/src/backend/Supervisor.hpp
+@@ -0,0 +1,79 @@
++#pragma once
++
++#include <aquamarine/backend/Backend.hpp>
++#include <aquamarine/backend/Session.hpp>
++#include <hyprutils/memory/SharedPtr.hpp>
++#include <hyprutils/os/FileDescriptor.hpp>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++struct libinput;
++struct libinput_device;
++
++namespace Aquamarine {
++    class CBackend;
++
++    // Supervised session: a parent process hands the compositor its DRM and input devices over an
++    // inherited socket (AQ_SUPERVISOR_FD) instead of the compositor opening them through libseat.
++    // Protocol: hyprseat docs/protocol/aq-supervisor-v1.md
++    class CSessionSupervisor {
++      public:
++        ~CSessionSupervisor();
++
++        static bool requested();
++        // nullptr (with an error logged) if AQ_SUPERVISOR_FD is set but unusable.
++        static Hyprutils::Memory::CSharedPointer<CSession> attemptSession(Hyprutils::Memory::CSharedPointer<CBackend> backend);
++
++        int                                                fd() const;
++        void                                               dispatch();
++
++        // libinput open_restricted
++        int                                                openInput(const char* path);
++
++        Hyprutils::Memory::CSharedPointer<CSessionDevice>  drmDevice;
++
++      private:
++        struct SMessage {
++            uint32_t magic   = 0;
++            uint16_t version = 0;
++            uint16_t type    = 0;
++            uint32_t seq     = 0;
++            uint32_t device  = 0;
++            int32_t  status  = 0;
++        };
++
++        struct SInput {
++            uint32_t                       id = 0;
++            std::string                    path;
++            Hyprutils::OS::CFileDescriptor fd;
++            libinput_device*               device = nullptr;
++        };
++
++        enum class eRecv : uint8_t {
++            OK,
++            AGAIN,
++            INVALID,
++            GONE,
++        };
++
++        eRecv                                     receive(SMessage& msg, Hyprutils::OS::CFileDescriptor& fd, bool block);
++        bool                                      send(uint16_t type, uint32_t seq, int32_t status);
++        void                                      lost(const std::string& why);
++        void                                      log(eBackendLogLevel level, const std::string& msg);
++
++        int32_t                                   setDRMDevice(Hyprutils::OS::CFileDescriptor&& fd);
++        int32_t                                   revokeDRMDevice();
++        int32_t                                   addInput(uint32_t id, Hyprutils::OS::CFileDescriptor&& fd);
++        int32_t                                   removeInput(uint32_t id);
++
++        Hyprutils::OS::CFileDescriptor            socket;
++        Hyprutils::Memory::CWeakPointer<CSession> session;
++        std::vector<SInput>                       inputs;
++        bool                                      drmRevoked = false;
++        bool                                      gone       = false;
++    };
++
++    // defined in Session.cpp, shared with the supervised libinput context
++    void setupLibinputContext(libinput* context);
++};
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 893e995..31df41d 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -323,7 +323,8 @@ std::vector<SP<CDRMBackend>> Aquamarine::CDRMBackend::attempt(SP<CBackend> backe
+         }
+     }
+ 
+-    auto gpus = scanGPUs(backend);
++    // a supervised session drives exactly the device it was handed
++    auto gpus = backend->session->supervised() ? std::vector<SP<CSessionDevice>>{backend->session->supervisedDRMDevice()} : scanGPUs(backend);
+ 
+     if (gpus.empty()) {
+         backend->log(AQ_LOG_ERROR, "drm: Found no gpus to use, cannot continue");

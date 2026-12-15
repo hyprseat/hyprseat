@@ -1,0 +1,140 @@
+# hyprseatd (M2)
+
+M3 extends it (greeter, seats that outlive the primary session): see `m3.md`.
+
+The only component that runs as root. It turns a request from the primary seat's user ("give
+HDMI-A-1 and these USB devices to a session of user B") into the privileged operations it needs,
+checks every postcondition on the real system, and undoes everything when the seat ends or when
+anything in between dies.
+
+## Pieces
+
+```
+ primary user's session (UID A)                         root
+ ┌──────────────────────────────────┐                 ┌──────────────────────────────────┐
+ │ hyprseat provide ────── api.sock ─┼── JSON + fd ──► │ hyprseatd                        │
+ │   │ socketpair, on request        │                 │  policy (/etc/hyprseat)          │
+ │   └► hyprseat-lease-agent ◄───────┼── HSAG ────────►│  input: isolate / release (udev) │
+ │        (detached, wp_drm_lease)   │                 │  seat: B supervised, lease+input │
+ └──────────────────────────────────┘                 └───────────────┬──────────────────┘
+                                                        AQ_SUPERVISOR │ DRM_DEVICE, INPUT_ADD
+                                                                      ▼
+                                                        Hyprland B (UID B, no extra groups)
+```
+
+- **API socket** `/run/hyprseat/api.sock`, `SOCK_SEQPACKET`, one JSON object per datagram
+  (`{"v": 1, "op": ...}`), file descriptors by `SCM_RIGHTS`. Callers are identified by
+  `SO_PEERCRED`; what they may do comes from the policy, never from the request.
+- **Lease.** Only a client of A's compositor can hold a DRM lease of A's output, and the lease
+  dies with that client. So the lease holder stays the agent, running as A in A's session. Since M3
+  the session's display provider (`hyprseat provide`, see `m3.md`) starts it when the daemon asks,
+  detached, with one end of a socketpair (`HYPRSEAT_AGENT_FD`, unchanged from M1), and hands the
+  other end to the daemon on the provider's connection: from then on the daemon speaks HSAG
+  to the agent exactly as the M1 tests do, and validates the lease fd it receives (a DRM lease of
+  the requested connector).
+- **Input.** `hyprseatd::input`: runtime udev rule + software unplug of the port (see
+  `daemon/src/input.rs`). Evdev descriptors go to B through `INPUT_ADD`; the daemon keeps its copy
+  and can revoke it.
+- **B.** Started by the daemon through `hyprseat-session`, a root helper per seat: it opens a PAM
+  session for the secondary user (service `hyprseat`, `dist/pam.d/hyprseat`; `pam_systemd` makes it a
+  logind session of type `wayland`, with `/run/user/<B>` and the user's systemd and bus), runs B in
+  it as that user with no supplementary groups, passes on SIGTERM/SIGINT/SIGHUP and closes the
+  session when B exits. A helper and not the daemon, because `pam_systemd` moves its caller into
+  the new session: the session's leader must be a process that lives and dies with B. The daemon
+  watches the helper; killing its process group ends B too. B's config is in
+  `/run/hyprseat/<uid>/` (one seat per user), its output in `/run/hyprseat/seat-hyprseat-<name>.log`
+  (root's, kept until the seat starts again). The seat is not yet a logind seat (no
+  `master-of-seat` device): the session has none.
+
+### What the daemon trusts
+- The agent fd comes from the requesting primary user, and so does whatever the agent sends: the
+  daemon only checks that it is a DRM device. A primary user can lend what they can open, and
+  nothing more; that is the point of the policy's `admin`.
+- B gets only descriptors: the lease, and evdev nodes of the isolated devices. It opens no device by
+  path, except Aquamarine reopening the KMS node on GPUs without a render node (VKMS in the tests,
+  which grant B an ACL on it; real GPUs have a world-accessible render node).
+
+### When a seat ends
+The lease ends and the output stays leasable on A, out of A's desktop, until A's config says
+otherwise (`leasable = false`). Giving it back to A's desktop by itself is a product decision for
+M3.
+
+## Policy
+
+`/etc/hyprseat/policy.conf`, root-owned and not writable by anyone else (refused otherwise):
+
+```
+# manages seats: lends outputs and devices, edits the policy, may suspend or power off
+admin = alice
+# may log in on a seat
+user = bob
+# the account login screens run as
+greeter = hyprseat-greeter
+# ports allowed although the firmware does not report them removable (never fixed ones)
+allow-port = 5-1
+```
+
+`primary`/`secondary` (the names before M3) still read as `admin`/`user`.
+
+### Who writes it
+Written at install (the development install puts in whoever ran sudo as `admin`), then edited
+**through the daemon**: `hyprseat policy` shows it, `hyprseat policy add|remove <admin|user|greeter>
+<name>` edits it, for admins and root. The daemon checks the result as it does at load (nobody both
+admin and user, never root as user, the greeter with no other role, at least one admin), writes it
+atomically (temporary file, fsync, rename; comments are not kept) and applies it to what starts
+next: a running seat is not affected. `allow-port` stays root's, by hand, and needs a restart.
+
+### The computer is the admins'
+A seat user's session has no logind seat, which logind counts as active and local: by default it
+could suspend, power off or reboot everyone. The daemon keeps `/etc/polkit-1/rules.d/50-hyprseat.rules`
+in step with the policy (at start and after every edit; polkit reloads it by itself): seat users and
+the greeter account get `NO` for logind's power actions (with their `-multiple-sessions` and
+`-ignore-inhibit` variants) and for blocking sleep or shutdown, so an admin's suspend always goes
+through. A seat's own standby is its desktop's business (its idle daemon turns its screen off and
+locks it). The rule stays when the daemon stops; uninstall removes it.
+
+## Recovery from the real state
+
+The daemon keeps no state that the system does not already show:
+
+- If the daemon dies, B loses its supervisor and exits by itself (protocol: supervisor loss), and
+  the agent loses its channel and exits, which ends the lease: A takes the output back.
+- If A dies, its leases die with its DRM master; the seat keeps B running headless and asks A's
+  next display provider for the output (`m3.md`).
+- Isolated input is the only thing that outlives it: the rule files
+  `/run/udev/rules.d/72-seat-hyprseat-*.rules`. They name their devices, so at startup the daemon
+  releases every device of every seat it does not run. They live in `/run`: a reboot also clears
+  them, and the devices then enumerate normally.
+
+The `core` crate's journal and seat machine model the greeter flow, which comes with M3; they are
+wired in then. Until there is a greeter, a seat is started directly as user B and the rule files
+are the journal.
+
+## API v1
+
+| op | from | does |
+|---|---|---|
+| `hello` | anyone | protocol version, daemon version, whether the caller has a display provider |
+| `devices` | anyone | USB devices: port, id, name, removable, seat holding it |
+| `status` | anyone | seats: name, user, output, devices, state |
+| `provide` | an admin | the connection becomes the caller's display provider (`m3.md`) |
+| `start` | an admin with a provider | `{seat, output, devices, user?}`: isolates, leases, shows the login screen (or starts `user`'s desktop) |
+| `stop` | the user who started it, or root | `{seat}`: stops B, releases input, ends the lease |
+| `recover` | an admin, or root | releases input no seat holds, enables ports a replug left disabled |
+| `assign` | the seats' owner, or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
+| `policy` | anyone | the policy the daemon applies |
+| `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
+
+Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
+when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves
+it waiting for its output (`status` says `waiting`). `SIGTERM` stops every seat cleanly, so nothing
+is left for recovery.
+
+Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`.
+
+## Devices that come back
+A seat's udev rules match the port and the kind of device, so a device of the seat unplugged and
+plugged again on the same port (or re-enumerated by a resume) is isolated for the seat again. Each
+seat's thread listens to udev's events (netlink) and, on any input event, reconciles: nodes udev
+isolated for the seat (`ID_SEAT`) and not given yet go to the compositor; nodes that are gone are
+revoked and removed. A device on another port, or a new one, is the admin's until `assign`.

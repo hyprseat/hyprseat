@@ -1,0 +1,44 @@
+From 1958fae6091bd51341b014f147fdcc655b5e7453 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:09:11 +0100
+Subject: [PATCH 4/5] drm-lease: withdraw a connector before revoking its
+ leases
+
+A client told its lease finished could ask for the output again before
+learning that it was taken back.
+---
+ src/protocols/DRMLease.cpp | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/src/protocols/DRMLease.cpp b/src/protocols/DRMLease.cpp
+index 8b259b9..7ea7b7c 100644
+--- a/src/protocols/DRMLease.cpp
++++ b/src/protocols/DRMLease.cpp
+@@ -373,6 +373,14 @@ void CDRMLeaseProtocol::withdraw(PHLMONITOR monitor) {
+     const bool OFFERED = std::ranges::find(m_offeredOutputs, monitor) != m_offeredOutputs.end();
+     std::erase_if(m_offeredOutputs, [monitor](const auto& e) { return e.expired() || e == monitor; });
+ 
++    // withdraw first, so a client learning its lease finished already knows not to ask again
++    if (OFFERED) {
++        for (auto const& c : m_connectors) {
++            if (c->m_monitor == monitor)
++                c->withdraw();
++        }
++    }
++
+     // the compositor takes the output back: revoke leases that include it
+     for (auto const& l : m_leases) {
+         if (!l->m_lease || !l->m_lease->active)
+@@ -387,11 +395,6 @@ void CDRMLeaseProtocol::withdraw(PHLMONITOR monitor) {
+     if (!OFFERED)
+         return;
+ 
+-    for (auto const& c : m_connectors) {
+-        if (c->m_monitor == monitor)
+-            c->withdraw();
+-    }
+-
+     for (auto const& m : m_managers) {
+         m->m_resource->sendDone();
+     }

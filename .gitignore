@@ -1,0 +1,12 @@
+# Build output and disposable targets
+/target/
+/core/target/
+/core/.target-*/
+/agent/build/
+__pycache__/
+*.pyc
+# Never commit test evidence archives, raw logs, journals or secrets
+*.tar.gz
+*.log
+/state/
+/private/

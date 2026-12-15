@@ -1,0 +1,7 @@
+# Logins on Hyprseat's secondary seats: the seat's login screen (SDDM's greeter) collects the
+# password, hyprseatd hands it to hyprseat-session, which authenticates the user and opens their
+# session here, in one PAM transaction (so pam_gnome_keyring and the like get the password).
+auth     include  system-login
+account  include  system-login
+password include  system-login
+session  include  system-login

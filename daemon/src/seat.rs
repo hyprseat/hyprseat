@@ -1,0 +1,1164 @@
+//! A secondary seat: isolated input, a lease of one of the primary session's outputs, and a
+//! supervised compositor that gets both as descriptors: the login screen (as the greeter account),
+//! then the desktop of the user who logged in (B); or directly a user's desktop (`start --user`).
+//!
+//! `start` either returns a running seat or undoes everything it did. A running seat is watched by
+//! `run`, which forwards the lease's comings and goings to the compositor, logs users in and out,
+//! and ends the seat when a stop request (or a compositor that cannot be replaced) says so.
+//! `Seat::stop` undoes everything, in the reverse order of `start`.
+
+use crate::channels::{Agent, AgentEvent, Supervisor};
+use crate::greeter::{self, SddmConfig};
+use crate::input::{self, Host, NodeIdentity, UsbId};
+use crate::sddm::{self, DaemonMessage, GreeterMessage};
+use crate::secret::Secret;
+use crate::unix;
+use std::ffi::CString;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub enum Error {
+    Refused(String),
+    Failed(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Refused(m) => write!(f, "refused: {m}"),
+            Error::Failed(m) => write!(f, "failed: {m}"),
+        }
+    }
+}
+
+impl From<input::Error> for Error {
+    fn from(e: input::Error) -> Self {
+        match e {
+            input::Error::Refused(m) => Error::Refused(m),
+            e => Error::Failed(e.to_string()),
+        }
+    }
+}
+
+fn failed(what: &str) -> impl FnOnce(io::Error) -> Error + '_ {
+    move |e| Error::Failed(format!("{what}: {e}"))
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// What the daemon needs to know to run seats, beyond the policy.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub host: Host,
+    /// The compositor B runs.
+    pub hyprland: PathBuf,
+    /// Seat logs live here (root's, 0755).
+    pub run_dir: PathBuf,
+    /// hyprseat-session, which opens B's PAM session and runs B in it.
+    pub session_helper: PathBuf,
+    /// Where the PAM service files are, instead of /etc/pam.d (tests).
+    pub pam_confdir: Option<PathBuf>,
+    /// The login screen's greeter (SDDM's), and SDDM's settings for it.
+    pub greeter: PathBuf,
+    pub sddm: SddmConfig,
+    /// The polkit rule that keeps seat users from stopping the computer; None: not written (tests).
+    pub polkit_rules: Option<PathBuf>,
+}
+
+/// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the
+/// one of sessions the policy authorizes by itself).
+pub const LOGIN_SERVICE: &str = "hyprseat-login";
+
+/// A request for a seat, already authorized.
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub name: String,
+    /// None: the seat shows a login screen.
+    pub user: Option<User>,
+    pub output: String,
+    pub devices: Vec<UsbId>,
+    /// Who asked: only they (or root) may stop it.
+    pub owner: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct User {
+    pub name: String,
+    pub uid: u32,
+    pub gid: u32,
+    pub home: PathBuf,
+}
+
+impl User {
+    pub fn by_name(name: &str) -> Option<User> {
+        let c = CString::new(name).ok()?;
+        // SAFETY: getpwnam_r with buffers we own; the result points into them.
+        lookup(|pw, buf, len, out| unsafe { libc::getpwnam_r(c.as_ptr(), pw, buf, len, out) })
+    }
+
+    pub fn name_of(uid: u32) -> Option<String> {
+        // SAFETY: as in by_name.
+        lookup(|pw, buf, len, out| unsafe { libc::getpwuid_r(uid, pw, buf, len, out) })
+            .map(|u| u.name)
+    }
+}
+
+/// The reentrant passwd lookups: the daemon looks users up from several threads at once.
+fn lookup(
+    f: impl Fn(*mut libc::passwd, *mut libc::c_char, usize, *mut *mut libc::passwd) -> libc::c_int,
+) -> Option<User> {
+    let mut buf = vec![0 as libc::c_char; 4096];
+    loop {
+        // SAFETY: passwd is plain data, filled by f.
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut out = std::ptr::null_mut();
+        match f(&mut pw, buf.as_mut_ptr(), buf.len(), &mut out) {
+            libc::ERANGE if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
+            0 if !out.is_null() => {
+                // SAFETY: on success the strings point into buf, NUL-terminated.
+                let s = |p: *const libc::c_char| {
+                    unsafe { std::ffi::CStr::from_ptr(p) }
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                return Some(User {
+                    name: s(pw.pw_name),
+                    uid: pw.pw_uid,
+                    gid: pw.pw_gid,
+                    home: s(pw.pw_dir).into(),
+                });
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// A seat name as the API uses it: `[a-z0-9-]`, which makes the logind seat `seat-hyprseat-<name>`.
+pub fn seat_id(name: &str) -> Option<String> {
+    let id = format!("seat-hyprseat-{name}");
+    input::valid_seat(&id).then_some(id)
+}
+
+/// Output names as compositors spell them (`HDMI-A-1`, `DP-2`, `Virtual-1`).
+pub fn valid_output(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// One input device given to a compositor: our copy of its descriptor, so we can revoke it.
+struct GivenInput {
+    id: u32,
+    fd: OwnedFd,
+    device: UsbId,
+    node: NodeIdentity,
+}
+
+/// A supervised compositor on the seat: the login screen or a user's desktop.
+struct Compositor {
+    child: Child,
+    supervisor: Supervisor,
+    pidfd: OwnedFd,
+    inputs: Vec<GivenInput>,
+    /// The protocol's input ids are never reused.
+    next_input: u32,
+    /// Nodes it ignored (libinput declined them): not offered again.
+    declined: Vec<NodeIdentity>,
+}
+
+/// What the daemon asks of a running seat, answered on the channel that comes with it.
+#[derive(Debug)]
+pub enum Request {
+    /// The device becomes the seat's: isolated, replugged, given to the compositor.
+    Take(UsbId),
+    /// The device goes back to seat0: taken from the compositor, released, replugged.
+    GiveBack(UsbId),
+}
+
+pub type Reply = mpsc::Sender<std::result::Result<(), String>>;
+
+/// What others may read of a running seat (`status`, uniqueness checks).
+#[derive(Debug, Default)]
+pub struct Live {
+    /// The compositor drives the output now: false while the seat waits for the primary session.
+    pub leased: AtomicBool,
+    /// The login screen is showing.
+    pub greeter: AtomicBool,
+    /// The user the seat runs for (or is logging in), if any.
+    pub user: Mutex<Option<String>>,
+    /// The compositor's session helper, 0 if none.
+    pub pid: AtomicU32,
+    /// Requests for the seat's thread, which a byte on its control pipe announces.
+    pub requests: Mutex<Vec<(Request, Reply)>>,
+}
+
+/// What a seat asks of the daemon while it runs.
+pub trait Daemon {
+    /// The daemon's end of a new lease agent for the seat's output, from its owner's provider.
+    fn new_agent(&self) -> io::Result<OwnedFd>;
+    /// Someone logs in on the seat: allowed (policy, not on another seat), and from now on this
+    /// seat's user. Err: why not, for the login screen.
+    fn claim(&self, user: &str) -> std::result::Result<User, String>;
+}
+
+/// The login screen's end of the SDDM protocol.
+struct Greeter {
+    account: User,
+    socket: PathBuf,
+    listener: OwnedFd,
+    conn: Option<OwnedFd>,
+    buf: Vec<u8>,
+}
+
+pub struct Seat {
+    pub spec: Spec,
+    compositor: Option<Compositor>,
+    /// The lease agent in the primary session; None while the seat waits for its output (the
+    /// primary session is gone).
+    agent: Option<Agent>,
+    live: Arc<Live>,
+    /// Our input isolation is in place.
+    isolated: bool,
+    /// When the seat last asked for a new agent by itself (not woken by a provider).
+    last_retry: Option<Instant>,
+    /// Present on a seat with a login screen (started without a user).
+    greeter: Option<Greeter>,
+    /// udev's events: a device of the seat may have come back (a replug, a resume).
+    udev: Option<OwnedFd>,
+}
+
+const EVIOCREVOKE: libc::c_ulong = 0x4004_4591; // _IOW('E', 0x91, int)
+
+fn is_drm(fd: &OwnedFd) -> bool {
+    // SAFETY: stat is plain data, fstat fills it.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: fd is open.
+    unsafe {
+        libc::fstat(fd.as_raw_fd(), &mut st) == 0
+            && st.st_mode & libc::S_IFMT == libc::S_IFCHR
+            && libc::major(st.st_rdev) == 226
+    }
+}
+
+/// Why `run` returned.
+enum Event {
+    End(String),
+    /// The compositor is gone (or going).
+    CompositorGone(String),
+}
+
+impl Seat {
+    /// Starts a seat: the login screen if the spec names no user, otherwise that user's desktop.
+    /// `agent` is our end of the agent's channel.
+    pub fn start(cfg: &Config, spec: Spec, agent: OwnedFd, greeter: Option<User>) -> Result<Seat> {
+        // all or nothing by itself
+        input::isolate(&cfg.host, &spec.name, &spec.devices)?;
+        let live = Arc::new(Live::default());
+        *live.user.lock().unwrap() = spec.user.as_ref().map(|u| u.name.clone());
+        let mut seat = Seat {
+            spec,
+            compositor: None,
+            agent: Some(Agent::new(agent)),
+            live,
+            isolated: true,
+            last_retry: None,
+            greeter: None,
+            // without it, a device that comes back stays isolated but unused until the next login
+            udev: unix::udev_monitor()
+                .inspect_err(|e| eprintln!("hyprseatd: udev monitor: {e}"))
+                .ok(),
+        };
+        let started = match (&seat.spec.user, greeter) {
+            (Some(u), _) => {
+                let u = u.clone();
+                spawn(cfg, &seat.spec.name, &u, Role::Desktop).and_then(|c| seat.bring_up(cfg, c))
+            }
+            (None, Some(account)) => seat.show_greeter(cfg, account),
+            (None, None) => Err(Error::Refused("no greeter account in the policy".into())),
+        };
+        if let Err(e) = started {
+            seat.stop(cfg);
+            return Err(e);
+        }
+        Ok(seat)
+    }
+
+    pub fn live(&self) -> Arc<Live> {
+        Arc::clone(&self.live)
+    }
+
+    /// Opens the login screen's socket and starts its compositor.
+    fn show_greeter(&mut self, cfg: &Config, account: User) -> Result<()> {
+        let socket = cfg.run_dir.join(format!("{}.greeter", self.spec.name));
+        let _ = fs::remove_file(&socket);
+        let listener = unix::listen_stream(&socket, 0o600).map_err(failed("greeter socket"))?;
+        let path = CString::new(socket.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid path; only the greeter account (and root) may connect.
+        if unsafe { libc::chown(path.as_ptr(), account.uid, account.gid) } != 0 {
+            return Err(failed("greeter socket")(io::Error::last_os_error()));
+        }
+        let command = cfg.sddm.command(&cfg.greeter, &socket);
+        let lua = greeter::compositor_config(&command)
+            .ok_or_else(|| Error::Failed("the greeter command cannot be quoted".into()))?;
+        let config = cfg.run_dir.join(format!("{}.greeter.lua", self.spec.name));
+        write_root_file(&config, &lua, 0o644).map_err(failed("greeter config"))?;
+        self.greeter = Some(Greeter {
+            account: account.clone(),
+            socket,
+            listener,
+            conn: None,
+            buf: Vec::new(),
+        });
+        let c = spawn(cfg, &self.spec.name, &account, Role::Greeter(config))?;
+        self.bring_up(cfg, c)?;
+        self.live.greeter.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Waits for `c`'s hello, gets it the lease and the seat's input; it becomes the seat's
+    /// compositor (also on failure, so that `stop` ends it).
+    fn bring_up(&mut self, cfg: &Config, c: Compositor) -> Result<()> {
+        self.live.pid.store(c.child.id(), Ordering::SeqCst);
+        self.compositor = Some(c);
+        let c = self.compositor.as_mut().unwrap();
+        c.supervisor
+            .hello(Duration::from_secs(10))
+            .map_err(failed("the compositor did not start"))?;
+        let agent = self
+            .agent
+            .as_ref()
+            .ok_or_else(|| Error::Failed(format!("{} is not available now", self.spec.output)))?;
+        agent.request().map_err(failed("the agent"))?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let agent = self.agent.as_ref().unwrap();
+            match agent.next(Some(left)).map_err(failed("the agent"))? {
+                Some(AgentEvent::Granted(lease)) => {
+                    self.give_lease(lease)?;
+                    break;
+                }
+                Some(AgentEvent::Denied) => {
+                    return Err(Error::Refused(format!(
+                        "the primary session refused to lease {}",
+                        self.spec.output
+                    )))
+                }
+                Some(AgentEvent::Finished) => continue,
+                None => {
+                    return Err(Error::Failed(format!(
+                        "no lease of {} within 15 s",
+                        self.spec.output
+                    )))
+                }
+            }
+        }
+        self.reconcile(cfg);
+        if self
+            .compositor
+            .as_ref()
+            .is_some_and(|c| c.inputs.is_empty())
+        {
+            eprintln!(
+                "hyprseatd: {}: no input the compositor can use",
+                self.spec.name
+            );
+        }
+        Ok(())
+    }
+
+    fn give_lease(&mut self, lease: OwnedFd) -> Result<()> {
+        if !is_drm(&lease) {
+            return Err(Error::Failed(
+                "the agent sent something that is not a DRM device".into(),
+            ));
+        }
+        let Some(c) = &mut self.compositor else {
+            return Ok(()); // nobody to show it: the agent keeps it until asked
+        };
+        c.supervisor
+            .request(Supervisor::DRM_DEVICE, Some(&lease), 0)
+            .map_err(failed("the compositor refused the lease"))?;
+        self.live.leased.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Gives the compositor one evdev node; false if it ignores it: libinput takes only pointers,
+    /// keyboards, touch devices and the like, and a USB device usually has other interfaces too
+    /// (vendor controls, a bare `ID_INPUT` node), which every compositor ignores, A included.
+    fn give_input(
+        &mut self,
+        path: &std::path::Path,
+        device: &UsbId,
+        node: NodeIdentity,
+    ) -> Result<bool> {
+        let c = CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|_| Error::Failed("bad node path".into()))?;
+        // SAFETY: c is a valid path; the result is checked.
+        let fd = unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY,
+            )
+        };
+        if fd < 0 {
+            return Err(Error::Failed(format!(
+                "{}: {}",
+                path.display(),
+                io::Error::last_os_error()
+            )));
+        }
+        // SAFETY: just opened, ours.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let comp = self
+            .compositor
+            .as_mut()
+            .expect("a compositor to give input to");
+        // what we opened must be what udev isolated, not a node that came after it
+        if NodeIdentity::of(path).ok() != Some(node) {
+            return Ok(false);
+        }
+        comp.next_input += 1;
+        let id = comp.next_input;
+        match comp
+            .supervisor
+            .request(Supervisor::INPUT_ADD, Some(&fd), id)
+        {
+            Ok(()) => {
+                comp.inputs.push(GivenInput {
+                    id,
+                    fd,
+                    device: device.clone(),
+                    node,
+                });
+                Ok(true)
+            }
+            // Aquamarine's answer when libinput declines the device (protocol: INPUT_ADD)
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                comp.declined.push(node);
+                Ok(false)
+            }
+            Err(e) => Err(Error::Failed(format!(
+                "the compositor refused {}: {e}",
+                path.display()
+            ))),
+        }
+    }
+
+    /// Ends the compositor and takes back everything it was given, before anything goes to the
+    /// next one: its input is revoked, its process group reaped, its lease retired (the primary
+    /// session revokes it).
+    fn retire(&mut self) {
+        let Some(mut c) = self.compositor.take() else {
+            return;
+        };
+        for given in c.inputs.drain(..) {
+            revoke(&mut c.supervisor, given);
+        }
+        stop_child(&mut c.child);
+        self.live.pid.store(0, Ordering::SeqCst);
+        if self.live.leased.swap(false, Ordering::SeqCst) {
+            if let Some(agent) = &self.agent {
+                let _ = agent.release();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    match agent.next(Some(left)) {
+                        Ok(Some(AgentEvent::Finished)) => break,
+                        Ok(Some(_)) => continue,
+                        Ok(None) | Err(_) => {
+                            eprintln!(
+                                "hyprseatd: {}: the lease of {} did not end within 5 s",
+                                self.spec.name, self.spec.output
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.live.greeter.store(false, Ordering::SeqCst);
+    }
+
+    /// Brings the compositor's input in line with the seat's devices as they are now: nodes udev
+    /// isolated for the seat and not given yet are given (a device replugged, back from a resume,
+    /// just assigned), nodes that are gone are taken back. Idempotent.
+    fn reconcile(&mut self, cfg: &Config) {
+        let Some(c) = &mut self.compositor else {
+            return;
+        };
+        let now: Vec<(UsbId, input::Node, NodeIdentity)> = self
+            .spec
+            .devices
+            .iter()
+            .flat_map(|id| {
+                input::seat_evdev(&cfg.host, &self.spec.name, id)
+                    .into_iter()
+                    .map(move |(n, i)| (id.clone(), n, i))
+            })
+            .collect();
+        let (keep, gone): (Vec<_>, Vec<_>) = c
+            .inputs
+            .drain(..)
+            .partition(|g| now.iter().any(|(id, _, i)| *id == g.device && *i == g.node));
+        c.inputs = keep;
+        for g in gone {
+            revoke(&mut c.supervisor, g);
+        }
+        c.declined.retain(|d| now.iter().any(|(_, _, i)| i == d));
+        let new: Vec<_> = now
+            .into_iter()
+            .filter(|(_, _, i)| !c.inputs.iter().any(|g| g.node == *i) && !c.declined.contains(i))
+            .collect();
+        for (id, node, ident) in new {
+            match self.give_input(&node.path, &id, ident) {
+                Ok(true) => eprintln!(
+                    "hyprseatd: {}: {} given ({})",
+                    self.spec.name,
+                    node.path.display(),
+                    id.port
+                ),
+                Ok(false) => {}
+                Err(e) => eprintln!("hyprseatd: {}: {e}", self.spec.name),
+            }
+        }
+    }
+
+    /// Carries out what the daemon asked (`assign`).
+    fn handle_requests(&mut self, cfg: &Config) {
+        let pending = std::mem::take(&mut *self.live.requests.lock().unwrap());
+        for (req, reply) in pending {
+            let r = match &req {
+                Request::Take(id) => self.take(cfg, id),
+                Request::GiveBack(id) => self.give_back(cfg, id),
+            };
+            eprintln!(
+                "hyprseatd: {}: {req:?}: {}",
+                self.spec.name,
+                r.as_ref().err().map_or("done", String::as_str)
+            );
+            let _ = reply.send(r);
+        }
+    }
+
+    fn take(&mut self, cfg: &Config, id: &UsbId) -> std::result::Result<(), String> {
+        if self.spec.devices.contains(id) {
+            return Ok(());
+        }
+        let mut all = self.spec.devices.clone();
+        all.push(id.clone());
+        input::take(&cfg.host, &self.spec.name, &all, id).map_err(|e| e.to_string())?;
+        self.spec.devices = all;
+        self.reconcile(cfg);
+        Ok(())
+    }
+
+    fn give_back(&mut self, cfg: &Config, id: &UsbId) -> std::result::Result<(), String> {
+        if let Some(c) = &mut self.compositor {
+            let (mine, rest): (Vec<_>, Vec<_>) = c.inputs.drain(..).partition(|g| g.device == *id);
+            c.inputs = rest;
+            for g in mine {
+                revoke(&mut c.supervisor, g);
+            }
+        }
+        self.spec.devices.retain(|d| d != id);
+        input::give_back(&cfg.host, &self.spec.name, &self.spec.devices, id)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The compositor loses its output (the lease ended, or its agent is gone): it runs headless
+    /// meanwhile.
+    fn lose_output(&mut self) -> std::result::Result<(), String> {
+        if self.live.leased.swap(false, Ordering::SeqCst) {
+            if let Some(c) = &mut self.compositor {
+                c.supervisor
+                    .request(Supervisor::DRM_REVOKED, None, 0)
+                    .map_err(|e| format!("the compositor: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks the primary session for the output again, through a new agent.
+    fn find_output(&mut self, daemon: &dyn Daemon) {
+        match daemon.new_agent() {
+            Ok(fd) => {
+                let agent = Agent::new(fd);
+                match agent.request() {
+                    Ok(()) => {
+                        eprintln!(
+                            "hyprseatd: {}: asking for {} again",
+                            self.spec.name, self.spec.output
+                        );
+                        self.agent = Some(agent);
+                    }
+                    Err(e) => eprintln!("hyprseatd: {}: the new agent: {e}", self.spec.name),
+                }
+            }
+            Err(e) => eprintln!(
+                "hyprseatd: {}: waiting for {}: {e}",
+                self.spec.name, self.spec.output
+            ),
+        }
+    }
+
+    /// Watches the seat until it must end, and returns why. Forwards lease changes to the
+    /// compositor on the way. Losing the agent (the primary session is gone) does not end the
+    /// seat: the compositor runs headless, and when `wake` becomes readable (a display provider of
+    /// the owner connected) the daemon is asked for a new agent. On a seat with a login screen,
+    /// logins go from the login screen to the user's desktop and logouts back; elsewhere the
+    /// compositor exiting ends the seat.
+    pub fn run(
+        &mut self,
+        cfg: &Config,
+        stop: &OwnedFd,
+        wake: &OwnedFd,
+        control: &OwnedFd,
+        daemon: &dyn Daemon,
+    ) -> String {
+        loop {
+            match self.watch(cfg, stop, wake, control, daemon) {
+                Event::End(why) => return why,
+                Event::CompositorGone(why) => {
+                    let Some(account) = self.greeter.as_ref().map(|g| g.account.clone()) else {
+                        return why;
+                    };
+                    if self.live.greeter.load(Ordering::SeqCst) {
+                        return format!("the login screen ended: {why}");
+                    }
+                    let user = self.live.user.lock().unwrap().take();
+                    eprintln!(
+                        "hyprseatd: {}: {} logged out ({why})",
+                        self.spec.name,
+                        user.unwrap_or_default()
+                    );
+                    self.retire();
+                    self.close_greeter();
+                    if let Err(e) = self.show_greeter(cfg, account) {
+                        return format!("the login screen: {e}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn watch(
+        &mut self,
+        cfg: &Config,
+        stop: &OwnedFd,
+        wake: &OwnedFd,
+        control: &OwnedFd,
+        daemon: &dyn Daemon,
+    ) -> Event {
+        loop {
+            let Some(c) = &self.compositor else {
+                return Event::End("no compositor".into());
+            };
+            let mut fds = vec![
+                pollfd(stop),
+                pollfd(&c.pidfd),
+                pollfd(c.supervisor.socket()),
+                pollfd(wake),
+                pollfd(control),
+            ];
+            let udev_at = self.udev.as_ref().map(|u| {
+                fds.push(pollfd(u));
+                fds.len() - 1
+            });
+            let agent_at = self.agent.as_ref().map(|a| {
+                fds.push(pollfd(a.socket()));
+                fds.len() - 1
+            });
+            let (listener_at, conn_at) = match &self.greeter {
+                Some(g) if self.live.greeter.load(Ordering::SeqCst) => {
+                    fds.push(pollfd(&g.listener));
+                    let l = fds.len() - 1;
+                    let c = g.conn.as_ref().map(|c| {
+                        fds.push(pollfd(c));
+                        fds.len() - 1
+                    });
+                    (Some(l), c)
+                }
+                _ => (None, None),
+            };
+            // SAFETY: fds is a valid array of pollfds.
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) } < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Event::End(format!("poll: {}", io::Error::last_os_error()));
+            }
+            let ready = |i: Option<usize>| i.is_some_and(|i| fds[i].revents != 0);
+            if ready(Some(0)) {
+                return Event::End("stop requested".into());
+            }
+            if ready(Some(1)) {
+                return Event::CompositorGone("the compositor exited".into());
+            }
+            if ready(Some(2)) {
+                // the compositor sends nothing unasked: this is it going away
+                return Event::CompositorGone(
+                    "the compositor closed its supervisor channel".into(),
+                );
+            }
+            if ready(Some(3)) {
+                drain(wake);
+                if self.agent.is_none() {
+                    self.find_output(daemon);
+                }
+            }
+            if ready(Some(4)) {
+                drain(control);
+                self.handle_requests(cfg);
+            }
+            if ready(udev_at) && self.udev.as_ref().is_some_and(unix::udev_input_events) {
+                self.reconcile(cfg);
+            }
+            if ready(agent_at) {
+                if let Err(why) = self.agent_event(daemon) {
+                    return Event::End(why);
+                }
+            }
+            if ready(listener_at) {
+                self.accept_greeter();
+            }
+            if ready(conn_at) {
+                if let Some(e) = self.greeter_input(cfg, daemon) {
+                    return e;
+                }
+            }
+        }
+    }
+
+    fn agent_event(&mut self, daemon: &dyn Daemon) -> std::result::Result<(), String> {
+        let Some(agent) = &self.agent else {
+            return Ok(());
+        };
+        match agent.next(Some(Duration::ZERO)) {
+            Ok(Some(AgentEvent::Granted(lease))) => {
+                self.give_lease(lease).map_err(|e| e.to_string())
+            }
+            // the primary took the output back: the compositor runs headless until it is offered
+            // again, and the agent asks for it again by itself
+            Ok(Some(AgentEvent::Finished)) => self.lose_output(),
+            Ok(Some(AgentEvent::Denied)) | Ok(None) => Ok(()),
+            Err(e) => {
+                // the primary session is gone (or its agent): wait for it
+                eprintln!(
+                    "hyprseatd: {}: lost {}: {e}",
+                    self.spec.name, self.spec.output
+                );
+                self.agent = None;
+                self.lose_output()?;
+                // the provider may still be there (only the agent died); but a provider whose
+                // session is gone would hand out agents that die at once: retry by ourselves at
+                // most every few seconds, otherwise wait to be woken
+                let now = Instant::now();
+                if self
+                    .last_retry
+                    .is_none_or(|t| now - t > Duration::from_secs(5))
+                {
+                    self.last_retry = Some(now);
+                    self.find_output(daemon);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// A greeter connects: it replaces the previous connection. Only the greeter account (or
+    /// root) can reach the socket, and only they are accepted.
+    fn accept_greeter(&mut self) {
+        let Some(g) = &mut self.greeter else { return };
+        let Ok(conn) = unix::accept(&g.listener) else {
+            return;
+        };
+        match unix::peer(&conn) {
+            Ok(p) if p.uid == g.account.uid || p.uid == 0 => {
+                eprintln!(
+                    "hyprseatd: {}: a greeter connected (pid {})",
+                    self.spec.name, p.pid
+                );
+                g.conn = Some(conn);
+                wipe(&mut g.buf);
+            }
+            _ => {}
+        }
+    }
+
+    fn greeter_send(&self, msg: DaemonMessage) {
+        if let Some(conn) = self.greeter.as_ref().and_then(|g| g.conn.as_ref()) {
+            let bytes = msg.encode();
+            // SAFETY: a live buffer to our own socket; a greeter that does not read loses it.
+            unsafe {
+                libc::send(
+                    conn.as_raw_fd(),
+                    bytes.as_ptr().cast(),
+                    bytes.len(),
+                    libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
+                )
+            };
+        }
+    }
+
+    /// Reads what the greeter sent and acts on every complete message. Some(event) if the seat
+    /// must leave `watch` (a login changed its compositor, or failed for good).
+    fn greeter_input(&mut self, cfg: &Config, daemon: &dyn Daemon) -> Option<Event> {
+        let g = self.greeter.as_mut()?;
+        let conn = g.conn.as_ref()?;
+        let mut chunk = [0u8; 4096];
+        // SAFETY: reading into a live buffer from our own socket.
+        let n = unsafe {
+            libc::recv(
+                conn.as_raw_fd(),
+                chunk.as_mut_ptr().cast(),
+                chunk.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if n <= 0 {
+            if n == 0 || io::Error::last_os_error().kind() != io::ErrorKind::WouldBlock {
+                g.conn = None; // the greeter went away; it may connect again
+                wipe(&mut g.buf);
+            }
+            return None;
+        }
+        g.buf.extend_from_slice(&chunk[..n as usize]);
+        chunk.fill(0);
+        loop {
+            let g = self.greeter.as_mut()?;
+            match sddm::parse(&g.buf) {
+                Ok(None) => return None,
+                Err(sddm::ParseError::Invalid(why)) => {
+                    eprintln!("hyprseatd: {}: the greeter: {why}", self.spec.name);
+                    g.conn = None;
+                    wipe(&mut g.buf);
+                    return None;
+                }
+                Ok(Some((msg, used))) => {
+                    // the consumed bytes may hold a password: wipe them before dropping them
+                    g.buf[..used].fill(0);
+                    g.buf.drain(..used);
+                    match msg {
+                        GreeterMessage::Connect => {
+                            self.greeter_send(DaemonMessage::Capabilities(0));
+                            self.greeter_send(DaemonMessage::HostName(hostname()));
+                        }
+                        GreeterMessage::Power(_) => {
+                            self.greeter_send(DaemonMessage::InformationMessage(
+                                "A secondary seat cannot power the computer off".into(),
+                            ))
+                        }
+                        GreeterMessage::Login { user, password, .. } => {
+                            if let Some(e) = self.log_in(cfg, daemon, &user, password) {
+                                return Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A login from the greeter. On success the user's desktop replaces the login screen.
+    fn log_in(
+        &mut self,
+        cfg: &Config,
+        daemon: &dyn Daemon,
+        name: &str,
+        password: Secret,
+    ) -> Option<Event> {
+        let user = match daemon.claim(name) {
+            Ok(u) => u,
+            Err(why) => {
+                eprintln!(
+                    "hyprseatd: {}: login of {name:?} refused: {why}",
+                    self.spec.name
+                );
+                self.greeter_send(DaemonMessage::InformationMessage(why));
+                self.greeter_send(DaemonMessage::LoginFailed);
+                return None;
+            }
+        };
+        // claim made it this seat's user already
+        let unclaim = |seat: &mut Seat| *seat.live.user.lock().unwrap() = None;
+        let (c, login) = match spawn_with_login(cfg, &self.spec.name, &user, Role::Login) {
+            Ok((c, Some(login))) => (c, login),
+            Ok((mut c, None)) => {
+                stop_child(&mut c.child);
+                unclaim(self);
+                return None;
+            }
+            Err(e) => {
+                eprintln!("hyprseatd: {}: login of {}: {e}", self.spec.name, user.name);
+                unclaim(self);
+                self.greeter_send(DaemonMessage::LoginFailed);
+                return None;
+            }
+        };
+        let mut c = c;
+        // the helper answers after PAM's own delay on a wrong password (a few seconds)
+        let verdict = unix::send(&login, password.as_bytes(), &[])
+            .and_then(|()| unix::recv(&login, 512, Some(Duration::from_secs(30))));
+        drop(password);
+        match verdict {
+            Ok(d) if d.data == b"ok" => {}
+            other => {
+                let why = match other {
+                    Ok(d) if !d.hangup() => String::from_utf8_lossy(&d.data).into_owned(),
+                    Ok(_) => "the session helper exited".into(),
+                    Err(e) => e.to_string(),
+                };
+                eprintln!(
+                    "hyprseatd: {}: login of {}: {why}",
+                    self.spec.name, user.name
+                );
+                drop(login);
+                stop_child(&mut c.child);
+                unclaim(self);
+                self.greeter_send(DaemonMessage::LoginFailed);
+                return None;
+            }
+        }
+        eprintln!("hyprseatd: {}: {} logged in", self.spec.name, user.name);
+        self.greeter_send(DaemonMessage::LoginSucceeded);
+        // retire before grant: nothing of the login screen keeps the screen or the input
+        self.retire();
+        self.close_greeter();
+        if unix::send(&login, b"go", &[]).is_err() {
+            stop_child(&mut c.child);
+            return Some(Event::CompositorGone("the session helper exited".into()));
+        }
+        drop(login);
+        if let Err(e) = self.bring_up(cfg, c) {
+            eprintln!(
+                "hyprseatd: {}: {}'s desktop: {e}",
+                self.spec.name, user.name
+            );
+            return Some(Event::CompositorGone(e.to_string()));
+        }
+        None
+    }
+
+    /// Closes the login screen's socket (its compositor is retired separately).
+    fn close_greeter(&mut self) {
+        if let Some(g) = &mut self.greeter {
+            g.conn = None;
+            wipe(&mut g.buf);
+        }
+    }
+
+    /// Ends the seat; every step is attempted. Idempotent on what it already undid.
+    pub fn stop(&mut self, cfg: &Config) {
+        // nobody will carry out what is still asked: whoever waits hears so
+        self.live.requests.lock().unwrap().clear();
+        self.retire();
+        if let Some(agent) = self.agent.take() {
+            let _ = agent.release();
+        }
+        self.live.leased.store(false, Ordering::SeqCst);
+        if let Some(g) = self.greeter.take() {
+            let _ = fs::remove_file(&g.socket);
+        }
+        if self.isolated {
+            if let Err(e) = input::release(&cfg.host, &self.spec.name, &self.spec.devices) {
+                eprintln!("hyprseatd: {}: releasing input: {e}", self.spec.name);
+            }
+            self.isolated = false;
+        }
+    }
+}
+
+/// Takes a node back from the compositor: revoked first, so that it is ours alone even if the
+/// compositor does not answer.
+fn revoke(supervisor: &mut Supervisor, given: GivenInput) {
+    // SAFETY: an ioctl on our own descriptor; failure only means the device is gone.
+    unsafe { libc::ioctl(given.fd.as_raw_fd(), EVIOCREVOKE, 0) };
+    let _ = supervisor.request(Supervisor::INPUT_REMOVE, None, given.id);
+}
+
+fn pollfd(fd: &impl AsRawFd) -> libc::pollfd {
+    libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }
+}
+
+fn wipe(buf: &mut Vec<u8>) {
+    buf.fill(0);
+    buf.clear();
+}
+
+fn hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: a live buffer of its length.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+/// Writes a file of root's in one go: a new file renamed over the old one.
+fn write_root_file(path: &std::path::Path, text: &str, mode: u32) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let _ = fs::remove_file(&tmp);
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)?;
+    io::Write::write_all(&mut f, text.as_bytes())?;
+    f.sync_all()?;
+    fs::rename(&tmp, path)
+}
+
+fn drain(fd: &OwnedFd) {
+    let mut buf = [0u8; 64];
+    // SAFETY: reading into a live buffer from our own non-blocking pipe.
+    while unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+}
+
+fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
+    // SAFETY: plain syscall; the result is checked.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) } as RawFd;
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a new descriptor, ours.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn stop_child(child: &mut Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    // SAFETY: signalling our own child, which has not been reaped (try_wait above).
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // the session helper leads its own process group: the compositor goes with it
+    // SAFETY: signalling the process group our unreaped child leads.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.wait();
+}
+
+/// What a compositor of the seat is for.
+enum Role {
+    /// A user's desktop the policy authorized (`start --user`): their own Hyprland config.
+    Desktop,
+    /// A user's desktop after a login: as `Desktop`, once the helper authenticated them.
+    Login,
+    /// The login screen, as the greeter account, with the configuration at this path.
+    Greeter(PathBuf),
+}
+
+/// Starts a compositor as `user` in a PAM session of its own (through the session helper), with no
+/// supplementary groups, holding the other end of the supervisor channel. For a login, also returns
+/// our end of the helper's login channel: the compositor starts only once the helper has
+/// authenticated the user and we said `go`.
+fn spawn(cfg: &Config, seat: &str, user: &User, role: Role) -> Result<Compositor> {
+    spawn_with_login(cfg, seat, user, role).map(|(c, _)| c)
+}
+
+fn spawn_with_login(
+    cfg: &Config,
+    seat: &str,
+    u: &User,
+    role: Role,
+) -> Result<(Compositor, Option<OwnedFd>)> {
+    let log_name = match role {
+        Role::Greeter(_) => format!("{seat}.greeter.log"),
+        _ => format!("{seat}.log"),
+    };
+    // root's: it outlives the seat, for whoever debugs it
+    let log = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(cfg.run_dir.join(log_name))
+        .map_err(failed("compositor log"))?;
+
+    let (ours, theirs) = unix::seqpacket_pair().map_err(failed("socketpair"))?;
+    let child_fd = theirs.as_raw_fd();
+    let login = match role {
+        Role::Login => Some(unix::seqpacket_pair().map_err(failed("socketpair"))?),
+        _ => None,
+    };
+    let login_fd = login.as_ref().map(|(_, theirs)| theirs.as_raw_fd());
+    let mut cmd = Command::new(&cfg.session_helper);
+    cmd.arg(&u.name);
+    if let Some(d) = &cfg.pam_confdir {
+        cmd.arg("--pam-confdir").arg(d);
+    }
+    match &role {
+        Role::Greeter(_) => {
+            cmd.args(["--class", "greeter"]);
+        }
+        Role::Login => {
+            cmd.args(["--service", LOGIN_SERVICE, "--login-fd"])
+                .arg(login_fd.unwrap().to_string());
+        }
+        Role::Desktop => {}
+    }
+    cmd.arg("--").arg(&cfg.hyprland);
+    if let Role::Greeter(config) = &role {
+        cmd.arg("--config").arg(config);
+    }
+    cmd.env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin")
+        .env("HOME", &u.home)
+        .env("USER", &u.name)
+        .env("LOGNAME", &u.name)
+        .env("AQ_SUPERVISOR_FD", child_fd.to_string())
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(failed("compositor log"))?)
+        .stderr(log);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in [Some(child_fd), login_fd].into_iter().flatten() {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().map_err(failed("starting the session helper"))?;
+    drop(theirs);
+    let pidfd = match pidfd_open(child.id()) {
+        Ok(p) => p,
+        Err(e) => {
+            stop_child(&mut child);
+            return Err(failed("watching the compositor")(e));
+        }
+    };
+    let c = Compositor {
+        child,
+        supervisor: Supervisor::new(ours),
+        pidfd,
+        inputs: Vec::new(),
+        next_input: 0,
+        declined: Vec::new(),
+    };
+    Ok((c, login.map(|(ours, _)| ours)))
+}

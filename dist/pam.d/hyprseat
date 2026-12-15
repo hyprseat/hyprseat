@@ -1,0 +1,7 @@
+# Sessions of Hyprseat's secondary seats, opened by hyprseat-session for hyprseatd once its policy
+# (/etc/hyprseat/policy.conf) has authorized the seat. Nobody authenticates through this service:
+# it has no way in (auth: pam_deny); the greeter of a seat will authenticate with its own.
+auth     required pam_deny.so
+account  include  system-login
+password required pam_deny.so
+session  include  system-login

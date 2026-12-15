@@ -1,0 +1,237 @@
+"""Minimal libdrm bindings (ctypes) for the end-to-end tests: be the DRM master of the test
+device, create and revoke leases, and observe what is being scanned out."""
+
+import ctypes
+import ctypes.util
+import os
+from dataclasses import dataclass
+
+_lib = ctypes.CDLL(ctypes.util.find_library("drm") or "libdrm.so.2", use_errno=True)
+
+_u32p = ctypes.POINTER(ctypes.c_uint32)
+
+DRM_MODE_CONNECTED = 1
+DRM_MODE_CONNECTOR_VIRTUAL = 15
+DRM_MODE_OBJECT_PLANE = 0xEEEEEEEE
+PLANE_TYPE_PRIMARY = 1
+DRM_CLIENT_CAP_UNIVERSAL_PLANES = 2
+
+
+class _Res(ctypes.Structure):
+    _fields_ = [
+        ("count_fbs", ctypes.c_int), ("fbs", _u32p),
+        ("count_crtcs", ctypes.c_int), ("crtcs", _u32p),
+        ("count_connectors", ctypes.c_int), ("connectors", _u32p),
+        ("count_encoders", ctypes.c_int), ("encoders", _u32p),
+        ("min_width", ctypes.c_uint32), ("max_width", ctypes.c_uint32),
+        ("min_height", ctypes.c_uint32), ("max_height", ctypes.c_uint32),
+    ]
+
+
+class _Connector(ctypes.Structure):
+    _fields_ = [
+        ("connector_id", ctypes.c_uint32), ("encoder_id", ctypes.c_uint32),
+        ("connector_type", ctypes.c_uint32), ("connector_type_id", ctypes.c_uint32),
+        ("connection", ctypes.c_int), ("mmWidth", ctypes.c_uint32), ("mmHeight", ctypes.c_uint32),
+        ("subpixel", ctypes.c_int), ("count_modes", ctypes.c_int), ("modes", ctypes.c_void_p),
+        ("count_props", ctypes.c_int), ("props", _u32p), ("prop_values", ctypes.POINTER(ctypes.c_uint64)),
+        ("count_encoders", ctypes.c_int), ("encoders", _u32p),
+    ]
+
+
+class _Encoder(ctypes.Structure):
+    _fields_ = [
+        ("encoder_id", ctypes.c_uint32), ("encoder_type", ctypes.c_uint32), ("crtc_id", ctypes.c_uint32),
+        ("possible_crtcs", ctypes.c_uint32), ("possible_clones", ctypes.c_uint32),
+    ]
+
+
+class _PlaneRes(ctypes.Structure):
+    _fields_ = [("count_planes", ctypes.c_uint32), ("planes", _u32p)]
+
+
+class _Plane(ctypes.Structure):
+    _fields_ = [
+        ("count_formats", ctypes.c_uint32), ("formats", _u32p), ("plane_id", ctypes.c_uint32),
+        ("crtc_id", ctypes.c_uint32), ("fb_id", ctypes.c_uint32),
+        ("crtc_x", ctypes.c_uint32), ("crtc_y", ctypes.c_uint32), ("x", ctypes.c_uint32), ("y", ctypes.c_uint32),
+        ("possible_crtcs", ctypes.c_uint32), ("gamma_size", ctypes.c_uint32),
+    ]
+
+
+class _ObjectProps(ctypes.Structure):
+    _fields_ = [("count_props", ctypes.c_uint32), ("props", _u32p), ("prop_values", ctypes.POINTER(ctypes.c_uint64))]
+
+
+class _Property(ctypes.Structure):
+    _fields_ = [("prop_id", ctypes.c_uint32), ("flags", ctypes.c_uint32), ("name", ctypes.c_char * 32)]
+
+
+class _LesseeList(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_uint32)]  # followed by count u32 lessee ids
+
+
+def _sig(name, restype, *argtypes):
+    fn = getattr(_lib, name)
+    fn.restype, fn.argtypes = restype, list(argtypes)
+    return fn
+
+
+_getResources = _sig("drmModeGetResources", ctypes.POINTER(_Res), ctypes.c_int)
+_freeResources = _sig("drmModeFreeResources", None, ctypes.POINTER(_Res))
+_getConnector = _sig("drmModeGetConnector", ctypes.POINTER(_Connector), ctypes.c_int, ctypes.c_uint32)
+_freeConnector = _sig("drmModeFreeConnector", None, ctypes.POINTER(_Connector))
+_getEncoder = _sig("drmModeGetEncoder", ctypes.POINTER(_Encoder), ctypes.c_int, ctypes.c_uint32)
+_freeEncoder = _sig("drmModeFreeEncoder", None, ctypes.POINTER(_Encoder))
+_getPlaneResources = _sig("drmModeGetPlaneResources", ctypes.POINTER(_PlaneRes), ctypes.c_int)
+_freePlaneResources = _sig("drmModeFreePlaneResources", None, ctypes.POINTER(_PlaneRes))
+_getPlane = _sig("drmModeGetPlane", ctypes.POINTER(_Plane), ctypes.c_int, ctypes.c_uint32)
+_freePlane = _sig("drmModeFreePlane", None, ctypes.POINTER(_Plane))
+_getProps = _sig("drmModeObjectGetProperties", ctypes.POINTER(_ObjectProps), ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32)
+_freeProps = _sig("drmModeFreeObjectProperties", None, ctypes.POINTER(_ObjectProps))
+_getProperty = _sig("drmModeGetProperty", ctypes.POINTER(_Property), ctypes.c_int, ctypes.c_uint32)
+_freeProperty = _sig("drmModeFreeProperty", None, ctypes.POINTER(_Property))
+_setClientCap = _sig("drmSetClientCap", ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_uint64)
+_isMaster = _sig("drmIsMaster", ctypes.c_int, ctypes.c_int)
+_createLease = _sig("drmModeCreateLease", ctypes.c_int, ctypes.c_int, _u32p, ctypes.c_int, ctypes.c_int, _u32p)
+_revokeLease = _sig("drmModeRevokeLease", ctypes.c_int, ctypes.c_int, ctypes.c_uint32)
+_listLessees = _sig("drmModeListLessees", ctypes.POINTER(_LesseeList), ctypes.c_int)
+_free = _sig("drmFree", None, ctypes.c_void_p)
+_setCrtc = _sig("drmModeSetCrtc", ctypes.c_int, ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                _u32p, ctypes.c_int, ctypes.c_void_p)
+
+
+@dataclass(frozen=True)
+class Pipe:
+    """One display path: a connector with the CRTC and primary plane that drive it."""
+
+    name: str
+    connector: int
+    crtc: int
+    plane: int
+
+    @property
+    def objects(self):
+        return [self.connector, self.crtc, self.plane]
+
+
+class Master:
+    """The DRM master of the test device (first opener), as the primary seat's compositor is."""
+
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+        if not _isMaster(self.fd):
+            os.close(self.fd)
+            raise RuntimeError(f"{path}: not DRM master (is another process using it?)")
+        _setClientCap(self.fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
+        self.blank()
+
+    def blank(self):
+        """Turns every pipe off. When its last client goes away the kernel puts the fbdev console
+        back on all of them, so a framebuffer seen later would prove nothing."""
+        for pipe in self.pipes():
+            ret = _setCrtc(self.fd, pipe.crtc, 0, 0, 0, None, 0, None)
+            if ret < 0:
+                raise OSError(-ret, f"drmModeSetCrtc({pipe.crtc}, off)")
+
+    def close(self):
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+    def _plane_type(self, plane_id):
+        props = _getProps(self.fd, plane_id, DRM_MODE_OBJECT_PLANE)
+        try:
+            for i in range(props.contents.count_props):
+                prop = _getProperty(self.fd, props.contents.props[i])
+                try:
+                    if prop.contents.name == b"type":
+                        return props.contents.prop_values[i]
+                finally:
+                    _freeProperty(prop)
+        finally:
+            _freeProps(props)
+        return None
+
+    def pipes(self):
+        """Connected connectors, each with the CRTC and primary plane that can drive it."""
+        res = _getResources(self.fd)
+        planes = _getPlaneResources(self.fd)
+        if not res or not planes:
+            raise OSError(ctypes.get_errno(), "drmModeGetResources")
+        try:
+            crtcs = [res.contents.crtcs[i] for i in range(res.contents.count_crtcs)]
+            primaries = {}
+            for i in range(planes.contents.count_planes):
+                pid = planes.contents.planes[i]
+                plane = _getPlane(self.fd, pid)
+                possible = plane.contents.possible_crtcs
+                _freePlane(plane)
+                if self._plane_type(pid) == PLANE_TYPE_PRIMARY:
+                    for idx in range(len(crtcs)):
+                        if possible & (1 << idx):
+                            primaries.setdefault(idx, pid)
+
+            result = []
+            for i in range(res.contents.count_connectors):
+                conn = _getConnector(self.fd, res.contents.connectors[i])
+                c = conn.contents
+                try:
+                    if c.connection != DRM_MODE_CONNECTED or c.count_encoders < 1:
+                        continue
+                    enc = _getEncoder(self.fd, c.encoders[0])
+                    possible = enc.contents.possible_crtcs
+                    _freeEncoder(enc)
+                    idx = next(k for k in range(len(crtcs)) if possible & (1 << k))
+                    kind = "Virtual" if c.connector_type == DRM_MODE_CONNECTOR_VIRTUAL else f"type{c.connector_type}"
+                    result.append(Pipe(f"{kind}-{c.connector_type_id}", c.connector_id, crtcs[idx], primaries[idx]))
+                finally:
+                    _freeConnector(conn)
+            return sorted(result, key=lambda p: p.name)
+        finally:
+            _freePlaneResources(planes)
+            _freeResources(res)
+
+    def lease(self, objects):
+        """Returns (lease fd, lessee id)."""
+        arr = (ctypes.c_uint32 * len(objects))(*objects)
+        lessee = ctypes.c_uint32(0)
+        fd = _createLease(self.fd, arr, len(objects), os.O_CLOEXEC, ctypes.byref(lessee))
+        if fd < 0:
+            raise OSError(-fd, f"drmModeCreateLease({objects})")
+        return fd, lessee.value
+
+    def revoke(self, lessee):
+        ret = _revokeLease(self.fd, lessee)
+        if ret < 0:
+            raise OSError(-ret, f"drmModeRevokeLease({lessee})")
+
+    def lessees(self):
+        lst = _listLessees(self.fd)
+        if not lst:
+            raise OSError(ctypes.get_errno(), "drmModeListLessees")
+        try:
+            count = lst.contents.count
+            ids = ctypes.cast(ctypes.addressof(lst.contents) + ctypes.sizeof(ctypes.c_uint32), _u32p)
+            return [ids[i] for i in range(count)]
+        finally:
+            _free(lst)
+
+    def scanout(self, pipe):
+        """Framebuffer on the pipe's primary plane (0 when it shows nothing)."""
+        plane = _getPlane(self.fd, pipe.plane)
+        try:
+            return plane.contents.fb_id if plane.contents.crtc_id == pipe.crtc else 0
+        finally:
+            _freePlane(plane)
+
+
+def find_test_card(name="hyprseat-test"):
+    """/dev/dri/cardN of the VKMS test device (see vkms.sh), or None."""
+    for bus in ("faux", "platform"):
+        base = f"/sys/devices/{bus}/{name}/drm"
+        if os.path.isdir(base):
+            for entry in sorted(os.listdir(base)):
+                if entry.startswith("card"):
+                    return f"/dev/dri/{entry}"
+    return None
