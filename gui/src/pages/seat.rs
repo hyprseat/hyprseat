@@ -1,0 +1,212 @@
+//! One seat: its screens, its devices, who sits there; giving devices back, adding them, stopping it.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use adw::prelude::*;
+use hyprseatd::api::{self, Op};
+
+use crate::state::{self, Snapshot};
+use crate::ui::{self, Page, C};
+
+struct Detail {
+    seat: String,
+    dialog: adw::Dialog,
+    page: adw::PreferencesPage,
+    groups: RefCell<Vec<adw::PreferencesGroup>>,
+    stop: gtk::Button,
+}
+
+pub fn open(c: &C, seat: &str) {
+    let dialog = adw::Dialog::builder()
+        .title(seat)
+        .content_width(560)
+        .content_height(620)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    let page = adw::PreferencesPage::new();
+    view.set_content(Some(&page));
+    let stop = gtk::Button::with_label("Stop seat…");
+    stop.add_css_class("destructive-action");
+    stop.add_css_class("pill");
+    stop.set_halign(gtk::Align::Center);
+    stop.set_margin_top(6);
+    stop.set_margin_bottom(18);
+    view.add_bottom_bar(&stop);
+    dialog.set_child(Some(&view));
+
+    let d = Rc::new(Detail {
+        seat: seat.to_string(),
+        dialog: dialog.clone(),
+        page,
+        groups: RefCell::new(Vec::new()),
+        stop: stop.clone(),
+    });
+    {
+        let (c2, w) = (c.clone(), Rc::downgrade(&d));
+        stop.connect_clicked(move |_| {
+            let Some(d) = w.upgrade() else { return };
+            let s = c2.snapshot();
+            if let Some(st) = s.seats.iter().find(|x| x.seat == d.seat) {
+                stop_then(&c2, st, Some(d.dialog.clone()));
+            }
+        });
+    }
+    let as_page: Rc<dyn Page> = d.clone();
+    c.pages.borrow_mut().push(as_page.clone());
+    {
+        let (c2, weak): (C, Weak<dyn Page>) = (c.clone(), Rc::downgrade(&as_page));
+        dialog.connect_closed(move |_| {
+            if let Some(p) = weak.upgrade() {
+                c2.pages.borrow_mut().retain(|x| !Rc::ptr_eq(x, &p));
+            }
+        });
+    }
+    d.render(c, &c.snapshot());
+    dialog.present(Some(&c.window));
+}
+
+impl Page for Detail {
+    fn render(&self, c: &C, s: &Snapshot) {
+        let Some(st) = s.seats.iter().find(|x| x.seat == self.seat) else {
+            // stopped meanwhile
+            self.dialog.close();
+            return;
+        };
+        for g in self.groups.borrow_mut().drain(..) {
+            self.page.remove(&g);
+        }
+        self.stop.set_visible(s.admin);
+        let n = s.number(&st.seat).unwrap_or(0);
+
+        let who = adw::PreferencesGroup::new();
+        let row = adw::ActionRow::builder()
+            .title(ui::person(&st.user).unwrap_or("Nobody signed in"))
+            .subtitle(ui::state_words(&st.state, &st.user).0)
+            .build();
+        row.add_prefix(&ui::chip(n));
+        who.add(&row);
+
+        let screens = adw::PreferencesGroup::builder().title("Screens").build();
+        for name in &st.outputs {
+            let o = s.output(name);
+            let r = adw::ActionRow::builder()
+                .title(o.map(state::screen_name).unwrap_or_else(|| name.clone()))
+                .subtitle(match o {
+                    Some(o) if o.connected => match &o.mode {
+                        Some(m) => format!("{name} · {m}"),
+                        None => name.clone(),
+                    },
+                    _ => format!("{name} · unplugged or off; the seat takes it when it is on"),
+                })
+                .build();
+            if o.is_some_and(|o| o.connected) && st.state != "waiting" {
+                let b = ui::text_button("Show");
+                b.set_tooltip_text(Some("Show the seat's name on this screen"));
+                let (c2, name) = (c.clone(), name.clone());
+                b.connect_clicked(move |_| ui::show_on(&c2, &name));
+                r.add_suffix(&b);
+            }
+            screens.add(&r);
+        }
+
+        let devices = adw::PreferencesGroup::builder().title("Devices").build();
+        if s.admin {
+            devices.set_header_suffix(Some(&add_menu(c, s, &st.seat)));
+        }
+        if st.devices.is_empty() {
+            devices.add(&adw::ActionRow::builder().title("None").build());
+        }
+        for id in &st.devices {
+            let r = adw::ActionRow::builder()
+                .title(state::devices_in_words(s, std::slice::from_ref(id)))
+                .subtitle(id)
+                .build();
+            if s.admin {
+                let b = ui::text_button("Give back");
+                b.set_tooltip_text(Some("Back to your desktop, at once"));
+                let (c2, id) = (c.clone(), id.clone());
+                b.connect_clicked(move |_| {
+                    c2.act(
+                        Op::Assign {
+                            device: id.clone(),
+                            seat: None,
+                        },
+                        "Given back to your desktop",
+                    )
+                });
+                r.add_suffix(&b);
+            }
+            devices.add(&r);
+        }
+
+        let mut gs = self.groups.borrow_mut();
+        for g in [who, screens, devices] {
+            self.page.add(&g);
+            gs.push(g);
+        }
+    }
+}
+
+/// "Add…": the devices on your desktop that a seat may take.
+fn add_menu(c: &C, s: &Snapshot, seat: &str) -> gtk::MenuButton {
+    let pop = gtk::Popover::new();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let mine: Vec<&api::Device> = s
+        .devices
+        .iter()
+        .filter(|d| d.seat.is_none() && d.shared.is_empty() && d.selectable)
+        .collect();
+    if mine.is_empty() {
+        col.append(&ui::placeholder("Nothing on your desktop can move."));
+    }
+    for d in mine {
+        let b = gtk::Button::with_label(&format!("{} · {}", d.name, d.id));
+        b.add_css_class("flat");
+        if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+            l.set_xalign(0.0);
+        }
+        let (c2, id, seat, pop2) = (c.clone(), d.id.clone(), seat.to_string(), pop.clone());
+        b.connect_clicked(move |_| {
+            pop2.popdown();
+            c2.act(
+                Op::Assign {
+                    device: id.clone(),
+                    seat: Some(seat.clone()),
+                },
+                format!("Moved to {seat}"),
+            );
+        });
+        col.append(&b);
+    }
+    pop.set_child(Some(&col));
+    let m = gtk::MenuButton::builder()
+        .label("Add…")
+        .popover(&pop)
+        .valign(gtk::Align::Center)
+        .build();
+    m.add_css_class("flat");
+    m
+}
+
+/// Asks, then stops the seat.
+pub fn stop(c: &C, st: &api::SeatStatus) {
+    stop_then(c, st, None);
+}
+
+fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
+    let body = match ui::person(&st.user) {
+        Some(p) => format!(
+            "{p}’s desktop closes, and what is not saved there is lost. Its devices come back to you; its screens stay free."
+        ),
+        None => "The login screen goes away. Its devices come back to you; its screens stay free.".into(),
+    };
+    let seat = st.seat.clone();
+    c.confirm(&format!("Stop {seat}?"), &body, "Stop", true, move |c| {
+        if let Some(d) = close {
+            d.close();
+        }
+        c.act(Op::Stop { seat: seat.clone() }, format!("{seat} stopped"));
+    });
+}

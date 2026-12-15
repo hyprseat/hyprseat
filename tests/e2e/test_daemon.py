@@ -479,7 +479,7 @@ class DaemonSeat(unittest.TestCase):
             subprocess.run(["umount", "-l", m], check=False)
         subprocess.run(["rm", "-rf", "--one-file-system", str(self.root), str(self.run_dir),
                         str(self.run_dir) + "-media"], check=False)
-        harness.cleanup(str(self.workdir), keep=failed)
+        harness.cleanup(str(self.workdir), keep=failed or bool(os.environ.get("HYPRSEAT_E2E_KEEP")))
 
     def spawn(self, p, *args):
         self.procs.append(p)
@@ -915,6 +915,27 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(p.returncode, 0, err)
         r = self.cli("show", "Virtual-9")
         self.assertIn("no output Virtual-9", r.stderr)
+
+    def test_the_app_shows_what_runs(self):
+        """The app against the real daemon, in a headless weston: every answer it asks for parses, and
+        it draws (HYPRSEAT_E2E_KEEP=1 keeps the screenshot, in the test's workdir: look at it)."""
+        app = ROOT / "target/debug/hyprseat-app"
+        if not app.exists() or not shutil.which("weston"):
+            self.skipTest("no app build (cargo build) or no weston")
+        self.start_a()
+        self.start_seat()
+        shots = Path(self.workdir) / "app"
+        shots.mkdir()
+        os.chown(shots, *self.user)
+        uid, gid = self.user
+        r = subprocess.run(["bash", str(ROOT / "tests/gui/shot.sh"), str(shots), "--page", "seats"],
+                           env={"PATH": "/usr/bin", "HOME": pwd.getpwuid(uid).pw_dir,
+                                "HYPRSEAT_SOCKET": str(self.socket), "HYPRSEAT_APP": str(app), "SHOT_WAIT": "4"},
+                           capture_output=True, text=True, timeout=90, user=uid, group=gid, extra_groups=[])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(list(shots.glob("*.png")), r.stderr)
+        failed = [line for line in r.stderr.splitlines() if line.startswith("hyprseat-app: ")]
+        self.assertEqual(failed, [], "requests of the app failed")
 
     def identify(self, *args, user=None):
         uid, gid = user or self.user

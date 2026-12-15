@@ -112,10 +112,12 @@ gadgets (`dummy_hcd`). They don't exercise the NVIDIA driver.
 You need:
 - Hyprland and Aquamarine with the patch series in `patches/` (also the `hyprseat/*` branches of
   the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), installed under `/opt/hyprseat`;
-- SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain.
+- SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain;
+- for the app, GTK 4.14 and libadwaita 1.6 or newer; for showing a seat's name on its screens,
+  pango and cairo.
 
 ```sh
-cargo build --release -p hyprseatd -p hyprseat-overlay && make -C agent
+cargo build --release -p hyprseatd -p hyprseat-overlay -p hyprseat-app && make -C agent
 sudo scripts/dev-install.sh install     # /opt/hyprseat, PAM services, /etc/hyprseat/policy.conf
 ```
 
@@ -133,7 +135,15 @@ hyprseat status
 ```
 
 The TV now shows a login screen, driven by the mouse on `3-7` and whatever is plugged into port
-`3-10`. `hyprseat stop tv` gives everything back.
+`3-10`. `hyprseat stop tv` gives the devices back; the TV stays free for the next seat.
+
+The app does the same with a few clicks: `hyprseat-app`, then New seat (you pick the keyboard and
+the mouse by using them). Whoever sits at a seat gets their sticks and Eject from a small panel,
+started with their session:
+
+```
+exec-once = hyprseat-app --panel --background    # in their hyprland.conf
+```
 
 ## Commands
 
@@ -161,8 +171,8 @@ for whatever is plugged in there.
 - [x] **M1–M3**: leases, supervised compositors, input isolation, login screens, the CLI alpha.
 - [ ] **M4**: every kind of device, exclusive or shared; a system audio broker; storage (written
   and tested; the last hardware tests are under way).
-- [ ] **M5**: a graphical app and saved setups (mockup approved; the daemon's side is written and
-  tested, the app is next).
+- [ ] **M5**: a graphical app and saved setups (the daemon's side, the app and the seat user's
+  panel are written and tested on virtual hardware; the real computer is next).
 - [ ] **M6**: packages, compatibility, a neutral owner of the screens.
 
 ## Repository
@@ -172,6 +182,7 @@ for whatever is plugged in there.
 | `daemon/` | `hyprseatd`, the `hyprseat` CLI, `hyprseat-session` (PAM), the API |
 | `agent/` | the lease agent that runs in your session |
 | `overlay/` | `hyprseat-overlay`: a seat's name on its screens |
+| `gui/` | `hyprseat-app`, the app (GTK4, libadwaita) |
 | `patches/` | Hyprland and Aquamarine patch series |
 | `packaging/` | configs of the audio broker and system users |
 | `docs/` | design notes and the compositor supervisor protocol |

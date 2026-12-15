@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hyprseat panel
+GenericName=Your seat
+Comment=Your sticks and what is shared with your seat
+Exec=hyprseat-app --panel
+Icon=drive-removable-media
+Terminal=false
+Categories=Utility;
+StartupNotify=true

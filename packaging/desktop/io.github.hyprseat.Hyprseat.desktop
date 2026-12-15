@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hyprseat
+GenericName=Seats
+Comment=Seats, screens and devices: several people on one computer
+Exec=hyprseat-app
+Icon=video-display
+Terminal=false
+Categories=Settings;
+Keywords=multiseat;seat;screen;monitor;keyboard;mouse;share;
+StartupNotify=true
