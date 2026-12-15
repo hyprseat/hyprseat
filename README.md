@@ -155,6 +155,7 @@ exec-once = hyprseat-app --panel --background    # in their hyprland.conf
 | `identify` | press a key or move a mouse: it names that device |
 | `show <output>` | the name of its seat on that screen, for a few seconds |
 | `lend <output>` · `reclaim <output>` | take a screen off your desktop for the seats · put it back where it was |
+| `lock` · `sign-out` | at a seat: lock your screen (hyprlock, or logind) · end your desktop, back to the login screen |
 | `assign <claim> <seat>` · `unassign <claim>` | move a device now, even in use · give it back to you |
 | `share <claim> <seat>[:ro]...` · `unshare <claim>` | share with the seats named (`seat0`: you) · end the share |
 | `media` · `eject [--force] <claim>\|<path>` · `mount <claim>` | mounted sticks · close your side of one · open it again |

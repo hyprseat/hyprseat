@@ -419,7 +419,7 @@ class DaemonSeat(unittest.TestCase):
         self.cli_path = self.root / "hyprseat"
         self.agent_path = self.root / "hyprseat-lease-agent"
         for src, dst in ((CLI, self.cli_path), (harness.AGENT, self.agent_path),
-                         (OVERLAY, self.root / "hyprseat-overlay")):
+                         (OVERLAY, self.root / "hyprseat-overlay"), (harness.HYPRCTL, self.root / "hyprctl")):
             shutil.copy(src, dst)
             os.chmod(dst, 0o755)
         self.policy = self.root / "policy.conf"
@@ -555,6 +555,18 @@ class DaemonSeat(unittest.TestCase):
         if out.returncode != 0:
             return {}
         return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+
+    def as_seat_user(self, user, *args):
+        """Runs hyprseat as `user`, in their seat's session (as their panel does)."""
+        pw = pwd.getpwnam(user)
+        runtime = Path(f"/run/user/{pw.pw_uid}")
+        sig = next((p.name for p in (runtime / "hypr").iterdir() if (p / ".socket.sock").exists()), "")
+        env = {"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(runtime), "HYPRLAND_INSTANCE_SIGNATURE": sig,
+               "HYPRSEAT_HYPRCTL": str(self.root / "hyprctl"), "HOME": pw.pw_dir}
+        r = subprocess.run([str(self.cli_path), "--socket", str(self.socket), *args], capture_output=True, text=True,
+                           timeout=30, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
 
     @staticmethod
     def b_hyprctl(*args, user="mslab14"):
@@ -1288,8 +1300,9 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_outputs("mslab15") == {"Virtual-2"}, 15, "mslab15's desktop to show Virtual-2")
         wait_for(lambda: self.b_mice("mslab15") == {self.mice[0].name}, 10, "mslab15's desktop to get the mouse")
         self.assertRegex(self.cli("status").stdout, r"e2e\s+running\s+Virtual-2\s+user mslab15")
-        # logging out: back to the login screen, on the same output and mouse
-        os.kill(self.b_proc("mslab15"), signal.SIGTERM)
+        # signing out (the seat panel's Sign out, as the user): back to the login screen, on the same
+        # output and mouse
+        self.as_seat_user("mslab15", "sign-out")
         wait_for(lambda: re.search(r"e2e\s+greeter\s+Virtual-2\s+user -", self.cli("status").stdout), 20,
                  "the login screen to be back")
         wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen to show Virtual-2")

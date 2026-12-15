@@ -5,6 +5,9 @@
 //! your desktop and seats can lease it. Where it was (mode, position, scale, transform) is kept in
 //! `$XDG_STATE_HOME/hyprseat/lent.json`, so that taking it back puts it where it was. Your
 //! configuration file is not touched: reloading it applies what it says again.
+//!
+//! And for whoever sits at a seat: locking their screen, signing out (their compositor exits, and
+//! the seat shows the login screen again).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -170,6 +173,60 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         keep(&all)?;
     }
     Ok(())
+}
+
+/// Ends your desktop: your compositor exits (a seat then shows its login screen again).
+pub fn sign_out() -> Result<(), String> {
+    // a Lua configuration dispatches Lua; an older one, the dispatcher's name
+    let out = hyprctl()
+        .args(["dispatch", "hl.dsp.exit()"])
+        .output()
+        .map_err(|e| format!("hyprctl: {e}"))?;
+    if out.status.success()
+        && String::from_utf8_lossy(&out.stdout)
+            .trim_start()
+            .starts_with("ok")
+    {
+        return Ok(());
+    }
+    let out = hyprctl()
+        .args(["dispatch", "exit"])
+        .output()
+        .map_err(|e| format!("hyprctl: {e}"))?;
+    if out.status.success()
+        && String::from_utf8_lossy(&out.stdout)
+            .trim_start()
+            .starts_with("ok")
+    {
+        return Ok(());
+    }
+    Err("your compositor did not exit".into())
+}
+
+/// Locks your screen: with hyprlock when there is one, or through logind (whatever locker your
+/// session listens with).
+pub fn lock() -> Result<(), String> {
+    let hyprlock = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d.join("hyprlock").is_file()))
+        .unwrap_or(false);
+    if hyprlock {
+        Command::new("hyprlock")
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("hyprlock: {e}"))
+    } else {
+        let ok = Command::new("loginctl")
+            .arg("lock-session")
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            Ok(())
+        } else {
+            Err("nothing here locks the screen (hyprlock is not installed)".into())
+        }
+    }
 }
 
 #[cfg(test)]

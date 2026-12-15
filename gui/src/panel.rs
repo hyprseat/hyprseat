@@ -21,6 +21,8 @@ struct Panel {
     window: adw::ApplicationWindow,
     title: adw::WindowTitle,
     page: adw::PreferencesPage,
+    /// Lock and Sign out: at a seat (your own desktop has its own ways).
+    actions: gtk::Box,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     toasts: adw::ToastOverlay,
     snap: RefCell<Rc<Snapshot>>,
@@ -64,6 +66,18 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
     view.add_top_bar(&header);
     let page = adw::PreferencesPage::new();
     view.set_content(Some(&page));
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    actions.set_halign(gtk::Align::Center);
+    actions.set_margin_top(6);
+    actions.set_margin_bottom(12);
+    let lock = gtk::Button::with_label("Lock");
+    lock.add_css_class("pill");
+    let out = gtk::Button::with_label("Sign out…");
+    out.add_css_class("pill");
+    actions.append(&lock);
+    actions.append(&out);
+    actions.set_visible(false);
+    view.add_bottom_bar(&actions);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&view));
     window.set_content(Some(&toasts));
@@ -75,6 +89,7 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
         window: window.clone(),
         title,
         page,
+        actions,
         groups: RefCell::new(Vec::new()),
         toasts,
         snap: RefCell::new(Rc::new(Snapshot::default())),
@@ -90,6 +105,43 @@ fn build(app: &adw::Application, show: bool) -> Rc<Panel> {
                 p.fresh.borrow_mut().take();
                 p.busy.borrow_mut().take();
             }
+        });
+    }
+    {
+        let w = Rc::downgrade(&p);
+        lock.connect_clicked(move |_| {
+            let Some(p) = w.upgrade() else { return };
+            p.window.set_visible(false);
+            if let Err(e) = hyprseatd::desktop::lock() {
+                p.window.present();
+                p.toast(&ui::sentence(&e));
+            }
+        });
+    }
+    {
+        let w = Rc::downgrade(&p);
+        out.connect_clicked(move |_| {
+            let Some(p) = w.upgrade() else { return };
+            let d = adw::AlertDialog::new(
+                Some("Sign out?"),
+                Some("What is not saved is lost. The seat shows the login screen again, for the next person."),
+            );
+            d.add_response("cancel", "Cancel");
+            d.add_response("out", "Sign out");
+            d.set_response_appearance("out", adw::ResponseAppearance::Destructive);
+            d.set_default_response(Some("cancel"));
+            let w2 = Rc::downgrade(&p);
+            d.connect_response(None, move |_, r| {
+                if r != "out" {
+                    return;
+                }
+                if let Some(p) = w2.upgrade() {
+                    if let Err(e) = hyprseatd::desktop::sign_out() {
+                        p.toast(&ui::sentence(&e));
+                    }
+                }
+            });
+            d.present(Some(&p.window));
         });
     }
     let events = client::watch();
@@ -175,6 +227,7 @@ impl Panel {
             return;
         }
         let seat = my_seat(&s);
+        self.actions.set_visible(seat.is_some());
         match seat {
             Some(st) => self.title.set_title(&st.seat),
             None => self.title.set_title("Your desktop"),

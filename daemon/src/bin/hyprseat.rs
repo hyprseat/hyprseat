@@ -6,6 +6,7 @@
 //!   hyprseat [--socket PATH] show <output> [--seconds N]
 //!   hyprseat [--socket PATH] lend <output>
 //!   hyprseat [--socket PATH] reclaim <output>
+//!   hyprseat lock | sign-out
 //!   hyprseat [--socket PATH] watch
 //!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
 //!   hyprseat [--socket PATH] stop <seat>
@@ -29,7 +30,8 @@
 //!
 //! `lend` takes a screen off your desktop for the seats, and `reclaim` puts it back where it was
 //! (through your compositor, as you: see daemon/src/desktop.rs); a screen a seat uses is not
-//! reclaimed.
+//! reclaimed. `lock` and `sign-out` are for whoever sits at a seat: their screen locked, their
+//! desktop ended (the seat shows its login screen again).
 //!
 //! `provide` runs for the whole of the primary session (`exec-once = hyprseat provide`) and ends
 //! with it: the daemon asks it for the outputs its seats need, and it starts a lease agent for each
@@ -452,7 +454,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let cmd = args
         .next()
         .ok_or(
-            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
+            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | lock | sign-out | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>]",
         )?;
     match cmd.as_str() {
         "status" => {
@@ -558,6 +560,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
             desktop::reclaim(&output)?;
             println!("{output} is on your desktop again");
         }
+        "lock" => desktop::lock()?,
+        "sign-out" => desktop::sign_out()?,
         "watch" => {
             let sock = unix::connect(&socket)
                 .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;
