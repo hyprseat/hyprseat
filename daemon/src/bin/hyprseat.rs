@@ -569,6 +569,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         "lock" => desktop::lock()?,
         "sign-out" => desktop::sign_out()?,
+        // for the user services: exits 1 (skipped, not failed) at a seat
+        "on-main-seat" => {
+            if !desktop::on_main_seat() {
+                std::process::exit(1);
+            }
+        }
         "watch" => {
             let sock = unix::connect(&socket)
                 .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;

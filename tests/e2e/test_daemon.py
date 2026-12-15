@@ -560,7 +560,7 @@ class DaemonSeat(unittest.TestCase):
             return {}
         return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
 
-    def as_seat_user(self, user, *args):
+    def as_seat_user(self, user, *args, check=True):
         """Runs hyprseat as `user`, in their seat's session (as their panel does)."""
         pw = pwd.getpwnam(user)
         runtime = Path(f"/run/user/{pw.pw_uid}")
@@ -569,7 +569,8 @@ class DaemonSeat(unittest.TestCase):
                "HYPRSEAT_HYPRCTL": str(self.root / "hyprctl"), "HOME": pw.pw_dir}
         r = subprocess.run([str(self.cli_path), "--socket", str(self.socket), *args], capture_output=True, text=True,
                            timeout=30, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[])
-        self.assertEqual(r.returncode, 0, r.stderr)
+        if check:
+            self.assertEqual(r.returncode, 0, r.stderr)
         return r
 
     @staticmethod
@@ -1260,7 +1261,10 @@ class DaemonSeat(unittest.TestCase):
                                    text=True).stdout.splitlines():
             fields = line.split()
             if len(fields) > 2 and fields[2] == user:
-                return self.session_props(fields[0]).get("Class")
+                cls = self.session_props(fields[0]).get("Class")
+                # systemd's own session for the user's manager is not theirs
+                if not (cls or "").startswith("manager"):
+                    return cls
         return None
 
     def sessions_of(self, *users):
@@ -1314,6 +1318,8 @@ class DaemonSeat(unittest.TestCase):
             # the seat panel comes with the user's desktop, as the user; the login screen had none
             self.assertEqual(self.panel_of(GREETER), [])
             wait_for(lambda: self.panel_of("mslab15"), 15, "mslab15's seat panel")
+        # what runs with the computer's own desktop (the user services) is not for a seat
+        self.assertEqual(self.as_seat_user("mslab15", "on-main-seat", check=False).returncode, 1)
         # signing out (the seat panel's Sign out, as the user): back to the login screen, on the same
         # output and mouse
         self.as_seat_user("mslab15", "sign-out")

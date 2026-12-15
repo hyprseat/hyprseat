@@ -7,6 +7,8 @@ After=graphical-session.target
 ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
 
 [Service]
+# only with the computer's own desktop: at a seat the daemon starts the panel, and nobody lends
+ExecCondition=/opt/hyprseat/bin/hyprseat on-main-seat
 ExecStart=/opt/hyprseat/bin/hyprseat provide
 Restart=on-failure
 RestartSec=5

@@ -6,6 +6,8 @@ After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
+# only with the computer's own desktop: at a seat the daemon starts the panel, and nobody lends
+ExecCondition=/opt/hyprseat/bin/hyprseat on-main-seat
 ExecStart=/opt/hyprseat/bin/hyprseat-app --panel --background
 Restart=on-failure
 RestartSec=5

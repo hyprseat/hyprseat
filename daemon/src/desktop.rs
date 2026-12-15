@@ -203,6 +203,54 @@ pub fn sign_out() -> Result<(), String> {
     Err("your compositor did not exit".into())
 }
 
+/// Whether your graphical session is the computer's own desktop (seat0), rather than a seat's:
+/// what you run with your desktop (the provider, the panel) is not for a seat, whose panel the
+/// daemon starts. When logind can't tell, yes.
+pub fn on_main_seat() -> bool {
+    let loginctl = |args: &[&str]| {
+        Command::new("loginctl")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let seat_of = |session: &str| {
+        let props = loginctl(&[
+            "show-session",
+            session,
+            "--property=Seat",
+            "--property=Class",
+        ])?;
+        let get = |k: &str| {
+            props
+                .lines()
+                .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+                .unwrap_or("")
+                .to_string()
+        };
+        // systemd's own session for the user's manager is no desktop
+        (!get("Class").starts_with("manager")).then(|| get("Seat"))
+    };
+    if let Some(seat) = std::env::var("XDG_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| seat_of(&s))
+    {
+        return seat == "seat0";
+    }
+    // from a user service: the seats of your sessions. A seat's session has none in logind (its
+    // seat is Hyprseat's); an admin, who never sits at a seat, has seat0
+    // SAFETY: getuid cannot fail
+    let uid = unsafe { libc::getuid() }.to_string();
+    let seats: Vec<String> = loginctl(&["show-user", &uid, "--property=Sessions", "--value"])
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(seat_of)
+        .collect();
+    seats.is_empty() || seats.iter().any(|s| s == "seat0")
+}
+
 /// Locks your screen: with hyprlock when there is one, or through logind (whatever locker your
 /// session listens with).
 pub fn lock() -> Result<(), String> {
