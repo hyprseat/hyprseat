@@ -64,12 +64,33 @@ impl Page for System {
         ));
         if s.reached && s.admin {
             let lends = hello.as_ref().and_then(|h| h.provider).unwrap_or(false);
-            g.add(&check(
+            let r = check(
                 "Your session lends screens",
                 lends,
                 "Seats can start on the screens you free",
-                "Add exec-once = hyprseat provide to your Hyprland config, then log in again",
-            ));
+                "Seats can’t have a screen until it does",
+            );
+            if !lends {
+                let b = ui::text_button("Start");
+                b.set_tooltip_text(Some(
+                    "Lend screens from this session (and from now on, with it)",
+                ));
+                let c2 = c.clone();
+                b.connect_clicked(move |b| {
+                    b.set_sensitive(false);
+                    match start_lending() {
+                        Ok(()) => c2.toast("Your session lends screens now"),
+                        Err(e) => c2.toast(&ui::sentence(&e)),
+                    }
+                    // the service hears it in a moment
+                    let c3 = c2.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
+                        c3.render()
+                    });
+                });
+                r.add_suffix(&b);
+            }
+            g.add(&r);
         }
         let stuck = s
             .outputs
@@ -124,4 +145,54 @@ impl Page for System {
             }
         });
     }
+}
+
+/// Starts lending this session's screens: the user service (`hyprseat-provide`, enabled so that
+/// it comes with the next sessions too) when it is installed, or `hyprseat provide` by itself.
+fn start_lending() -> Result<(), String> {
+    let systemctl = |args: &[&str]| {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    // the user service speaks to the system's service: not when the app was given another
+    if std::env::var_os("HYPRSEAT_SOCKET").is_none()
+        && systemctl(&["start", "hyprseat-provide.service"])
+    {
+        systemctl(&["enable", "hyprseat-provide.service"]);
+        return Ok(());
+    }
+    // next to the app, or on PATH
+    let cli = std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.join("hyprseat")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| "hyprseat".into());
+    use std::os::unix::process::CommandExt;
+    let mut c = std::process::Command::new(&cli);
+    // the service the app speaks to
+    if let Some(sock) = std::env::var_os("HYPRSEAT_SOCKET") {
+        c.arg("--socket").arg(sock);
+    }
+    c.arg("provide")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe; it outlives the app, until the session ends
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = c.spawn().map_err(|e| format!("{}: {e}", cli.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }

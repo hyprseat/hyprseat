@@ -81,6 +81,9 @@ pub struct Config {
     pub setups: Option<PathBuf>,
     /// hyprseat-overlay, which shows a seat's name on its screens.
     pub overlay: PathBuf,
+    /// hyprseat-app, whose panel (`--panel --background`) is started in the desktop of whoever
+    /// signs in at a seat; None: not started.
+    pub panel: Option<PathBuf>,
 }
 
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the

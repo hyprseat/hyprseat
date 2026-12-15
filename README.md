@@ -138,12 +138,9 @@ The TV now shows a login screen, driven by the mouse on `3-7` and whatever is pl
 `3-10`. `hyprseat stop tv` gives the devices back; the TV stays free for the next seat.
 
 The app does the same with a few clicks: `hyprseat-app`, then New seat (you pick the keyboard and
-the mouse by using them). Whoever sits at a seat gets their sticks and Eject from a small panel,
-started with their session:
-
-```
-exec-once = hyprseat-app --panel --background    # in their hyprland.conf
-```
+the mouse by using them). Whoever sits at a seat gets their sticks, Eject, Lock and Sign out from a small panel the
+daemon starts in their desktop; on yours, the user services `hyprseat-provide` and
+`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm.
 
 ## Commands
 

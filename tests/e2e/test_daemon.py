@@ -37,6 +37,7 @@ AUDIO_CONFIG = ROOT / "packaging/audio"
 BROKER = "hyprseat-audio"
 CLI = ROOT / "target/debug/hyprseat"
 OVERLAY = ROOT / "target/debug/hyprseat-overlay"
+APP = ROOT / "target/debug/hyprseat-app"
 SESSION = ROOT / "target/debug/hyprseat-session"
 # the service file the daemon's helper opens B's session with (installed: /etc/pam.d/hyprseat)
 PAM_SERVICE = """account required pam_unix.so
@@ -355,7 +356,7 @@ class Greeter:
 
 class Daemon(Process):
     def __init__(self, workdir, socket, policy, run_dir, pam_confdir, hyprland=B_HYPRLAND, greeter=None, polkit=None,
-                 audio=None):
+                 audio=None, panel=False):
         super().__init__("hyprseatd", workdir)
         # in a scope of its own, as a service would be: logind opens no session inside another one,
         # and under sudo we are inside the invoking user's
@@ -370,6 +371,8 @@ class Daemon(Process):
                      "--overlay", str(Path(socket).parent / "hyprseat-overlay")] + [str(a) for a in (audio or ["--audio", "none"])]
         if greeter:
             self.args += ["--greeter", str(greeter)]
+        # the seat panel only where a test looks at it (staged, like the overlay)
+        self.args += ["--panel", str(Path(socket).parent / "hyprseat-app") if panel else "none"]
         self.socket = socket
 
     def start(self):
@@ -419,7 +422,8 @@ class DaemonSeat(unittest.TestCase):
         self.cli_path = self.root / "hyprseat"
         self.agent_path = self.root / "hyprseat-lease-agent"
         for src, dst in ((CLI, self.cli_path), (harness.AGENT, self.agent_path),
-                         (OVERLAY, self.root / "hyprseat-overlay"), (harness.HYPRCTL, self.root / "hyprctl")):
+                         (OVERLAY, self.root / "hyprseat-overlay"), (harness.HYPRCTL, self.root / "hyprctl")) + (
+                             ((APP, self.root / "hyprseat-app"),) if APP.exists() else ()):
             shutil.copy(src, dst)
             os.chmod(dst, 0o755)
         self.policy = self.root / "policy.conf"
@@ -711,11 +715,11 @@ class DaemonSeat(unittest.TestCase):
 
     # --- crashes and refusals while a seat is starting: each must leave nothing behind
 
-    def restart_daemon(self, hyprland=B_HYPRLAND, greeter=None, polkit=None, audio=None):
+    def restart_daemon(self, hyprland=B_HYPRLAND, greeter=None, polkit=None, audio=None, panel=False):
         """Replaces the daemon with one that starts `hyprland` as B (and `greeter` on login screens)."""
         self.daemon.stop()
         self.daemon = self.spawn(Daemon(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir, hyprland,
-                                        greeter, polkit, audio))
+                                        greeter, polkit, audio, panel))
 
     def fake_b(self, body):
         """A compositor that misbehaves: a shell script the secondary user can run."""
@@ -1238,7 +1242,7 @@ class DaemonSeat(unittest.TestCase):
                 self.shadow[user] = next(line.split(":")[1] for line in f if line.split(":")[0] == user)
         subprocess.run(["chpasswd"], input=f"{user}:{LAB_PASSWORD}\n", text=True, check=True)
 
-    def greeter_daemon(self, greeter=None):
+    def greeter_daemon(self, greeter=None, panel=False):
         """A daemon whose seats show a login screen as GREETER, for mslab14 and mslab15; `greeter`:
         the greeter the login screen runs (default: one that only waits: the test speaks for it)."""
         if greeter is None:
@@ -1246,7 +1250,7 @@ class DaemonSeat(unittest.TestCase):
         admin = pwd.getpwuid(self.user[0]).pw_name
         self.policy.write_text(f"admin = {admin}\nuser = mslab14\nuser = mslab15\ngreeter = {GREETER}\n"
                                + "".join(f"allow-port = {m.port}\n" for m in self.mice))
-        self.restart_daemon(greeter=greeter)
+        self.restart_daemon(greeter=greeter, panel=panel)
 
     def greeter_socket(self, seat="e2e"):
         return self.run_dir / f"seat-hyprseat-{seat}.greeter"
@@ -1263,8 +1267,14 @@ class DaemonSeat(unittest.TestCase):
         out = subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True).stdout
         return [l.split()[0] for l in out.splitlines() if len(l.split()) > 2 and l.split()[2] in users]
 
+    @staticmethod
+    def panel_of(user):
+        out = subprocess.run(["pgrep", "-u", user, "-x", "hyprseat-app"], capture_output=True, text=True).stdout
+        return out.split()
+
     def test_a_login_screen_logs_users_in_and_out(self):
-        self.greeter_daemon()
+        panel = APP.exists()
+        self.greeter_daemon(panel=panel)
         self.set_password("mslab15")
         self.start_a()
         r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id)
@@ -1300,6 +1310,10 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_outputs("mslab15") == {"Virtual-2"}, 15, "mslab15's desktop to show Virtual-2")
         wait_for(lambda: self.b_mice("mslab15") == {self.mice[0].name}, 10, "mslab15's desktop to get the mouse")
         self.assertRegex(self.cli("status").stdout, r"e2e\s+running\s+Virtual-2\s+user mslab15")
+        if panel:
+            # the seat panel comes with the user's desktop, as the user; the login screen had none
+            self.assertEqual(self.panel_of(GREETER), [])
+            wait_for(lambda: self.panel_of("mslab15"), 15, "mslab15's seat panel")
         # signing out (the seat panel's Sign out, as the user): back to the login screen, on the same
         # output and mouse
         self.as_seat_user("mslab15", "sign-out")
@@ -1308,6 +1322,9 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen to show Virtual-2")
         wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
         self.assertIsNone(self.b_proc("mslab15"))
+        if panel:
+            wait_for(lambda: not self.panel_of("mslab15"), 15, "the seat panel to end with the desktop")
+            self.assertEqual(self.panel_of(GREETER), [])
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
         self.assertIsNone(self.b_proc(GREETER))

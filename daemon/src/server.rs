@@ -131,6 +131,8 @@ pub struct Daemon {
     /// Setups that start when their outputs are connected: those whose outputs were all
     /// connected at the last look (they start again only after one was not).
     outputs_seen: Mutex<BTreeSet<String>>,
+    /// The seat panels started: by seat, for which user's compositor (uid, display).
+    panels: Mutex<BTreeMap<String, (u32, String)>>,
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -211,6 +213,7 @@ impl Daemon {
             setups: Mutex::new(Ok(Vec::new())),
             applying: Mutex::new(()),
             outputs_seen: Mutex::new(BTreeSet::new()),
+            panels: Mutex::new(BTreeMap::new()),
         });
         if let Some(path) = &d.cfg.setups {
             let loaded = setups::load(path).map_err(|e| e.to_string());
@@ -250,6 +253,7 @@ impl Daemon {
                     d.sync_shared();
                 }
                 d.setups_on_outputs();
+                d.sync_panels();
                 drop(d);
                 thread::sleep(Duration::from_secs(2));
             }
@@ -1207,6 +1211,43 @@ impl Daemon {
                 format!("{}: {e}", self.cfg.overlay.display()),
             )
         })
+    }
+
+    /// Starts the seat panel in the desktop of whoever signed in at a seat, once per desktop (it
+    /// ends with it). Not for the login screen.
+    fn sync_panels(&self) {
+        let Some(app) = &self.cfg.panel else { return };
+        let wanted: Vec<(String, u32, u32)> = {
+            let seats = self.seats.lock().unwrap();
+            seats
+                .values()
+                .filter_map(|e| match &e.state {
+                    State::Running { live, .. } => {
+                        let uid = User::by_name(e.user()?.as_str())?.uid;
+                        Some((e.spec.name.clone(), uid, live.pid.load(Ordering::SeqCst)))
+                    }
+                    State::Starting => None,
+                })
+                .collect()
+        };
+        let mut panels = self.panels.lock().unwrap();
+        panels.retain(|seat, _| wanted.iter().any(|(s, _, _)| s == seat));
+        for (seat, uid, helper) in wanted {
+            let Some(s) = show::session_of(Path::new("/proc"), Path::new("/run/user"), helper)
+            else {
+                continue;
+            };
+            if s.uid != uid || panels.get(&seat) == Some(&(s.uid, s.display.clone())) {
+                continue;
+            }
+            match show::start_panel(app, &s) {
+                Ok(()) => {
+                    log(format!("{seat}: panel started for {uid}"));
+                    panels.insert(seat, (s.uid, s.display.clone()));
+                }
+                Err(e) => log(format!("{seat}: panel: {}: {e}", app.display())),
+            }
+        }
     }
 
     /// `identify` (see `Op::Identify`).
@@ -2307,5 +2348,6 @@ pub fn default_config() -> Config {
         storage: None,
         setups: Some(PathBuf::from(setups::PATH)),
         overlay: here.join("hyprseat-overlay"),
+        panel: Some(here.join("hyprseat-app")).filter(|p| p.exists()),
     }
 }

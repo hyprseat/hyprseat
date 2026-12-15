@@ -6,7 +6,7 @@
 //!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
-//!             [--user-media DIR] [--setups PATH|none] [--overlay PATH]
+//!             [--user-media DIR] [--setups PATH|none] [--overlay PATH] [--panel PATH|none]
 //!
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
 //! `--audio-output` names the broker node of an output's audio instead of finding it, and
@@ -16,7 +16,8 @@
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
 //! (/var/lib/hyprseat/setups.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
-//! users run to show a seat's name on its screens.
+//! users run to show a seat's name on its screens. `--panel` is hyprseat-app (next to the daemon, if
+//! there), whose panel is started in the desktop of whoever signs in at a seat.
 
 use hyprseatd::{api, broker, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -60,6 +61,10 @@ fn run() -> Result<(), String> {
             "--hyprland" => cfg.hyprland = value()?.into(),
             "--session-helper" => cfg.session_helper = value()?.into(),
             "--overlay" => cfg.overlay = value()?.into(),
+            "--panel" => {
+                let v = value()?;
+                cfg.panel = (v != "none").then(|| v.into());
+            }
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
             "--greeter" => cfg.greeter = value()?.into(),
             "--user-media" => user_media = Some(PathBuf::from(value()?)),

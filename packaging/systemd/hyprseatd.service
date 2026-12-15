@@ -1,0 +1,13 @@
+[Unit]
+Description=Hyprseat: several seats on one computer
+Documentation=https://github.com/hyprseat/hyprseat
+After=systemd-logind.service systemd-udevd.service
+Wants=systemd-logind.service
+
+[Service]
+ExecStart=/opt/hyprseat/bin/hyprseatd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

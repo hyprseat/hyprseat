@@ -16,6 +16,8 @@ pub struct Session {
     pub gid: u32,
     pub runtime: PathBuf,
     pub display: String,
+    /// The compositor's instance (`HYPRLAND_INSTANCE_SIGNATURE`): its directory in `runtime/hypr`.
+    pub instance: String,
 }
 
 /// The parent of `pid`, from `/proc/<pid>/stat` (after the command name, which may hold anything).
@@ -94,23 +96,72 @@ pub fn session_of(proc_: &Path, user_runtime: &Path, helper: u32) -> Option<Sess
         .filter(|&p| parent(proc_, p) == Some(helper))
         .find_map(|p| ids(proc_, p).filter(|(u, _)| *u != 0))?;
     let runtime = user_runtime.join(uid.to_string());
-    let display = fs::read_dir(runtime.join("hypr"))
+    let (instance, display) = fs::read_dir(runtime.join("hypr"))
         .ok()?
         .flatten()
-        .filter_map(|e| read_theirs(&e.path().join("hyprland.lock"), uid))
-        .filter_map(|t| parse_lock(&t))
-        .find(|(pid, _)| descends(proc_, *pid, helper))
-        .map(|(_, d)| d)?;
+        .filter_map(|e| {
+            let t = read_theirs(&e.path().join("hyprland.lock"), uid)?;
+            let (pid, display) = parse_lock(&t)?;
+            Some((e.file_name().to_str()?.to_string(), pid, display))
+        })
+        .find(|(_, pid, _)| descends(proc_, *pid, helper))
+        .map(|(i, _, d)| (i, d))?;
     Some(Session {
         uid,
         gid,
         runtime,
         display,
+        instance,
     })
 }
 
 /// Runs `overlay` in `s` showing `title` on `outputs` for `seconds`, and reaps it (killed if it
 /// outlives them by much).
+/// Starts the seat panel (`app --panel --background`) in the session `s`, detached: it ends with
+/// the session's compositor. Next to `app` come the tools it runs (hyprctl).
+pub fn start_panel(app: &Path, s: &Session) -> io::Result<()> {
+    let name = crate::seat::User::name_of(s.uid).unwrap_or_default();
+    let home = crate::seat::User::by_name(&name)
+        .map(|u| u.home)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let dir = app.parent().unwrap_or(Path::new("/"));
+    let mut c = Command::new(app);
+    c.args(["--panel", "--background"])
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin", dir.display()))
+        .env("HOME", &home)
+        .env("USER", &name)
+        .env("XDG_RUNTIME_DIR", &s.runtime)
+        .env("WAYLAND_DISPLAY", &s.display)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", &s.instance)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .uid(s.uid)
+        .gid(s.gid)
+        .current_dir(&home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let bus = s.runtime.join("bus");
+    if bus.exists() {
+        c.env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        );
+    }
+    // SAFETY: setsid is async-signal-safe; a session of its own, away from the daemon's signals.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = c.spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub fn spawn(
     overlay: &Path,
     s: &Session,

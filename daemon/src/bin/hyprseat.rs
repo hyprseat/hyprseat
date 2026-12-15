@@ -193,7 +193,14 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
     let session = connect_session()?;
     let sock = unix::connect(socket)
         .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;
-    call_on(&sock, Op::Provide)?;
+    match call_on(&sock, Op::Provide) {
+        // not one who lends screens: nothing to do in this session (and nothing to retry)
+        Err(e) if e.contains("not an admin") => {
+            eprintln!("hyprseat: {e}: this session lends no screens");
+            return Ok(());
+        }
+        r => r?,
+    };
     eprintln!("hyprseat: providing this session's outputs");
     loop {
         let mut fds = [

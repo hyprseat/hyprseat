@@ -1,0 +1,14 @@
+[Unit]
+Description=Hyprseat: your sticks and what is shared with you
+Documentation=https://github.com/hyprseat/hyprseat
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=/opt/hyprseat/bin/hyprseat-app --panel --background
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
