@@ -136,9 +136,10 @@ impl Snapshot {
 
 /// A screen as people call it: its model, or its maker's name, or its connector.
 pub fn screen_name(o: &api::Output) -> String {
-    // a laptop's panel says little about itself, and it is the one in front of you anyway
+    // a laptop's panel says little about itself (a part number), and it is the one in front of
+    // you anyway
     let built_in = ["eDP", "LVDS", "DSI"].iter().any(|p| o.name.starts_with(p));
-    if o.model.is_empty() && built_in {
+    if built_in {
         return tr("Built-in screen");
     }
     if !o.model.is_empty() {
@@ -235,6 +236,10 @@ mod tests {
         );
         assert_eq!(screen_name(&out("DP-2", "GSM", "")), "LG screen");
         assert_eq!(screen_name(&out("eDP-1", "", "")), "Built-in screen");
+        assert_eq!(
+            screen_name(&out("eDP-1", "SDC", "ATNA60HU01-0")),
+            "Built-in screen"
+        );
         assert_eq!(screen_name(&out("Virtual-2", "", "")), "Virtual-2");
         assert_eq!(screen_name(&out("DP-3", "XYZ", "")), "XYZ screen");
     }

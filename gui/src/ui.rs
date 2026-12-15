@@ -191,7 +191,7 @@ pub fn page(title: &str, subtitle: Option<&str>) -> (adw::ToolbarView, adw::Head
     column.set_margin_start(12);
     column.set_margin_end(12);
     let clamp = adw::Clamp::builder()
-        .maximum_size(880)
+        .maximum_size(1100)
         .tightening_threshold(600)
         .child(&column)
         .build();
