@@ -16,6 +16,8 @@ pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$run"; }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR=$run
+# the app keeps a little state (seats stopped lately): the stand-in's, not yours; SHOT_STATE to give one
+export XDG_STATE_HOME=${SHOT_STATE:-$run/state}
 # HYPRSEAT_SOCKET: a real daemon's socket instead of the stand-in
 socket=${HYPRSEAT_SOCKET:-$run/api.sock}
 [[ -n ${HYPRSEAT_SOCKET:-} ]] || { python3 "$here/fake_hyprseatd.py" "$socket" & pids+=($!); }

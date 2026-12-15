@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use hyprseatd::api::{Op, Response};
+use hyprseatd::api::{self, Op, Response};
 
 use crate::client;
 use crate::state::{self, Snapshot};
@@ -270,6 +270,37 @@ pub fn desktop(c: &C, outputs: Vec<String>, lend: bool, done: impl FnOnce(&C) + 
         }
         c.refresh();
     });
+}
+
+/// Starts `st` again as it was (its screens, devices and person); the screens of the caller's
+/// desktop among them are lent first.
+pub fn start_again(c: &C, st: &api::SeatStatus) {
+    let s = c.snapshot();
+    let lend: Vec<String> = st
+        .outputs
+        .iter()
+        .filter(|o| s.output(o).is_some_and(|x| s.mine(x)))
+        .cloned()
+        .collect();
+    let op = Op::Start {
+        seat: st.seat.clone(),
+        user: person(&st.user).map(String::from),
+        outputs: st.outputs.clone(),
+        devices: st.devices.clone(),
+    };
+    let seat = st.seat.clone();
+    let go = move |c: &C| {
+        let seat2 = seat.clone();
+        c.run(op, move |c, _| {
+            crate::recent::forget(&seat2);
+            c.toast(&format!("{seat2} started"));
+        });
+    };
+    if lend.is_empty() {
+        go(c);
+    } else {
+        desktop(c, lend, true, go);
+    }
 }
 
 /// A seat stopped: its screens stay free for the next one, and the toast offers them back to the

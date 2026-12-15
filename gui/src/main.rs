@@ -14,6 +14,7 @@
 mod client;
 mod pages;
 mod panel;
+mod recent;
 mod state;
 mod ui;
 

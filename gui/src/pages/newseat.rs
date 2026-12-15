@@ -297,7 +297,7 @@ impl Wizard {
     }
 
     /// The chosen screens your desktop shows now: lent to the seats before it starts.
-    fn from_desktop(&self) -> Vec<String> {
+    fn desktop_screens(&self) -> Vec<String> {
         self.chosen_screens()
             .into_iter()
             .filter(|n| self.snap.output(n).is_some_and(|o| self.snap.mine(o)))
@@ -335,7 +335,7 @@ impl Wizard {
             // your desktop keeps a screen
             1 => {
                 !self.chosen_screens().is_empty()
-                    && self.from_desktop().len()
+                    && self.desktop_screens().len()
                         < self
                             .snap
                             .outputs
@@ -587,7 +587,7 @@ impl Wizard {
         self.back.set_sensitive(false);
         self.next.set_label("Starting…");
         let w = self.clone();
-        let lend = self.from_desktop();
+        let lend = self.desktop_screens();
         glib::spawn_future_local(async move {
             // the screens of your desktop leave it first
             if !lend.is_empty() {

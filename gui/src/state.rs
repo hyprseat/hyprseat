@@ -182,7 +182,7 @@ pub fn maker_name(pnp: &str) -> &str {
 /// "Keyboard, mouse": what a list of devices is, in words.
 pub fn devices_in_words(s: &Snapshot, ids: &[String]) -> String {
     if ids.is_empty() {
-        return "None".into();
+        return "no devices".into();
     }
     let names: Vec<String> = ids
         .iter()

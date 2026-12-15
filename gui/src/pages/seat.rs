@@ -14,7 +14,8 @@ struct Detail {
     dialog: adw::Dialog,
     page: adw::PreferencesPage,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
-    stop: gtk::Button,
+    /// Restart and Stop: for admins.
+    stop: gtk::Widget,
 }
 
 pub fn open(c: &C, seat: &str) {
@@ -30,10 +31,15 @@ pub fn open(c: &C, seat: &str) {
     let stop = gtk::Button::with_label("Stop seat…");
     stop.add_css_class("destructive-action");
     stop.add_css_class("pill");
-    stop.set_halign(gtk::Align::Center);
-    stop.set_margin_top(6);
-    stop.set_margin_bottom(18);
-    view.add_bottom_bar(&stop);
+    let restart = gtk::Button::with_label("Restart…");
+    restart.add_css_class("pill");
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    bar.set_halign(gtk::Align::Center);
+    bar.set_margin_top(6);
+    bar.set_margin_bottom(18);
+    bar.append(&restart);
+    bar.append(&stop);
+    view.add_bottom_bar(&bar);
     dialog.set_child(Some(&view));
 
     let d = Rc::new(Detail {
@@ -41,8 +47,19 @@ pub fn open(c: &C, seat: &str) {
         dialog: dialog.clone(),
         page,
         groups: RefCell::new(Vec::new()),
-        stop: stop.clone(),
+        stop: bar.clone().upcast(),
     });
+    {
+        let (c2, w) = (c.clone(), Rc::downgrade(&d));
+        restart.connect_clicked(move |_| {
+            let Some(d) = w.upgrade() else { return };
+            let s = c2.snapshot();
+            if let Some(st) = s.seats.iter().find(|x| x.seat == d.seat) {
+                d.dialog.close();
+                self::restart(&c2, st);
+            }
+        });
+    }
     {
         let (c2, w) = (c.clone(), Rc::downgrade(&d));
         stop.connect_clicked(move |_| {
@@ -202,13 +219,41 @@ fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
         ),
         None => "The login screen goes away. Its devices come back to you; its screens stay free.".into(),
     };
-    let (seat, outputs) = (st.seat.clone(), st.outputs.clone());
+    let st = st.clone();
+    let seat = st.seat.clone();
     c.confirm(&format!("Stop {seat}?"), &body, "Stop", true, move |c| {
         if let Some(d) = close {
             d.close();
         }
         c.run(Op::Stop { seat: seat.clone() }, move |c, _| {
-            ui::stopped(c, &seat, outputs)
+            crate::recent::remember(&st);
+            ui::stopped(c, &seat, st.outputs.clone())
         });
     });
+}
+
+/// Asks, then stops the seat and starts it again as it was: for a desktop that hangs.
+pub fn restart(c: &C, st: &api::SeatStatus) {
+    let body = match ui::person(&st.user) {
+        Some(p) => {
+            format!("{p}’s desktop closes and opens again; what is not saved there is lost.")
+        }
+        None => "The login screen starts again.".into(),
+    };
+    let st = st.clone();
+    c.confirm(
+        &format!("Restart {}?", st.seat),
+        &body,
+        "Restart",
+        true,
+        move |c| {
+            let c2 = c.clone();
+            c.run(
+                Op::Stop {
+                    seat: st.seat.clone(),
+                },
+                move |_, _| ui::start_again(&c2, &st),
+            );
+        },
+    );
 }

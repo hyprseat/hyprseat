@@ -257,13 +257,77 @@ impl Page for Seats {
             list.append(&r);
             any = true;
         }
+        // the seats stopped lately: started again as they were with one click
+        let stopped: Vec<api::SeatStatus> = if s.admin && f == Filter::All {
+            crate::recent::all()
+                .into_iter()
+                .filter(|x| !s.seats.iter().any(|r| r.seat == x.seat))
+                .filter(|x| {
+                    q.is_empty()
+                        || x.seat.to_lowercase().contains(&q)
+                        || ui::person(&x.user).is_some_and(|p| p.to_lowercase().contains(&q))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         if any {
             self.list.append(&list);
-        } else if !q.is_empty() {
-            self.list
-                .append(&ui::placeholder(&format!("No seat matches “{q}”.")));
-        } else {
-            self.list.append(&ui::placeholder("None."));
+        }
+        if !stopped.is_empty() {
+            let sec = ui::section("Stopped lately", None);
+            sec.set_margin_top(18);
+            let l = ui::boxed_list();
+            for st in &stopped {
+                let who = ui::person(&st.user).unwrap_or("Login screen");
+                let r = adw::ActionRow::builder()
+                    .title(&st.seat)
+                    .subtitle(format!(
+                        "{who} · {} · {}",
+                        screens_words(s, &st.outputs),
+                        state::devices_in_words(s, &st.devices)
+                    ))
+                    .build();
+                r.add_prefix(&gtk::Image::from_icon_name("media-playback-stop-symbolic"));
+                // its screens must not be another seat's now
+                let taken = st
+                    .outputs
+                    .iter()
+                    .find_map(|o| s.output(o).and_then(|x| x.seat.clone()));
+                let start = ui::text_button("Start");
+                match &taken {
+                    Some(other) => {
+                        start.set_sensitive(false);
+                        start.set_tooltip_text(Some(&format!("Its screen is {other}’s now")));
+                    }
+                    None => start.set_tooltip_text(Some("Start it again as it was")),
+                }
+                {
+                    let (c2, st) = (c.clone(), st.clone());
+                    start.connect_clicked(move |_| ui::start_again(&c2, &st));
+                }
+                let forget = ui::icon_button("window-close-symbolic", "Forget it");
+                forget.add_css_class("flat");
+                {
+                    let (c2, seat) = (c.clone(), st.seat.clone());
+                    forget.connect_clicked(move |_| {
+                        crate::recent::forget(&seat);
+                        c2.render();
+                    });
+                }
+                r.add_suffix(&start);
+                r.add_suffix(&forget);
+                l.append(&r);
+            }
+            sec.append(&l);
+            self.list.append(&sec);
+        }
+        if !any && stopped.is_empty() {
+            self.list.append(&ui::placeholder(&if q.is_empty() {
+                "None.".to_string()
+            } else {
+                format!("No seat matches “{q}”.")
+            }));
         }
     }
 }
@@ -374,9 +438,11 @@ fn actions(c: &C, st: &api::SeatStatus) -> gtk::MenuButton {
     let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let show = gtk::Button::with_label("Show its name on its screens");
     show.add_css_class("flat");
+    let restart = gtk::Button::with_label("Restart…");
+    restart.add_css_class("flat");
     let stop = gtk::Button::with_label("Stop…");
     stop.add_css_class("flat");
-    for b in [&show, &stop] {
+    for b in [&show, &restart, &stop] {
         if let Some(l) = b.child().and_downcast::<gtk::Label>() {
             l.set_xalign(0.0);
         }
@@ -397,6 +463,13 @@ fn actions(c: &C, st: &api::SeatStatus) -> gtk::MenuButton {
             for o in &outs {
                 ui::show_on(&c, o);
             }
+        });
+    }
+    {
+        let (c, st, pop) = (c.clone(), st.clone(), pop.clone());
+        restart.connect_clicked(move |_| {
+            pop.popdown();
+            seat::restart(&c, &st);
         });
     }
     {
