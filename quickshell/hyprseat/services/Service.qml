@@ -51,6 +51,7 @@ Singleton {
 
     property int _next: 1
     property var _waiting: ({})
+    property var _queue: []
     property var _seenNotices: ({})
     property bool _noticesPrimed: false
 
@@ -68,7 +69,11 @@ Singleton {
                 delete req[k];
         if (done)
             root._waiting[id] = done;
-        bridge.write(JSON.stringify(req) + "\n");
+        // before the bridge runs (it starts once the preferences are read), they wait for it
+        if (bridge.running)
+            bridge.write(JSON.stringify(req) + "\n");
+        else
+            root._queue.push(req);
     }
 
     // The bridge again from the start: when the service seems gone and someone asks to retry.
@@ -190,6 +195,10 @@ Singleton {
         }
         onRunningChanged: {
             if (running) {
+                const q = root._queue;
+                root._queue = [];
+                for (const r of q)
+                    bridge.write(JSON.stringify(r) + "\n");
                 T.load();
             } else {
                 // it went away (or the language changed): the answers it owed will not come
