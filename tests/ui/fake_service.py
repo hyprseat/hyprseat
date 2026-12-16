@@ -98,6 +98,7 @@ S = {
         {"output": "HDMI-A-1", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo", "to": "tv", "detached": False},
         {"output": "DP-3", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra1", "to": "seat0", "detached": True},
         {"output": "HDMI-A-2", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra2", "to": "ospite", "detached": False},
+        {"output": "DP-4", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra3", "to": "seat0", "detached": False},
     ],
     "policy": {"admins": [ADMIN], "users": ["giulia", "marco", "sara", "leo"], "lenders": [ADMIN],
                "greeter": "hyprseat-greeter", "allow_ports": []},
@@ -128,6 +129,8 @@ S = {
 }
 # seat numbers given so far: they stay with the name
 NUMBERS = {"tv": 2, "studio": 3, "bimbi": 4, "ospite": 5, "lab": 6}
+# colours given to seats before they start
+COLOURS = {}
 LOCK = threading.Lock()
 WATCHERS = []
 NOTICE_ID = [100]
@@ -295,6 +298,7 @@ def answer(req):
     if op == "show":
         return ok
     if op == "seat-colour":
+        COLOURS[req["seat"]] = req["colour"]
         for s in S["seats"]:
             if s["seat"] == req["seat"]:
                 s["colour"] = req["colour"]
@@ -317,6 +321,7 @@ def answer(req):
         n = NUMBERS.get(req["seat"]) or min(set(range(2, 17)) - set(NUMBERS.values()))
         NUMBERS[req["seat"]] = n
         new = seat(req["seat"], req.get("user"), req["outputs"], req["devices"], n, state="starting")
+        new["colour"] = COLOURS.get(req["seat"], n)
         S["seats"].append(new)
         for o in S["outputs"]:
             if o["name"] in req["outputs"]:
@@ -387,8 +392,10 @@ def answer(req):
         LOCK.release()
         time.sleep(2)
         LOCK.acquire()
-        pool = [d for d in S["devices"] if d["present"] and d["selectable"] and not d["hub"]
-                and "storage" not in d["kinds"] and (req.get("held") or (not d["seat"] and not d["shared"]))]
+        # what someone can press or move: input, not built in
+        pool = [d for d in S["devices"] if d["present"] and d["selectable"] and not d["hub"] and d["removable"] != "fixed"
+                and set(d["kinds"]) & {"keyboard", "pointer", "touchpad", "controller"}
+                and (req.get("held") or (not d["seat"] and not d["shared"]))]
         for d in pool:
             if d["id"] not in exclude:
                 kind = "pointer" if "pointer" in d["kinds"] else "keyboard" if "keyboard" in d["kinds"] else d["kinds"][0]

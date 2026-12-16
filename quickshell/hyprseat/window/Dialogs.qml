@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import qs.services
 import qs.components
 
@@ -26,12 +27,33 @@ Item {
         }
     }
 
+    // Tab and Shift+Tab go round the dialog's own controls, not those of the page behind it
+    function cycle(e: var, forward: bool): void {
+        const inside = it => {
+            for (let p = it; p; p = p.parent)
+                if (p === loader.item)
+                    return true;
+            return false;
+        };
+        let it = loader.Window.activeFocusItem;
+        for (let i = 0; it && i < 500; i++) {
+            it = it.nextItemInFocusChain(forward);
+            if (it && inside(it) && it.visible && it.enabled) {
+                it.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                break;
+            }
+        }
+        e.accepted = true;
+    }
+
     Loader {
         id: loader
 
         anchors.centerIn: parent
         active: Nav.dialog !== ""
         focus: true
+        Keys.onTabPressed: e => root.cycle(e, true)
+        Keys.onBacktabPressed: e => root.cycle(e, false)
         source: {
             const d = {
                 stop: "dialogs/StopDialog.qml",
@@ -42,7 +64,8 @@ Item {
                 search: "dialogs/SearchDialog.qml",
                 confirm: "dialogs/ConfirmDialog.qml",
                 pick: "dialogs/PickDialog.qml",
-                keys: "dialogs/KeysDialog.qml"
+                keys: "dialogs/KeysDialog.qml",
+                "new-seat": "dialogs/NewSeatDialog.qml"
             }[Nav.dialog];
             return d || "";
         }

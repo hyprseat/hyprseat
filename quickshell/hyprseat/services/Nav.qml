@@ -9,19 +9,25 @@ Singleton {
 
     property bool windowOpen: false
     property bool panelOpen: false
-    // seats, seat, screens, devices, drives, setups, people, system, settings, new-seat, welcome
+    // seats, seat, screens, devices, drives, setups, people, system, settings, welcome
     property string page: "seats"
     // the seat the seat page shows ("" is the computer's own, the main seat)
     property string seat: ""
     // what the devices and screens pages should show first, when opened from elsewhere
     property string focus: ""
-    // the dialog over the window: "", stop, eject, share, identify, lend, search, confirm
+    // the dialog over the window: "", stop, eject, share, identify, lend, search, confirm, pick,
+    // keys, new-seat
     property string dialog: ""
     property var dialogArgs: ({})
 
     readonly property var pages: ["seats", "screens", "devices", "drives", "setups", "people", "system"]
 
     function open(page: string, arg: string): void {
+        // a new seat's steps are a dialog over the page there is
+        if (page === "new-seat") {
+            ask("new-seat", { output: arg || "" });
+            return;
+        }
         if (page === "seat")
             root.seat = arg || "";
         else if (arg)

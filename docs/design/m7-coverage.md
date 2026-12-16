@@ -264,6 +264,26 @@ Admin:
   ne tiene o ne toglie, non ne aggiunge); «Salva ciò che gira ora» offre quelli che girano ora.
 - Sistema: le righe «Integrazione con Hyprland» e «Pannello e icona» arrivano con i pezzi a
   runtime (punto 14), che aggiungono i loro controlli al doctor.
+- Impostazioni, scorciatoie: «Cambia» apre un dialogo in cui si preme la combinazione; dice
+  subito se Hyprland la usa già.
+- Nuova postazione:
+  - è un dialogo sopra la pagina in cui si è (`Nav.open("new-seat", output)` lo apre);
+  - passo 2: «hai premuto un tasto» al posto di «hai premuto Invio» (Hyprseat non legge i tasti
+    premuti); niente «Simula», che era solo del mockup; «Scegli da un elenco» e «Cuffie,
+    controller, webcam…» aprono l'elenco dei dispositivi liberi lì sotto;
+  - passo 3: «Un account che non è nell'elenco…» (solo admin) scrive un nome; all'avvio quella
+    persona diventa utente delle postazioni, come in Persone;
+  - passo 4: il nome proposto è quello che la postazione aveva l'ultima volta su quello schermo,
+    se c'è; altrimenti la marca dello schermo (dove sta lo schermo nessuno lo sa); l'audio si
+    sceglie solo se lo schermo ha le casse;
+  - il colore si dà prima dell'avvio (`seat-colour` vale anche per una postazione non ancora
+    partita), così la schermata dei passaggi lo ha già;
+  - passo 6: i tempi sono misurati dall'interfaccia; «Schermata di accesso pronta» arriva con lo
+    stato `greeter` (o, se non arriva, dopo 15 secondi di `running`); l'avvio continua anche a
+    dialogo chiuso (`services/NewSeat.qml`); se fallisce: il motivo, «Indietro» e «Riprova»;
+  - Invio va al passo dopo.
+- Tutti i dialoghi: Tab e Maiusc+Tab girano tra i controlli del dialogo, non escono sulla pagina
+  sotto.
 - Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».
 
 ## Correzioni da riportare nel mockup stesso
