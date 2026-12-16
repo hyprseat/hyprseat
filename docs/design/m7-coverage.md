@@ -282,6 +282,14 @@ Admin:
     stato `greeter` (o, se non arriva, dopo 15 secondi di `running`); l'avvio continua anche a
     dialogo chiuso (`services/NewSeat.qml`); se fallisce: il motivo, «Indietro» e «Riprova»;
   - Invio va al passo dopo.
+- Pannello:
+  - «Esci» chiede una seconda pressione («Esci davvero», 4 secondi): chiude tutte le finestre;
+  - attaccato solo alla barra di Caelestia sul lato sinistro (l'unico che Caelestia ha); con
+    altre barre è flottante accanto alla barra, dove sta il puntatore (cioè dove si è cliccata
+    l'icona), o nell'angolo più vicino se così dicono le impostazioni o se non c'è barra;
+  - «Altro» di una postazione apre Riavvia / Ferma… sotto la riga, non un menu sovrapposto;
+  - volume e uscita: i nodi PipeWire della sessione; un'uscita HDMI prende il nome dello schermo
+    quando PipeWire ne dà il modello.
 - Tutti i dialoghi: Tab e Maiusc+Tab girano tra i controlli del dialogo, non escono sulla pagina
   sotto.
 - Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».

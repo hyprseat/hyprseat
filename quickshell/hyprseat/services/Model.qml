@@ -217,6 +217,20 @@ Singleton {
         return k === "port" && d.kinds.length > 1 ? d.kinds[1] : k;
     }
 
+    // what it is, in words: "Audio", "Webcam"
+    function kindLabel(d: var): string {
+        return {
+            keyboard: T.tr("Keyboard"),
+            pointer: T.tr("Mouse"),
+            touchpad: T.tr("Touchpad"),
+            controller: T.tr("Controller"),
+            audio: T.tr("Audio"),
+            webcam: T.tr("Webcam"),
+            hub: T.tr("Hub"),
+            storage: T.tr("Drive")
+        }[kind(d)] || T.tr("Device");
+    }
+
     function deviceIcon(d: var): string {
         if (d && d.hub)
             return "hub";

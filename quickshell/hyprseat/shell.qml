@@ -21,6 +21,11 @@ ShellRoot {
         MainWindow {}
     }
 
+    LazyLoader {
+        active: Nav.panelOpen
+        Panel {}
+    }
+
     ShowOverlay {}
 
     // qs -c hyprseat ipc call hyprseat <function> [args]
