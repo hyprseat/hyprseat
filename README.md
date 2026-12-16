@@ -204,7 +204,15 @@ for whatever is plugged in there.
   hardware tests are still to do (a shared headset and webcam, hubs, a seat with two monitors).
 - [x] **M5**: the app, the seat user's panel, saved setups, a tray icon and settings; the login
   screen lending the seats their screens while nobody is signed in.
-- [ ] **M6**: packages (AUR), following Hyprland's releases (a rebase of the patches on each,
+- [ ] **M6**: a design of the new interface, approved before it is built.
+- [ ] **M7**: the interface rebuilt with Quickshell: a "riced" look in the colours of your desktop
+  (Caelestia, matugen, wallust/pywal, GTK), a quick panel that opens from the tray, a transition
+  screen instead of black on a seat's screen; Hyprseat's keybindings and window rules applied at
+  run time, never written into anyone's config.
+- [ ] **M8**: robustness: resume from suspend, locking and VT switches, a crash of the desktop
+  lending the screens; faster handovers.
+- [ ] **M9**: a documentation site (English and Italian) on GitHub Pages.
+- [ ] **M10**: packages (AUR), following Hyprland's releases (a rebase of the patches on each,
   tested), more hardware (hybrid laptops, other GPUs).
 
 ## Repository
