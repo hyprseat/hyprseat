@@ -16,6 +16,7 @@ Singleton {
     // Lua (`hyprctl eval`) or hyprland.conf (`hyprctl keyword`): asked of Hyprland itself
     property bool lua: true
     property bool known: false
+    property bool _stillMade: false
     // the binds Hyprland has now (`hyprctl binds -j`), to say whether a combination is free
     property var binds: []
     // the unit that starts the icon and the panel at sign-in: enabled or not (null: no unit)
@@ -97,7 +98,10 @@ Singleton {
         const on = { window: Prefs.pieceWindow, blur: Prefs.pieceBlur, keys: Prefs.pieceKeys };
         const cmds = [];
         if (root.lua) {
-            cmds.push(["hyprctl", "eval", "HYPRSEAT = HYPRSEAT or {}; HYPRSEAT.still = HYPRSEAT.still or " + root.stillRule]);
+            // made again once each start (one left by an older Hyprseat may say less), then kept
+            const again = root._stillMade ? "" : "if HYPRSEAT.still then HYPRSEAT.still:set_enabled(false) end; HYPRSEAT.still = nil; ";
+            root._stillMade = true;
+            cmds.push(["hyprctl", "eval", "HYPRSEAT = HYPRSEAT or {}; " + again + "HYPRSEAT.still = HYPRSEAT.still or " + root.stillRule]);
             for (const id of ["window", "blur", "keys"])
                 cmds.push(["hyprctl", "eval", root._lua(id, on[id])]);
         } else {
