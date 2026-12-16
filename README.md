@@ -117,8 +117,8 @@ You need:
   branches of the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), built for `/opt/hyprseat`
   next to your own Hyprland, which stays as it is;
 - SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain;
-- for the app, GTK 4.14 and libadwaita 1.6 or newer; for showing a seat's name on its screens,
-  pango and cairo.
+- for the interface, Quickshell 0.2 or newer and the Material Symbols font
+  (`ttf-material-symbols-variable`); for a seat's screen while it starts and ends, pango and cairo.
 
 ```sh
 scripts/build-compositor.sh ~/hyprseat-stage      # Aquamarine and Hyprland, patched (as you, a few minutes)
@@ -129,20 +129,20 @@ sudo scripts/install.sh                           # builds Hyprseat and installs
 Then log out and pick **Hyprland (Hyprseat)** in SDDM: it is your Hyprland, with your
 configuration, on the patched compositor; the stock session stays there as a way back.
 
-`install.sh` puts the daemon, the CLI, the app and their helpers in `/opt/hyprseat/bin` (with
-`hyprseat` and `hyprseat-app` in `/usr/local/bin`), enables `hyprseatd.service`, and the user
-services that lend your screens and show your panel with your session (Hyprland under uwsm; without
-it, the app's System page starts lending). It makes two system accounts, `hyprseat-audio` (the
+`install.sh` puts the daemon, the CLI and their helpers in `/opt/hyprseat/bin` (with `hyprseat`
+and `hyprseat-app` in `/usr/local/bin`), the interface in `/etc/xdg/quickshell/hyprseat`, enables
+`hyprseatd.service`, and the user services that lend your screens and start the interface with
+your session (Hyprland under uwsm; without it, `hyprseat-app --background` in your autostart). It makes two system accounts, `hyprseat-audio` (the
 sound broker) and `hyprseat-greeter` (the seats' login screens), makes you the admin of a new
 policy, and adds a man page (`man hyprseat`) and shell completions. It changes no configuration of
 yours. `sudo scripts/install.sh uninstall` takes it away again, and `sudo scripts/dev-install.sh
 uninstall` the compositor too.
 
 Whoever sits at a seat signs in with an ordinary account of this computer, added as a seat user:
-People in the app, or `hyprseat policy add user <name>`.
+People in the interface, or `hyprseat policy add user <name>`.
 
-The app speaks English and Italian: your locale's (`LANG`, `LANGUAGE`), or the one chosen in its
-Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new ones for translators.
+The interface speaks English and Italian: your locale's (`LANG`, `LANGUAGE`), or the one chosen in
+its Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new ones for translators.
 
 ## Quick start
 
@@ -157,12 +157,15 @@ hyprseat status
 The TV now shows a login screen, driven by the mouse on `3-7` and whatever is plugged into port
 `3-10`. `hyprseat stop tv` gives the devices back; the TV stays free for the next seat.
 
-The app does the same with a few clicks: `hyprseat-app`, then New seat (you pick the keyboard and
-the mouse by using them). Whoever sits at a seat gets their sticks, Eject, Lock and Sign out from a
-small panel the daemon starts in their desktop; on yours, the user services `hyprseat-provide` and
-`hyprseat-panel` (in `packaging/systemd/user`) start with the session under uwsm. The panel puts an
-icon in your bar's tray, where the bar has one (a StatusNotifierItem: Waybar, Caelestia, KDE…): a
-click opens the panel, its menu Hyprseat and its settings.
+The interface does the same with a few clicks: `hyprseat-app` opens its window, then New seat (you
+pick the keyboard and the mouse by using them). It is a Quickshell configuration (`qs -c
+hyprseat`), in the colours of your desktop: a window, a quick panel by your bar, the notices, and
+an icon in the bar's tray where it has one (a StatusNotifierItem: Waybar, Caelestia, KDE…), whose
+click opens the panel. Whoever sits at a seat gets the same, started by the daemon in their
+desktop: their sticks, sound, Eject, Lock and Sign out. On yours, the user services
+`hyprseat-provide` and `hyprseat-panel` (in `packaging/systemd/user`) start with the session under
+uwsm. Its shortcuts (Super+Alt+P the panel, Super+Alt+H the window) and window rules are added to
+Hyprland while it runs, never written into your configuration: `hyprseat pieces` prints them.
 
 The app's Settings are each person's own (`~/.config/hyprseat/app.json`): language, size (the text,
 icons and controls together, 90% to 200%), colours, the tray icon, whether the panel shows itself
@@ -222,13 +225,14 @@ for whatever is plugged in there.
 | `daemon/` | `hyprseatd`, the `hyprseat` CLI, `hyprseat-session` (PAM), the API |
 | `agent/` | the lease agent that runs in your session |
 | `overlay/` | `hyprseat-overlay`: a seat's card on its screens, and its screen while it starts and ends |
-| `gui/` | `hyprseat-app`, the app (GTK4, libadwaita) |
+| `quickshell/hyprseat/` | the interface (Quickshell): window, panel, notices, a seat's goodbye |
+| `gui/` | `hyprseat-app`: the interface's bridge to the daemon, its tray icon, the way to open it; the translations |
 | `patches/` | Hyprland and Aquamarine patch series |
 | `packaging/` | services, launcher entries, icon, man pages, completions, the audio broker's configuration, system accounts |
 | `scripts/` | building the compositor, installing, the E2E tests, translations |
 | `docs/` | design notes and the compositor supervisor protocol |
 | `tests/e2e/` | end-to-end tests on VKMS and USB gadgets (`sudo scripts/e2e.sh`; they need throwaway test accounts) |
-| `tests/gui/` | the app against a stand-in service: screenshots, the tray icon |
+| `tests/ui/` | the interface against a stand-in service, in a nested Hyprland: screenshots; the tray icon |
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security issues: [`SECURITY.md`](SECURITY.md).
 Changes by release: [`CHANGELOG.md`](CHANGELOG.md).

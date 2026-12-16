@@ -2,1285 +2,33 @@ msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
-#: gui/src/client.rs:26 gui/src/client.rs:58
-msgid "Hyprseat’s service hung up"
-msgstr ""
-
-#: gui/src/client.rs:36 gui/src/panel.rs:326
-msgid "Hyprseat’s service is not running"
-msgstr ""
-
-#: gui/src/client.rs:63 gui/src/client.rs:70
-msgid "the request failed"
-msgstr ""
-
-#: gui/src/main.rs:247 gui/src/main.rs:369 gui/src/pages/seats.rs:37 gui/src/pages/setups.rs:278 quickshell/hyprseat/services/T.qml:8 quickshell/hyprseat/window/Sidebar.qml:130 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SeatPage.qml:67 quickshell/hyprseat/window/pages/SeatsPage.qml:20 quickshell/hyprseat/window/pages/SetupsPage.qml:435 quickshell/hyprseat/window/panel/QuickPanel.qml:482
-msgid "Seats"
-msgstr ""
-
-#: gui/src/main.rs:252 gui/src/pages/devices.rs:20 gui/src/pages/newseat.rs:565 gui/src/pages/seat.rs:143 quickshell/hyprseat/window/Sidebar.qml:132 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1286 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/DevicesPage.qml:118 quickshell/hyprseat/window/pages/SeatPage.qml:475
-msgid "Devices"
-msgstr ""
-
-#: gui/src/main.rs:257 gui/src/pages/drives.rs:20 gui/src/panel.rs:363 quickshell/hyprseat/window/Sidebar.qml:133 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/DrivesPage.qml:44 quickshell/hyprseat/window/pages/SeatPage.qml:396
-msgid "Drives"
-msgstr ""
-
-#: gui/src/main.rs:262 gui/src/pages/audio.rs:18 gui/src/pages/newseat.rs:572
-msgid "Sound"
-msgstr ""
-
-#: gui/src/main.rs:267 gui/src/pages/people.rs:18 quickshell/hyprseat/window/Sidebar.qml:135 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/PeoplePage.qml:68 quickshell/hyprseat/window/pages/WelcomePage.qml:80
-msgid "People"
-msgstr ""
-
-#: gui/src/main.rs:272 gui/src/pages/system.rs:22 quickshell/hyprseat/window/Sidebar.qml:136 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SystemPage.qml:45
-msgid "System"
-msgstr ""
-
-#: gui/src/main.rs:277 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128 quickshell/hyprseat/services/Doctor.qml:84 quickshell/hyprseat/services/Doctor.qml:90 quickshell/hyprseat/services/Doctor.qml:96 quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SettingsPage.qml:37
-msgid "Settings"
-msgstr ""
-
-#: gui/src/main.rs:286 gui/src/main.rs:344 gui/src/main.rs:365 gui/src/pages/settings.rs:185 gui/src/panel.rs:70 gui/src/tray.rs:235 gui/src/tray.rs:245
-msgid "Hyprseat"
-msgstr ""
-
-#: gui/src/main.rs:453
-#, rust-format
-msgid "{me} · admin"
-msgstr ""
-
-#: gui/src/pages/audio.rs:31
-msgid "Speakers of the screens"
-msgstr ""
-
-#: gui/src/pages/audio.rs:33
-msgid "A screen’s sound plays where the screen is, unless you send it to another seat: then until that seat stops."
-msgstr ""
-
-#: gui/src/pages/audio.rs:39
-msgid "Hyprseat’s sound service is not running"
-msgstr ""
-
-#: gui/src/pages/audio.rs:40
-msgid "The screens’ speakers belong to your desktop, as without Hyprseat"
-msgstr ""
-
-#: gui/src/pages/audio.rs:48
-msgid "No screen has speakers"
-msgstr ""
-
-#: gui/src/pages/audio.rs:55 gui/src/pages/devices.rs:53 gui/src/pages/seats.rs:210 gui/src/pages/seats.rs:419 gui/src/pages/setups.rs:321
-msgid "your desktop"
-msgstr ""
-
-#: gui/src/pages/audio.rs:56
-msgid "nobody: its seat shows the login screen"
-msgstr ""
-
-#: gui/src/pages/audio.rs:64
-#, rust-format
-msgid "{output} · plays on {plays}"
-msgstr ""
-
-#: gui/src/pages/audio.rs:72 gui/src/pages/newseat.rs:572
-msgid "With its screen"
-msgstr ""
-
-#: gui/src/pages/audio.rs:72 gui/src/pages/devices.rs:323 gui/src/pages/seats.rs:213 gui/src/panel.rs:338 gui/src/ui.rs:438 quickshell/hyprseat/services/Actions.qml:121
-msgid "Your desktop"
-msgstr ""
-
-#: gui/src/pages/audio.rs:101
-msgid "Sound follows its screen"
-msgstr ""
-
-#: gui/src/pages/audio.rs:102
-msgid "Sound plays on your desktop"
-msgstr ""
-
-#: gui/src/pages/audio.rs:103
-#, rust-format
-msgid "Sound plays on {t}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:22
-msgid "Find a device, a port or a seat"
-msgstr ""
-
-#: gui/src/pages/devices.rs:58
-#, rust-format
-msgid "{who} (read only)"
-msgstr ""
-
-#: gui/src/pages/devices.rs:64
-#, rust-format
-msgid "Shared with {who}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:67 gui/src/pages/devices.rs:101 gui/src/pages/devices.rs:165 gui/src/pages/devices.rs:173
-#, rust-format
-msgid "On {seat}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:68
-msgid "Kept on your desktop: your way back in"
-msgstr ""
-
-#: gui/src/pages/devices.rs:69 gui/src/pages/devices.rs:102 gui/src/pages/devices.rs:163 gui/src/pages/devices.rs:174 gui/src/pages/newseat.rs:113 quickshell/hyprseat/window/pages/ScreensPage.qml:289 quickshell/hyprseat/window/panel/QuickPanel.qml:688
-msgid "On your desktop"
-msgstr ""
-
-#: gui/src/pages/devices.rs:85 gui/src/pages/newseat.rs:563 gui/src/pages/seat.rs:115 gui/src/pages/seats.rs:348 gui/src/pages/system.rs:119 quickshell/hyprseat/window/Sidebar.qml:131 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1285 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/ScreensPage.qml:46 quickshell/hyprseat/window/pages/SeatPage.qml:223 quickshell/hyprseat/window/pages/SeatPage.qml:715 quickshell/hyprseat/window/pages/SeatsPage.qml:365
-msgid "Screens"
-msgstr ""
-
-#: gui/src/pages/devices.rs:103 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:483 quickshell/hyprseat/window/pages/ScreensPage.qml:289
-msgid "Free"
-msgstr ""
-
-#: gui/src/pages/devices.rs:104
-msgid "Unplugged"
-msgstr ""
-
-#: gui/src/pages/devices.rs:126 gui/src/pages/seat.rs:133 quickshell/hyprseat/window/pages/ScreensPage.qml:349 quickshell/hyprseat/window/pages/SeatPage.qml:126
-msgid "Show"
-msgstr ""
-
-#: gui/src/pages/devices.rs:127
-msgid "Show whose screen it is, on it"
-msgstr ""
-
-#: gui/src/pages/devices.rs:134
-msgid "Free for seats"
-msgstr ""
-
-#: gui/src/pages/devices.rs:135
-msgid "Take it off your desktop: a seat can have it"
-msgstr ""
-
-#: gui/src/pages/devices.rs:140
-msgid "{n2} is free for the seats"
-msgstr ""
-
-#: gui/src/pages/devices.rs:145 gui/src/ui.rs:403
-msgid "Use on my desktop"
-msgstr ""
-
-#: gui/src/pages/devices.rs:150
-msgid "{n2} is on your desktop again"
-msgstr ""
-
-#: gui/src/pages/devices.rs:167 gui/src/pages/devices.rs:170 gui/src/pages/devices.rs:377
-msgid "Shared"
-msgstr ""
-
-#: gui/src/pages/devices.rs:197
-msgid "No device."
-msgstr ""
-
-#: gui/src/pages/devices.rs:199
-#, rust-format
-msgid "Nothing matches “{q}”."
-msgstr ""
-
-#: gui/src/pages/devices.rs:208
-#, rust-format
-msgid "{name} (USB hub)"
-msgstr ""
-
-#: gui/src/pages/devices.rs:242 quickshell/hyprseat/window/dialogs/ShareDialog.qml:138 quickshell/hyprseat/window/pages/DrivesPage.qml:262 quickshell/hyprseat/window/pages/SeatPage.qml:607
-msgid "Stop sharing"
-msgstr ""
-
-#: gui/src/pages/devices.rs:247
-msgid "Back on your desktop only"
-msgstr ""
-
-#: gui/src/pages/devices.rs:252
-msgid "Move to your desktop"
-msgstr ""
-
-#: gui/src/pages/devices.rs:257
-msgid "Moved to your desktop"
-msgstr ""
-
-#: gui/src/pages/devices.rs:265
-#, rust-format
-msgid "Move to {seat}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:270 gui/src/pages/seat.rs:208
-#, rust-format
-msgid "Moved to {seat}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:275 quickshell/hyprseat/window/pages/DrivesPage.qml:285
-msgid "Share…"
-msgstr ""
-
-#: gui/src/pages/devices.rs:289 quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:132
-msgid "Move…"
-msgstr ""
-
-#: gui/src/pages/devices.rs:301
-#, rust-format
-msgid "Share {name}"
-msgstr ""
-
-#: gui/src/pages/devices.rs:308 gui/src/pages/setups.rs:262 gui/src/panel.rs:150 gui/src/ui.rs:115 quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:26 quickshell/hyprseat/window/dialogs/EjectDialog.qml:175 quickshell/hyprseat/window/dialogs/KeysDialog.qml:110 quickshell/hyprseat/window/dialogs/LendDialog.qml:95 quickshell/hyprseat/window/dialogs/PickDialog.qml:91 quickshell/hyprseat/window/dialogs/ShareDialog.qml:133 quickshell/hyprseat/window/dialogs/StopDialog.qml:105 quickshell/hyprseat/window/pages/SetupsPage.qml:556
-msgid "Cancel"
-msgstr ""
-
-#: gui/src/pages/devices.rs:309 quickshell/hyprseat/window/dialogs/ShareDialog.qml:138
-msgid "Share"
-msgstr ""
-
-#: gui/src/pages/devices.rs:316
-msgid "With"
-msgstr ""
-
-#: gui/src/pages/devices.rs:317
-msgid "Each has it at once: its files, its sound, its camera. Never its keys or buttons."
-msgstr ""
-
-#: gui/src/pages/devices.rs:341
-msgid "Read only for the seats"
-msgstr ""
-
-#: gui/src/pages/devices.rs:342
-msgid "Its files can be opened there, not changed"
-msgstr ""
-
-#: gui/src/pages/drives.rs:21
-msgid "Safe to unplug once nobody has it open."
-msgstr ""
-
-#: gui/src/pages/drives.rs:37
-msgid "No stick or disk is plugged into a seat or shared."
-msgstr ""
-
-#: gui/src/pages/drives.rs:60 quickshell/hyprseat/window/pages/DrivesPage.qml:262
-msgid "Eject for me"
-msgstr ""
-
-#: gui/src/pages/drives.rs:72
-#, rust-format
-msgid "{user} (you)"
-msgstr ""
-
-#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375 quickshell/hyprseat/services/Notices.qml:42 quickshell/hyprseat/window/Sidebar.qml:84 quickshell/hyprseat/window/dialogs/ShareDialog.qml:110 quickshell/hyprseat/window/pages/DrivesPage.qml:240
-msgid "Read only"
-msgstr ""
-
-#: gui/src/pages/drives.rs:85
-msgid "Read, write"
-msgstr ""
-
-#: gui/src/pages/drives.rs:94
-msgid "Nobody has it open now"
-msgstr ""
-
-#: gui/src/pages/drives.rs:122
-#, rust-format
-msgid "{label} closed for you; others still have it"
-msgstr ""
-
-#: gui/src/pages/drives.rs:127 gui/src/panel.rs:533
-#, rust-format
-msgid "{label} can be unplugged"
-msgstr ""
-
-#: gui/src/pages/drives.rs:130 gui/src/pages/drives.rs:137 quickshell/hyprseat/window/pages/DrivesPage.qml:117 quickshell/hyprseat/window/panel/QuickPanel.qml:844
-msgid "Open again"
-msgstr ""
-
-#: gui/src/pages/drives.rs:146
-#, rust-format
-msgid "{label} is in use"
-msgstr ""
-
-#: gui/src/pages/drives.rs:147
-#, rust-format
-msgid "Open in {apps}. Close it first, or eject anyway: whatever is not saved there is lost."
-msgstr ""
-
-#: gui/src/pages/drives.rs:151 quickshell/hyprseat/window/dialogs/EjectDialog.qml:184 quickshell/hyprseat/window/panel/QuickPanel.qml:890
-msgid "Eject anyway"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:45 gui/src/pages/seats.rs:43 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:264 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:297 quickshell/hyprseat/window/dialogs/SearchDialog.qml:57 quickshell/hyprseat/window/pages/ScreensPage.qml:314 quickshell/hyprseat/window/pages/SeatsPage.qml:48 quickshell/hyprseat/window/panel/QuickPanel.qml:748
-msgid "New seat"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:60 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1536 quickshell/hyprseat/window/pages/WelcomePage.qml:504
-msgid "Back"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:61 gui/src/pages/newseat.rs:341 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1575 quickshell/hyprseat/window/pages/WelcomePage.qml:517
-msgid "Next"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:74
-msgid "Choose its screens"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:75
-msgid "One or more. A screen belongs to one seat at a time."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:102
-msgid "No screen is free"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:103
-msgid "Plug one in, stop a seat, or take one of your desktop’s."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:114
-msgid "Chosen, it leaves your desktop for this seat. Your desktop keeps one."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:137
-msgid "Not plugged in now"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:138
-msgid "The seat takes it when it is plugged in and on."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:157
-msgid "Press a key on its keyboard, then move its mouse"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:159
-msgid "That’s how Hyprseat knows which ones are this seat’s. Devices on other seats are ignored."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:164 gui/src/pages/newseat.rs:470
-msgid "Waiting for a key or a movement"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:172
-msgid "Also for this seat"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:180 quickshell/hyprseat/window/pages/SeatsPage.qml:197
-msgid "Who sits there"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:182 gui/src/pages/setups.rs:271 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1044 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1291 quickshell/hyprseat/window/pages/SetupsPage.qml:375
-msgid "Name"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:184
-msgid "Person"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:186 gui/src/pages/seats.rs:192 gui/src/pages/seats.rs:288 gui/src/pages/setups.rs:286 gui/src/ui.rs:456 gui/src/ui.rs:457 quickshell/hyprseat/services/Actions.qml:147 quickshell/hyprseat/services/Doctor.qml:35 quickshell/hyprseat/services/Model.qml:86 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1290 quickshell/hyprseat/window/pages/PeoplePage.qml:191 quickshell/hyprseat/window/panel/QuickPanel.qml:725
-msgid "Login screen"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:200
-msgid "Name: lower-case letters, digits and dashes. With the login screen, whoever sits there signs in with their own password."
-msgstr ""
-
-#: gui/src/pages/newseat.rs:212
-#, rust-format
-msgid "Also add it to {cur}"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:339 gui/src/pages/seats.rs:303 gui/src/pages/system.rs:82 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1575
-msgid "Start"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:434 quickshell/hyprseat/services/Model.qml:227
-msgid "Keyboard"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:435
-msgid "Mouse or touchpad"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:436 quickshell/hyprseat/services/Model.qml:230
-msgid "Controller"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:437 quickshell/hyprseat/services/Model.qml:235
-msgid "Device"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:441
-#, rust-format
-msgid "{kind} · port {port}"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:453
-msgid "Not this one"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:471
-msgid "Now move its mouse, or click"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:472
-msgid "Now press a key on its keyboard"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:473
-msgid "Anything else? Use it to add it"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:511
-#, rust-format
-msgid "USB hub, with what is plugged into it · {id}"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:537
-#, rust-format
-msgid "Ready to start {name}"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:560
-msgid "Anyone who signs in"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:567 gui/src/pages/seat.rs:149 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1210 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1247
-msgid "None"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:573 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1290 quickshell/hyprseat/window/pages/SeatPage.qml:162 quickshell/hyprseat/window/pages/SeatsPage.qml:358
-msgid "Who"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:600 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:303 quickshell/hyprseat/window/pages/SeatsPage.qml:510
-msgid "Starting…"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:610 gui/src/ui.rs:357
-msgid "it stopped half way"
-msgstr ""
-
-#: gui/src/pages/newseat.rs:635
-#, rust-format
-msgid "{seat} started"
-msgstr ""
-
-#: gui/src/pages/people.rs:41
-#, rust-format
-msgid "{n} (you)"
-msgstr ""
-
-#: gui/src/pages/people.rs:48
-#, rust-format
-msgid "Remove {n}"
-msgstr ""
-
-#: gui/src/pages/people.rs:57
-msgid "{n2} removed"
-msgstr ""
-
-#: gui/src/pages/people.rs:65 quickshell/hyprseat/window/pages/PeoplePage.qml:320 quickshell/hyprseat/window/pages/SeatPage.qml:183 quickshell/hyprseat/window/pages/SeatsPage.qml:624 quickshell/hyprseat/window/pages/WelcomePage.qml:455
-msgid "Nobody"
-msgstr ""
-
-#: gui/src/pages/people.rs:70
-msgid "Its user name"
-msgstr ""
-
-#: gui/src/pages/people.rs:71
-msgid "Use another account"
-msgstr ""
-
-#: gui/src/pages/people.rs:72
-msgid "Add someone by their user name"
-msgstr ""
-
-#: gui/src/pages/people.rs:89 quickshell/hyprseat/window/pages/PeoplePage.qml:51
-#, rust-format
-msgid "{name} added"
-msgstr ""
-
-#: gui/src/pages/people.rs:107
-msgid "Admins"
-msgstr ""
-
-#: gui/src/pages/people.rs:108
-msgid "Make and change seats, and lend them their screens"
-msgstr ""
-
-#: gui/src/pages/people.rs:115 quickshell/hyprseat/window/pages/PeoplePage.qml:184
-msgid "Seat users"
-msgstr ""
-
-#: gui/src/pages/people.rs:116
-msgid "May sit at a seat, with their own desktop"
-msgstr ""
-
-#: gui/src/pages/people.rs:124 quickshell/hyprseat/services/Doctor.qml:33
-msgid "Login screen account"
-msgstr ""
-
-#: gui/src/pages/people.rs:125
-msgid "Runs the login screens, and owns nothing else"
-msgstr ""
-
-#: gui/src/pages/people.rs:129
-msgid "Seat users can’t"
-msgstr ""
-
-#: gui/src/pages/people.rs:132 quickshell/hyprseat/window/pages/PeoplePage.qml:230
-msgid "Suspend, restart or turn off the computer"
-msgstr ""
-
-#: gui/src/pages/people.rs:133 quickshell/hyprseat/window/pages/PeoplePage.qml:230
-msgid "Take a device or a screen"
-msgstr ""
-
-#: gui/src/pages/people.rs:134
-msgid "See the drives and sound of other seats"
-msgstr ""
-
-#: gui/src/pages/seat.rs:33
-msgid "Stop seat…"
-msgstr ""
-
-#: gui/src/pages/seat.rs:36 gui/src/pages/seats.rs:450
-msgid "Restart…"
-msgstr ""
-
-#: gui/src/pages/seat.rs:107 gui/src/pages/seats.rs:235
-msgid "Nobody signed in"
-msgstr ""
-
-#: gui/src/pages/seat.rs:123
-#, rust-format
-msgid "{name} · {m}"
-msgstr ""
-
-#: gui/src/pages/seat.rs:126
-#, rust-format
-msgid "{name} · unplugged or off; the seat takes it when it is on"
-msgstr ""
-
-#: gui/src/pages/seat.rs:134
-msgid "Show the seat's name on this screen"
-msgstr ""
-
-#: gui/src/pages/seat.rs:157
-msgid "Give back"
-msgstr ""
-
-#: gui/src/pages/seat.rs:158
-msgid "Back to your desktop, at once"
-msgstr ""
-
-#: gui/src/pages/seat.rs:166
-msgid "Given back to your desktop"
-msgstr ""
-
-#: gui/src/pages/seat.rs:192
-msgid "Nothing on your desktop can move."
-msgstr ""
-
-#: gui/src/pages/seat.rs:215 quickshell/hyprseat/window/pages/SeatPage.qml:556
-msgid "Add…"
-msgstr ""
-
-#: gui/src/pages/seat.rs:230
-#, rust-format
-msgid "{p}’s desktop closes, and what is not saved there is lost. Its devices come back to you; its screens stay free."
-msgstr ""
-
-#: gui/src/pages/seat.rs:231
-msgid "The login screen goes away. Its devices come back to you; its screens stay free."
-msgstr ""
-
-#: gui/src/pages/seat.rs:236 quickshell/hyprseat/window/dialogs/StopDialog.qml:16
-#, rust-format
-msgid "Stop {seat}?"
-msgstr ""
-
-#: gui/src/pages/seat.rs:262
-#, rust-format
-msgid "{p}’s desktop closes and opens again; what is not saved there is lost."
-msgstr ""
-
-#: gui/src/pages/seat.rs:267
-msgid "The login screen starts again."
-msgstr ""
-
-#: gui/src/pages/seat.rs:271
-#, rust-format
-msgid "Restart {seat}?"
-msgstr ""
-
-#: gui/src/pages/seat.rs:273 quickshell/hyprseat/window/pages/SeatPage.qml:133 quickshell/hyprseat/window/pages/SeatsPage.qml:696 quickshell/hyprseat/window/panel/QuickPanel.qml:600
-msgid "Restart"
-msgstr ""
-
-#: gui/src/pages/seats.rs:78
-msgid "Find a seat or person"
-msgstr ""
-
-#: gui/src/pages/seats.rs:97
-msgid "Hyprseat's service is not running"
-msgstr ""
-
-#: gui/src/pages/seats.rs:146
-#, rust-format
-msgid "{screen} (off)"
-msgstr ""
-
-#: gui/src/pages/seats.rs:166
-#, rust-format
-msgid "The app shows and changes seats through hyprseatd. Once it runs, this fills in.\n\n{error}"
-msgstr ""
-
-#: gui/src/pages/seats.rs:179
-msgid "1 screen"
-msgstr ""
-
-#: gui/src/pages/seats.rs:180
-#, rust-format
-msgid "{n} screens"
-msgstr ""
-
-#: gui/src/pages/seats.rs:181
-#, rust-format
-msgid "{n} screens · {f} free"
-msgstr ""
-
-#: gui/src/pages/seats.rs:190
-msgid "All"
-msgstr ""
-
-#: gui/src/pages/seats.rs:191 gui/src/ui.rs:458 quickshell/hyprseat/window/pages/SettingsPage.qml:171 quickshell/hyprseat/window/pages/SetupsPage.qml:186
-msgid "In use"
-msgstr ""
-
-#: gui/src/pages/seats.rs:193 gui/src/ui.rs:455 quickshell/hyprseat/services/Model.qml:88
-msgid "Screen off"
-msgstr ""
-
-#: gui/src/pages/seats.rs:195
-#, rust-format
-msgid "{label}  {n}"
-msgstr ""
-
-#: gui/src/pages/seats.rs:218 quickshell/hyprseat/window/pages/SeatsPage.qml:579
-msgid "No screen"
-msgstr ""
-
-#: gui/src/pages/seats.rs:282 quickshell/hyprseat/window/pages/SeatsPage.qml:403
-msgid "Stopped lately"
-msgstr ""
-
-#: gui/src/pages/seats.rs:307
-#, rust-format
-msgid "Its screen is {other}’s now"
-msgstr ""
-
-#: gui/src/pages/seats.rs:312
-msgid "Start it again as it was"
-msgstr ""
-
-#: gui/src/pages/seats.rs:318
-msgid "Forget it"
-msgstr ""
-
-#: gui/src/pages/seats.rs:336
-msgid "None."
-msgstr ""
-
-#: gui/src/pages/seats.rs:338
-#, rust-format
-msgid "No seat matches “{q}”."
-msgstr ""
-
-#: gui/src/pages/seats.rs:376
-msgid "No screen is plugged in."
-msgstr ""
-
-#: gui/src/pages/seats.rs:409
-#, rust-format
-msgid "{name} · free"
-msgstr ""
-
-#: gui/src/pages/seats.rs:410
-#, rust-format
-msgid "{name} · off"
-msgstr ""
-
-#: gui/src/pages/seats.rs:420 quickshell/hyprseat/window/pages/ScreensPage.qml:42
-msgid "free"
-msgstr ""
-
-#: gui/src/pages/seats.rs:421
-#, rust-format
-msgid "seat {seat}"
-msgstr ""
-
-#: gui/src/pages/seats.rs:448
-msgid "Show its name on its screens"
-msgstr ""
-
-#: gui/src/pages/seats.rs:452 quickshell/hyprseat/window/panel/QuickPanel.qml:610
-msgid "Stop…"
-msgstr ""
-
-#: gui/src/pages/seats.rs:465 quickshell/hyprseat/window/panel/QuickPanel.qml:583
-#, rust-format
-msgid "More for {seat}"
-msgstr ""
-
-#: gui/src/pages/settings.rs:47 quickshell/hyprseat/window/pages/SettingsPage.qml:42 quickshell/hyprseat/window/pages/WelcomePage.qml:80
-msgid "Appearance"
-msgstr ""
-
-#: gui/src/pages/settings.rs:48
-msgid "Yours only: each person who uses Hyprseat has their own."
-msgstr ""
-
-#: gui/src/pages/settings.rs:57 quickshell/hyprseat/window/pages/SettingsPage.qml:25 quickshell/hyprseat/window/pages/SettingsPage.qml:244
-#, rust-format
-msgid "As the system ({language})"
-msgstr ""
-
-#: gui/src/pages/settings.rs:64 quickshell/hyprseat/window/pages/SettingsPage.qml:22 quickshell/hyprseat/window/pages/SettingsPage.qml:217 quickshell/hyprseat/window/pages/SettingsPage.qml:234
-msgid "Language"
-msgstr ""
-
-#: gui/src/pages/settings.rs:85 quickshell/hyprseat/window/pages/SettingsPage.qml:201 quickshell/hyprseat/window/pages/SettingsPage.qml:206
-msgid "Size"
-msgstr ""
-
-#: gui/src/pages/settings.rs:86
-msgid "Of the text, and of everything sized by it"
-msgstr ""
-
-#: gui/src/pages/settings.rs:100
-msgid "As the system"
-msgstr ""
-
-#: gui/src/pages/settings.rs:100
-msgid "Light"
-msgstr ""
-
-#: gui/src/pages/settings.rs:100
-msgid "Dark"
-msgstr ""
-
-#: gui/src/pages/settings.rs:102 quickshell/hyprseat/window/pages/SettingsPage.qml:45 quickshell/hyprseat/window/pages/SettingsPage.qml:50
-msgid "Colours"
-msgstr ""
-
-#: gui/src/pages/settings.rs:118 quickshell/hyprseat/window/pages/SettingsPage.qml:262
-msgid "Panel"
-msgstr ""
-
-#: gui/src/pages/settings.rs:119
-msgid "The small window of whoever sits at a seat: their USB sticks, what is shared with them, Lock and Sign out."
-msgstr ""
-
-#: gui/src/pages/settings.rs:122
-msgid "Icon in the bar"
-msgstr ""
-
-#: gui/src/pages/settings.rs:123
-msgid "In the tray of your bar, if it has one: a click opens your panel, its menu Hyprseat and these settings"
-msgstr ""
-
-#: gui/src/pages/settings.rs:135
-msgid "Show the panel when a USB stick is plugged in"
-msgstr ""
-
-#: gui/src/pages/settings.rs:136
-msgid "Otherwise it stays hidden: the icon or the apps menu opens it"
-msgstr ""
-
-#: gui/src/pages/settings.rs:150
-msgid "Open your panel"
-msgstr ""
-
-#: gui/src/pages/settings.rs:164
-msgid "About Hyprseat"
-msgstr ""
-
-#: gui/src/pages/settings.rs:165
-#, rust-format
-msgid "Version {v}"
-msgstr ""
-
-#: gui/src/pages/settings.rs:188
-msgid "One computer, several seats: each with its own screens, keyboard, mouse and sound, at the same time."
-msgstr ""
-
-#: gui/src/pages/settings.rs:192
-msgid "Hyprseat’s authors"
-msgstr ""
-
-#: gui/src/pages/settings.rs:205
-msgid "This computer"
-msgstr ""
-
-#: gui/src/pages/settings.rs:206
-msgid "For everyone who uses it; admins change it."
-msgstr ""
-
-#: gui/src/pages/settings.rs:209 gui/src/pages/system.rs:105
-msgid "The login screen lends screens"
-msgstr ""
-
-#: gui/src/pages/settings.rs:210
-msgid "While nobody is signed in to this computer, the seats keep their screens. From the next time the login screen starts."
-msgstr ""
-
-#: gui/src/pages/settings.rs:227
-msgid "Put the login screen on Hyprseat?"
-msgstr ""
-
-#: gui/src/pages/settings.rs:228
-msgid "From the next sign-out, this computer’s login screen runs on Hyprseat’s compositor and lends the seats their screens. If it ever does not start: Ctrl+Alt+F3, sign in, then sudo hyprseat login-screen off."
-msgstr ""
-
-#: gui/src/pages/settings.rs:229
-msgid "Turn on"
-msgstr ""
-
-#: gui/src/pages/settings.rs:234
-msgid "The login screen lends screens from its next start"
-msgstr ""
-
-#: gui/src/pages/settings.rs:241
-msgid "SDDM’s own login screen from its next start"
-msgstr ""
-
-#: gui/src/pages/setups.rs:31
-msgid "Save what runs now…"
-msgstr ""
-
-#: gui/src/pages/setups.rs:40 gui/src/pages/setups.rs:65
-msgid "Setups: what runs, saved to come back to"
-msgstr ""
-
-#: gui/src/pages/setups.rs:61 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1296
-msgid "Setup"
-msgstr ""
-
-#: gui/src/pages/setups.rs:64
-#, rust-format
-msgid "Setup · {n}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:69
-msgid "Nothing saved yet."
-msgstr ""
-
-#: gui/src/pages/setups.rs:104
-#, rust-format
-msgid "Delete {name}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:111 quickshell/hyprseat/window/pages/SetupsPage.qml:538
-#, rust-format
-msgid "Delete {name}?"
-msgstr ""
-
-#: gui/src/pages/setups.rs:112
-msgid "What runs now does not change."
-msgstr ""
-
-#: gui/src/pages/setups.rs:113 quickshell/hyprseat/window/pages/SetupsPage.qml:534 quickshell/hyprseat/window/pages/SetupsPage.qml:542
-msgid "Delete"
-msgstr ""
-
-#: gui/src/pages/setups.rs:118
-#, rust-format
-msgid "{n} deleted"
-msgstr ""
-
-#: gui/src/pages/setups.rs:134
-msgid "when I log in"
-msgstr ""
-
-#: gui/src/pages/setups.rs:138
-#, rust-format
-msgid "when the {screen} turns on"
-msgstr ""
-
-#: gui/src/pages/setups.rs:145
-msgid "when its screens turn on"
-msgstr ""
-
-#: gui/src/pages/setups.rs:156
-msgid "No seat"
-msgstr ""
-
-#: gui/src/pages/setups.rs:158 gui/src/pages/setups.rs:201 quickshell/hyprseat/services/T.qml:60
-#, rust-format
-msgid "{list} and {last}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:162
-#, rust-format
-msgid "{seats} · {w}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:210
-#, rust-format
-msgid "Stops {seats}: what is not saved there is lost."
-msgstr ""
-
-#: gui/src/pages/setups.rs:216
-#, rust-format
-msgid "Starts {seats} again, as saved."
-msgstr ""
-
-#: gui/src/pages/setups.rs:222
-#, rust-format
-msgid "Starts {seats}."
-msgstr ""
-
-#: gui/src/pages/setups.rs:225
-msgid "The seats are already as saved; shares and sound follow it."
-msgstr ""
-
-#: gui/src/pages/setups.rs:231
-#, rust-format
-msgid "Switch to {name}?"
-msgstr ""
-
-#: gui/src/pages/setups.rs:233
-msgid "Switch"
-msgstr ""
-
-#: gui/src/pages/setups.rs:239
-#, rust-format
-msgid "Switched to {n}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:240
-#, rust-format
-msgid "Switched to {n}, except: {problems}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:255 quickshell/hyprseat/window/pages/SetupsPage.qml:129
-msgid "Save what runs now"
-msgstr ""
-
-#: gui/src/pages/setups.rs:263 quickshell/hyprseat/window/pages/SetupsPage.qml:562
-msgid "Save"
-msgstr ""
-
-#: gui/src/pages/setups.rs:297 quickshell/hyprseat/window/pages/SetupsPage.qml:131
-msgid "No seat runs now"
-msgstr ""
-
-#: gui/src/pages/setups.rs:303
-msgid "Also"
-msgstr ""
-
-#: gui/src/pages/setups.rs:307
-#, rust-format
-msgid "{name} shared"
-msgstr ""
-
-#: gui/src/pages/setups.rs:326
-#, rust-format
-msgid "Sound of the {screen}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:327
-#, rust-format
-msgid "plays on {to}"
-msgstr ""
-
-#: gui/src/pages/setups.rs:338 quickshell/hyprseat/window/pages/SetupsPage.qml:398
-msgid "Starts"
-msgstr ""
-
-#: gui/src/pages/setups.rs:341
-#, rust-format
-msgid "When the {screen} turns on"
-msgstr ""
-
-#: gui/src/pages/setups.rs:348
-msgid "When its screens turn on"
-msgstr ""
-
-#: gui/src/pages/setups.rs:350
-msgid "When I pick it"
-msgstr ""
-
-#: gui/src/pages/setups.rs:350
-msgid "When I log in"
-msgstr ""
-
-#: gui/src/pages/setups.rs:390
-#, rust-format
-msgid "Saved as {n}"
-msgstr ""
-
-#: gui/src/pages/system.rs:38 quickshell/hyprseat/window/pages/SystemPage.qml:90 quickshell/hyprseat/window/pages/WelcomePage.qml:80
-msgid "Checks"
-msgstr ""
-
-#: gui/src/pages/system.rs:59
-#, rust-format
-msgid "Running, version {v}"
-msgstr ""
-
-#: gui/src/pages/system.rs:60
-msgid "Running"
-msgstr ""
-
-#: gui/src/pages/system.rs:62
-msgid "Hyprseat’s service"
-msgstr ""
-
-#: gui/src/pages/system.rs:69
-msgid "Not running"
-msgstr ""
-
-#: gui/src/pages/system.rs:76
-msgid "Your session lends screens"
-msgstr ""
-
-#: gui/src/pages/system.rs:78
-msgid "Seats can start on the screens you free"
-msgstr ""
-
-#: gui/src/pages/system.rs:79
-msgid "Seats can’t have a screen until it does"
-msgstr ""
-
-#: gui/src/pages/system.rs:83
-msgid "Lend screens from this session (and from now on, with it)"
-msgstr ""
-
-#: gui/src/pages/system.rs:90
-msgid "Your session lends screens now"
-msgstr ""
-
-#: gui/src/pages/system.rs:107
-msgid "Seats keep their screens while nobody is signed in to this computer"
-msgstr ""
-
-#: gui/src/pages/system.rs:108
-msgid "Seats go dark while nobody is signed in: Settings, The login screen lends screens"
-msgstr ""
-
-#: gui/src/pages/system.rs:122
-#, rust-format
-msgid "{stuck} of the seats’ screens unplugged or off"
-msgstr ""
-
-#: gui/src/pages/system.rs:132
-msgid "Something stuck?"
-msgstr ""
-
-#: gui/src/pages/system.rs:134
-msgid "A keyboard or port stopped working? This hands back anything left stuck after a crash. Running seats are not touched."
-msgstr ""
-
-#: gui/src/pages/system.rs:137
-msgid "Unstick devices"
-msgstr ""
-
-#: gui/src/pages/system.rs:144
-msgid "Nothing was stuck"
-msgstr ""
-
-#: gui/src/pages/system.rs:145
-#, rust-format
-msgid "Handed back: {list}"
-msgstr ""
-
-#: gui/src/panel.rs:81
-msgid "Your seat"
-msgstr ""
-
-#: gui/src/panel.rs:90 quickshell/hyprseat/window/panel/QuickPanel.qml:388
-msgid "Lock"
-msgstr ""
-
-#: gui/src/panel.rs:92
-msgid "Sign out…"
-msgstr ""
-
-#: gui/src/panel.rs:147
-msgid "Sign out?"
-msgstr ""
-
-#: gui/src/panel.rs:148
-msgid "What is not saved is lost. The seat shows the login screen again, for the next person."
-msgstr ""
-
-#: gui/src/panel.rs:151 quickshell/hyprseat/window/panel/QuickPanel.qml:398
-msgid "Sign out"
-msgstr ""
-
-#: gui/src/panel.rs:346
-msgid "USB stick plugged in"
-msgstr ""
-
-#: gui/src/panel.rs:348
-msgid "Shared with you: the others it is shared with see it too"
-msgstr ""
-
-#: gui/src/panel.rs:350
-msgid "Yours, nobody else sees it"
-msgstr ""
-
-#: gui/src/panel.rs:377
-#, rust-format
-msgid "Read only · also open on {n} other seat"
-msgid_plural "Read only · also open on {n} other seats"
-msgstr[0] ""
-msgstr[1] ""
-
-#: gui/src/panel.rs:382
-#, rust-format
-msgid "Also open on {n} other seat"
-msgid_plural "Also open on {n} other seats"
-msgstr[0] ""
-msgstr[1] ""
-
-#: gui/src/panel.rs:393 quickshell/hyprseat/window/pages/DrivesPage.qml:304 quickshell/hyprseat/window/panel/QuickPanel.qml:834
-msgid "Eject"
-msgstr ""
-
-#: gui/src/panel.rs:407
-#, rust-format
-msgid "Open in {apps}"
-msgstr ""
-
-#: gui/src/panel.rs:408
-msgid "Close it, or force: what is not saved there is lost."
-msgstr ""
-
-#: gui/src/panel.rs:410
-msgid "Force eject"
-msgstr ""
-
-#: gui/src/panel.rs:427
-msgid "Closed for you: unplug it, or mount it again"
-msgstr ""
-
-#: gui/src/panel.rs:430
-msgid "Mount"
-msgstr ""
-
-#: gui/src/panel.rs:443
-msgid "No stick plugged in"
-msgstr ""
-
-#: gui/src/panel.rs:457 quickshell/hyprseat/window/panel/QuickPanel.qml:323
-msgid "Shared with you"
-msgstr ""
-
-#: gui/src/panel.rs:465
-msgid "Only you"
-msgstr ""
-
-#: gui/src/panel.rs:467
-#, rust-format
-msgid "Also on {n} other seat"
-msgid_plural "Also on {n} other seats"
-msgstr[0] ""
-msgstr[1] ""
-
-#: gui/src/panel.rs:477
-msgid "This seat"
-msgstr ""
-
-#: gui/src/panel.rs:483
-#, rust-format
-msgid "port {port}"
-msgstr ""
-
-#: gui/src/panel.rs:531
-#, rust-format
-msgid "{label} closed for you. Another seat still has it open: leave it plugged in."
-msgstr ""
-
-#: gui/src/panel.rs:579 gui/src/panel.rs:583 quickshell/hyprseat/window/pages/DrivesPage.qml:125 quickshell/hyprseat/window/pages/SeatsPage.qml:525 quickshell/hyprseat/window/panel/QuickPanel.qml:823
-msgid "Open"
-msgstr ""
-
-#: gui/src/state.rs:148
-msgid "Built-in screen"
-msgstr ""
-
-#: gui/src/state.rs:159
-#, rust-format
-msgid "{m} screen"
-msgstr ""
-
-#: gui/src/state.rs:193
-msgid "no devices"
-msgstr ""
-
-#: gui/src/state.rs:198
-msgid "USB hub"
-msgstr ""
-
-#: gui/src/state.rs:200
-#, rust-format
-msgid "Port {id}"
-msgstr ""
-
-#: gui/src/state.rs:201
-msgid "Unplugged device"
-msgstr ""
-
-#: gui/src/state.rs:207
-#, rust-format
-msgid "{names}, {n} more"
-msgstr ""
-
-#: gui/src/tray.rs:126
+#: gui/src/tray.rs:145
 msgid "Your panel"
 msgstr ""
 
-#: gui/src/tray.rs:127 quickshell/hyprseat/window/dialogs/KeysDialog.qml:18 quickshell/hyprseat/window/pages/SettingsPage.qml:387 quickshell/hyprseat/window/pages/WelcomePage.qml:475 quickshell/hyprseat/window/panel/QuickPanel.qml:87
+#: gui/src/tray.rs:146 quickshell/hyprseat/window/dialogs/KeysDialog.qml:18 quickshell/hyprseat/window/pages/SettingsPage.qml:387 quickshell/hyprseat/window/pages/WelcomePage.qml:475 quickshell/hyprseat/window/panel/QuickPanel.qml:87
 msgid "Open Hyprseat"
 msgstr ""
 
-#: gui/src/tray.rs:130
-msgid "Hide this icon"
+#: gui/src/tray.rs:148 quickshell/hyprseat/services/Doctor.qml:84 quickshell/hyprseat/services/Doctor.qml:90 quickshell/hyprseat/services/Doctor.qml:96 quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SettingsPage.qml:37
+msgid "Settings"
 msgstr ""
 
-#: gui/src/tray.rs:246
+#: gui/src/tray.rs:256 gui/src/tray.rs:266
+msgid "Hyprseat"
+msgstr ""
+
+#: gui/src/tray.rs:267
 msgid "Your seat’s panel"
-msgstr ""
-
-#: gui/src/ui.rs:387
-msgid "{seat2} started"
-msgstr ""
-
-#: gui/src/ui.rs:400 quickshell/hyprseat/services/Actions.qml:96 quickshell/hyprseat/services/T.qml:9
-#, rust-format
-msgid "{seat} stopped"
-msgstr ""
-
-#: gui/src/ui.rs:407 quickshell/hyprseat/window/dialogs/SearchDialog.qml:41
-msgid "Back on your desktop"
-msgstr ""
-
-#: gui/src/ui.rs:447
-msgid "Hyprseat's overlay is not installed"
-msgstr ""
-
-#: gui/src/ui.rs:454 overlay/src/main.rs:173 quickshell/hyprseat/services/Model.qml:90
-msgid "Starting"
 msgstr ""
 
 #: overlay/src/main.rs:171
 #, rust-format
 msgid "Starting, {user}"
+msgstr ""
+
+#: overlay/src/main.rs:173 quickshell/hyprseat/services/Model.qml:90
+msgid "Starting"
 msgstr ""
 
 #: overlay/src/main.rs:174
@@ -1353,6 +101,11 @@ msgstr ""
 msgid "{user} has a minute to save: then {seat} stops"
 msgstr ""
 
+#: quickshell/hyprseat/services/Actions.qml:96 quickshell/hyprseat/services/T.qml:9
+#, rust-format
+msgid "{seat} stopped"
+msgstr ""
+
 #: quickshell/hyprseat/services/Actions.qml:96
 msgid "Start again"
 msgstr ""
@@ -1376,6 +129,10 @@ msgstr ""
 msgid "Undo"
 msgstr ""
 
+#: quickshell/hyprseat/services/Actions.qml:121
+msgid "Your desktop"
+msgstr ""
+
 #: quickshell/hyprseat/services/Actions.qml:124 quickshell/hyprseat/window/dialogs/SearchDialog.qml:49 quickshell/hyprseat/window/dialogs/ShareDialog.qml:30
 msgid "login screen"
 msgstr ""
@@ -1391,6 +148,10 @@ msgstr ""
 
 #: quickshell/hyprseat/services/Actions.qml:135 quickshell/hyprseat/services/Actions.qml:211 quickshell/hyprseat/window/pages/DevicesPage.qml:422
 msgid "Move"
+msgstr ""
+
+#: quickshell/hyprseat/services/Actions.qml:147 quickshell/hyprseat/services/Doctor.qml:35 quickshell/hyprseat/services/Model.qml:86 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1290 quickshell/hyprseat/window/pages/PeoplePage.qml:191 quickshell/hyprseat/window/panel/QuickPanel.qml:725
+msgid "Login screen"
 msgstr ""
 
 #: quickshell/hyprseat/services/Actions.qml:147 quickshell/hyprseat/window/pages/SeatPage.qml:194 quickshell/hyprseat/window/pages/SeatsPage.qml:504
@@ -1498,6 +259,10 @@ msgstr ""
 
 #: quickshell/hyprseat/services/Doctor.qml:31
 msgid "No seat user"
+msgstr ""
+
+#: quickshell/hyprseat/services/Doctor.qml:33
+msgid "Login screen account"
 msgstr ""
 
 #: quickshell/hyprseat/services/Doctor.qml:33
@@ -1652,6 +417,10 @@ msgstr ""
 msgid "Locked"
 msgstr ""
 
+#: quickshell/hyprseat/services/Model.qml:88
+msgid "Screen off"
+msgstr ""
+
 #: quickshell/hyprseat/services/Model.qml:92
 msgid "Waiting for its screen"
 msgstr ""
@@ -1687,12 +456,20 @@ msgstr ""
 msgid "{maker} projector"
 msgstr ""
 
+#: quickshell/hyprseat/services/Model.qml:227
+msgid "Keyboard"
+msgstr ""
+
 #: quickshell/hyprseat/services/Model.qml:228
 msgid "Mouse"
 msgstr ""
 
 #: quickshell/hyprseat/services/Model.qml:229 quickshell/hyprseat/services/Model.qml:265
 msgid "Touchpad"
+msgstr ""
+
+#: quickshell/hyprseat/services/Model.qml:230
+msgid "Controller"
 msgstr ""
 
 #: quickshell/hyprseat/services/Model.qml:231 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1140 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1152 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1294 quickshell/hyprseat/window/pages/DevicesPage.qml:22
@@ -1709,6 +486,10 @@ msgstr ""
 
 #: quickshell/hyprseat/services/Model.qml:234
 msgid "Drive"
+msgstr ""
+
+#: quickshell/hyprseat/services/Model.qml:235
+msgid "Device"
 msgstr ""
 
 #: quickshell/hyprseat/services/Model.qml:264
@@ -1835,8 +616,16 @@ msgstr ""
 msgid "{device} is shared with you"
 msgstr ""
 
+#: quickshell/hyprseat/services/Notices.qml:42 quickshell/hyprseat/window/Sidebar.qml:84 quickshell/hyprseat/window/dialogs/ShareDialog.qml:110 quickshell/hyprseat/window/pages/DrivesPage.qml:240
+msgid "Read only"
+msgstr ""
+
 #: quickshell/hyprseat/services/Notices.qml:42 quickshell/hyprseat/window/dialogs/ShareDialog.qml:111 quickshell/hyprseat/window/pages/DrivesPage.qml:240
 msgid "Read and write"
+msgstr ""
+
+#: quickshell/hyprseat/services/T.qml:8 quickshell/hyprseat/window/Sidebar.qml:130 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SeatPage.qml:67 quickshell/hyprseat/window/pages/SeatsPage.qml:20 quickshell/hyprseat/window/pages/SetupsPage.qml:435 quickshell/hyprseat/window/panel/QuickPanel.qml:482
+msgid "Seats"
 msgstr ""
 
 #: quickshell/hyprseat/services/T.qml:10
@@ -1845,6 +634,11 @@ msgid "{n} screen"
 msgid_plural "{n} screens"
 msgstr[0] ""
 msgstr[1] ""
+
+#: quickshell/hyprseat/services/T.qml:60
+#, rust-format
+msgid "{list} and {last}"
+msgstr ""
 
 #: quickshell/hyprseat/services/Theme.qml:27 quickshell/hyprseat/services/Theme.qml:34
 msgid "The whole M3 scheme"
@@ -1899,12 +693,36 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
+#: quickshell/hyprseat/window/Sidebar.qml:131 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1285 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/ScreensPage.qml:46 quickshell/hyprseat/window/pages/SeatPage.qml:223 quickshell/hyprseat/window/pages/SeatPage.qml:715 quickshell/hyprseat/window/pages/SeatsPage.qml:365
+msgid "Screens"
+msgstr ""
+
+#: quickshell/hyprseat/window/Sidebar.qml:132 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1286 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/DevicesPage.qml:118 quickshell/hyprseat/window/pages/SeatPage.qml:475
+msgid "Devices"
+msgstr ""
+
+#: quickshell/hyprseat/window/Sidebar.qml:133 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/DrivesPage.qml:44 quickshell/hyprseat/window/pages/SeatPage.qml:396
+msgid "Drives"
+msgstr ""
+
 #: quickshell/hyprseat/window/Sidebar.qml:134 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SetupsPage.qml:122 quickshell/hyprseat/window/panel/QuickPanel.qml:432
 msgid "Setups"
 msgstr ""
 
+#: quickshell/hyprseat/window/Sidebar.qml:135 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/PeoplePage.qml:68 quickshell/hyprseat/window/pages/WelcomePage.qml:80
+msgid "People"
+msgstr ""
+
+#: quickshell/hyprseat/window/Sidebar.qml:136 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SystemPage.qml:45
+msgid "System"
+msgstr ""
+
 #: quickshell/hyprseat/window/Sidebar.qml:158 quickshell/hyprseat/window/pages/SettingsPage.qml:514
 msgid "Guide"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:26 quickshell/hyprseat/window/dialogs/EjectDialog.qml:175 quickshell/hyprseat/window/dialogs/KeysDialog.qml:110 quickshell/hyprseat/window/dialogs/LendDialog.qml:95 quickshell/hyprseat/window/dialogs/PickDialog.qml:91 quickshell/hyprseat/window/dialogs/ShareDialog.qml:133 quickshell/hyprseat/window/dialogs/StopDialog.qml:105 quickshell/hyprseat/window/pages/SetupsPage.qml:556
+msgid "Cancel"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:31 quickshell/hyprseat/window/dialogs/PickDialog.qml:96
@@ -1960,6 +778,10 @@ msgstr ""
 msgid "{user} was told. It ejects by itself when they close the files."
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/EjectDialog.qml:184 quickshell/hyprseat/window/panel/QuickPanel.qml:890
+msgid "Eject anyway"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/EjectDialog.qml:191
 #, rust-format
 msgid "Tell {user}"
@@ -1980,6 +802,10 @@ msgstr ""
 #: quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:104
 #, rust-format
 msgid "in the hub of {seat}"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:132
+msgid "Move…"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:138
@@ -2129,6 +955,10 @@ msgstr ""
 msgid "Your only screen"
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:264 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:297 quickshell/hyprseat/window/dialogs/SearchDialog.qml:57 quickshell/hyprseat/window/pages/ScreensPage.qml:314 quickshell/hyprseat/window/pages/SeatsPage.qml:48 quickshell/hyprseat/window/panel/QuickPanel.qml:748
+msgid "New seat"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:303
 #, rust-format
 msgid "Step {n} of 5"
@@ -2142,8 +972,16 @@ msgstr ""
 msgid "Started"
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:303 quickshell/hyprseat/window/pages/SeatsPage.qml:510
+msgid "Starting…"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320
 msgid "Keyboard and mouse"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1290 quickshell/hyprseat/window/pages/SeatPage.qml:162 quickshell/hyprseat/window/pages/SeatsPage.qml:358
+msgid "Who"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:320
@@ -2176,6 +1014,10 @@ msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:483
 msgid "Of the Main seat"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:483 quickshell/hyprseat/window/pages/ScreensPage.qml:289
+msgid "Free"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:607
@@ -2323,6 +1165,10 @@ msgstr ""
 msgid "It becomes a seat user, as in People."
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1044 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1291 quickshell/hyprseat/window/pages/SetupsPage.qml:375
+msgid "Name"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1065
 msgid "Lowercase letters, digits and dashes."
 msgstr ""
@@ -2378,6 +1224,10 @@ msgstr ""
 msgid "It will start with the others of that setup"
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1210 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1247
+msgid "None"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1288
 msgid "whole port"
 msgstr ""
@@ -2399,6 +1249,10 @@ msgstr ""
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1294
 #, rust-format
 msgid "The {screen}’s speakers"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1296
+msgid "Setup"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1329 quickshell/hyprseat/window/pages/SettingsPage.qml:410
@@ -2476,12 +1330,24 @@ msgstr ""
 msgid "You can close: the seat goes on starting and you will see it in the panel."
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1536 quickshell/hyprseat/window/pages/WelcomePage.qml:504
+msgid "Back"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1555
 msgid "Make another"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1568 quickshell/hyprseat/window/panel/QuickPanel.qml:136 quickshell/hyprseat/window/panel/QuickPanel.qml:883
 msgid "Try again"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1575
+msgid "Start"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1575 quickshell/hyprseat/window/pages/WelcomePage.qml:517
+msgid "Next"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/SearchDialog.qml:29
@@ -2508,6 +1374,10 @@ msgstr ""
 #: quickshell/hyprseat/window/dialogs/SearchDialog.qml:41
 #, rust-format
 msgid "Take back the {screen}"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/SearchDialog.qml:41
+msgid "Back on your desktop"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/SearchDialog.qml:42
@@ -2646,6 +1516,14 @@ msgstr ""
 msgid "Every seat ticked uses it at the same time."
 msgstr ""
 
+#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:138
+msgid "Share"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:138 quickshell/hyprseat/window/pages/DrivesPage.qml:262 quickshell/hyprseat/window/pages/SeatPage.qml:607
+msgid "Stop sharing"
+msgstr ""
+
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:142
 #, rust-format
 msgid "{device} shared"
@@ -2654,6 +1532,11 @@ msgstr ""
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:142
 #, rust-format
 msgid "{device} is no longer shared"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/StopDialog.qml:16
+#, rust-format
+msgid "Stop {seat}?"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/StopDialog.qml:17
@@ -2891,6 +1774,14 @@ msgstr ""
 msgid "You can unplug it"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:117 quickshell/hyprseat/window/panel/QuickPanel.qml:844
+msgid "Open again"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:125 quickshell/hyprseat/window/pages/SeatsPage.qml:525 quickshell/hyprseat/window/panel/QuickPanel.qml:823
+msgid "Open"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:152
 #, rust-format
 msgid "{used} used · {free} free"
@@ -2912,12 +1803,20 @@ msgid "No file open"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:262
+msgid "Eject for me"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:262
 #, rust-format
 msgid "Eject for {seat}"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:285
 msgid "Shares…"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:285
+msgid "Share…"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:295
@@ -2938,8 +1837,17 @@ msgstr ""
 msgid "Nobody has a file open there now."
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:304 quickshell/hyprseat/window/panel/QuickPanel.qml:834
+msgid "Eject"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:339
 msgid "No stick or disk plugged into a seat."
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/PeoplePage.qml:51
+#, rust-format
+msgid "{name} added"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:56
@@ -3007,6 +1915,10 @@ msgstr ""
 msgid "Their sessions can give their own screens to the seats."
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/PeoplePage.qml:184
+msgid "Seat users"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:185
 msgid "They sit at a seat with their own account and their own desktop."
 msgstr ""
@@ -3020,6 +1932,14 @@ msgid "Someone at a seat cannot"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:230
+msgid "Suspend, restart or turn off the computer"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/PeoplePage.qml:230
+msgid "Take a device or a screen"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/PeoplePage.qml:230
 msgid "See the drives and the audio of the other seats"
 msgstr ""
 
@@ -3030,6 +1950,10 @@ msgstr ""
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:259
 #, rust-format
 msgid "They see this window read only. The rules are in {file}."
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/PeoplePage.qml:320 quickshell/hyprseat/window/pages/SeatPage.qml:183 quickshell/hyprseat/window/pages/SeatsPage.qml:624 quickshell/hyprseat/window/pages/WelcomePage.qml:455
+msgid "Nobody"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:334
@@ -3069,6 +1993,10 @@ msgstr ""
 msgid "Take away {name}"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/ScreensPage.qml:42
+msgid "free"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/ScreensPage.qml:43
 #, rust-format
 msgid "{who} · off"
@@ -3099,6 +2027,10 @@ msgstr ""
 #: quickshell/hyprseat/window/pages/ScreensPage.qml:289
 #, rust-format
 msgid "Of the seat {seat}"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/ScreensPage.qml:289 quickshell/hyprseat/window/panel/QuickPanel.qml:688
+msgid "On your desktop"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/ScreensPage.qml:297
@@ -3147,6 +2079,10 @@ msgstr ""
 msgid "On the main seat"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/ScreensPage.qml:349 quickshell/hyprseat/window/pages/SeatPage.qml:126
+msgid "Show"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/ScreensPage.qml:378 quickshell/hyprseat/window/pages/ScreensPage.qml:392
 #, rust-format
 msgid "Outputs without a screen: {n}"
@@ -3168,6 +2104,10 @@ msgstr ""
 #: quickshell/hyprseat/window/pages/SeatPage.qml:118
 #, rust-format
 msgid "in the setup {name}"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SeatPage.qml:133 quickshell/hyprseat/window/pages/SeatsPage.qml:696 quickshell/hyprseat/window/panel/QuickPanel.qml:600
+msgid "Restart"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SeatPage.qml:142 quickshell/hyprseat/window/pages/SeatsPage.qml:706
@@ -3249,6 +2189,10 @@ msgstr[1] ""
 
 #: quickshell/hyprseat/window/pages/SeatPage.qml:492
 msgid "No devices of its own: it uses what is shared with it."
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SeatPage.qml:556
+msgid "Add…"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SeatPage.qml:573
@@ -3411,6 +2355,10 @@ msgstr ""
 msgid "Plug in a USB keyboard and mouse: yours stay yours"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SeatsPage.qml:197
+msgid "Who sits there"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:198
 msgid "Someone from People, or anyone with the login screen"
 msgstr ""
@@ -3428,6 +2376,10 @@ msgstr ""
 
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:372
 msgid "State"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SeatsPage.qml:403
+msgid "Stopped lately"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:447
@@ -3476,6 +2428,10 @@ msgstr ""
 msgid "Stops at {time}: time to save"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SeatsPage.qml:579
+msgid "No screen"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:650
 #, rust-format
 msgid "USB port {port}"
@@ -3510,12 +2466,29 @@ msgstr ""
 msgid "Open {seat}"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:22 quickshell/hyprseat/window/pages/SettingsPage.qml:217 quickshell/hyprseat/window/pages/SettingsPage.qml:234
+msgid "Language"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:23 quickshell/hyprseat/window/pages/SettingsPage.qml:218
 msgid "Hyprseat and its screens on the seats"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:25 quickshell/hyprseat/window/pages/SettingsPage.qml:244
+#, rust-format
+msgid "As the system ({language})"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:38
 msgid "They hold for your account. Those marked with the shield hold for the whole computer and an admin changes them."
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:42 quickshell/hyprseat/window/pages/WelcomePage.qml:80
+msgid "Appearance"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:45 quickshell/hyprseat/window/pages/SettingsPage.qml:50
+msgid "Colours"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:46
@@ -3532,6 +2505,10 @@ msgstr ""
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:54
 msgid "Picked by me"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:171 quickshell/hyprseat/window/pages/SetupsPage.qml:186
+msgid "In use"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:171
@@ -3558,6 +2535,10 @@ msgstr ""
 msgid "Measured"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:201 quickshell/hyprseat/window/pages/SettingsPage.qml:206
+msgid "Size"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:202
 msgid "Text and controls, in the window and in the panel"
 msgstr ""
@@ -3572,6 +2553,10 @@ msgstr ""
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:211
 msgid "Large"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:262
+msgid "Panel"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:265
@@ -3795,6 +2780,14 @@ msgstr ""
 msgid "Seats, shares and audio saved together: put back with a click, or by themselves."
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:129
+msgid "Save what runs now"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:131
+msgid "No seat runs now"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SetupsPage.qml:198
 msgid "Starts when its screens come on"
 msgstr ""
@@ -3827,6 +2820,10 @@ msgstr ""
 msgid "A setup with this name is there already: this replaces it."
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:398
+msgid "Starts"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SetupsPage.qml:402
 msgid "Only when you press Apply"
 msgstr ""
@@ -3844,6 +2841,15 @@ msgstr ""
 msgid "Together with"
 msgstr ""
 
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:534 quickshell/hyprseat/window/pages/SetupsPage.qml:542
+msgid "Delete"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:538
+#, rust-format
+msgid "Delete {name}?"
+msgstr ""
+
 #: quickshell/hyprseat/window/pages/SetupsPage.qml:539
 msgid "What runs now stays as it is."
 msgstr ""
@@ -3851,6 +2857,10 @@ msgstr ""
 #: quickshell/hyprseat/window/pages/SetupsPage.qml:545
 #, rust-format
 msgid "{name} deleted"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:562
+msgid "Save"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:34
@@ -3898,6 +2908,10 @@ msgstr ""
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:73
 msgid "Report copied"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:90 quickshell/hyprseat/window/pages/WelcomePage.qml:80
+msgid "Checks"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:169
@@ -4230,9 +3244,21 @@ msgstr ""
 msgid "Unplugged: it comes back here when you plug it in again"
 msgstr ""
 
+#: quickshell/hyprseat/window/panel/QuickPanel.qml:323
+msgid "Shared with you"
+msgstr ""
+
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:364
 #, rust-format
 msgid "{kind}, also of {seats}"
+msgstr ""
+
+#: quickshell/hyprseat/window/panel/QuickPanel.qml:388
+msgid "Lock"
+msgstr ""
+
+#: quickshell/hyprseat/window/panel/QuickPanel.qml:398
+msgid "Sign out"
 msgstr ""
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:399
@@ -4266,6 +3292,15 @@ msgstr ""
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:575
 #, rust-format
 msgid "Show {seat} on its screens"
+msgstr ""
+
+#: quickshell/hyprseat/window/panel/QuickPanel.qml:583
+#, rust-format
+msgid "More for {seat}"
+msgstr ""
+
+#: quickshell/hyprseat/window/panel/QuickPanel.qml:610
+msgid "Stop…"
 msgstr ""
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:639

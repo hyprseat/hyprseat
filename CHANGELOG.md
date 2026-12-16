@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**A new interface** (Quickshell, in the colours of your desktop), in place of the GTK app
+- A window: seats, screens, devices, drives, setups, people, the system, settings; a quick panel by
+  your bar (attached to Caelestia's), opened from the tray icon or Super+Alt+P; the service's
+  notices as the desktop's notifications; a first start that walks through what is needed.
+- A seat's screens show its number, name and colour while it starts, at its login screen and as it
+  ends, instead of black; a seat whose compositor hangs says "Not responding".
+- Its shortcuts and window rules are added to Hyprland while it runs, never written into a
+  configuration; `hyprseat pieces` prints them for those who want them in theirs.
+- `hyprseat doctor` also checks Hyprland's integration and the panel's start.
+- `hyprseat-app` now opens the interface (`--page`, `--seat`, `--panel`, `--background`) and is its
+  bridge to the service; it needs Quickshell, no more GTK or libadwaita.
+
 **Fixed**
 - After a resume from suspend the laptop panel could stay black (input and the lock screen still
   working) until logging out: when the driver refuses to restore a screen, the compositor now turns

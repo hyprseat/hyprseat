@@ -48,6 +48,8 @@ Singleton {
     readonly property bool admin: (policy.admins || []).includes(me)
 
     signal noticeArrived(var notice)
+    // the icon in the bar's tray was clicked: `{do: "panel"|"window"|"settings", x, y}`
+    signal trayAsked(var what)
 
     property int _next: 1
     property var _waiting: ({})
@@ -144,7 +146,19 @@ Singleton {
         case "dpms":
             root.dpms = data || {};
             break;
+        case "tray":
+            root.trayAsked(data || {});
+            break;
         }
+    }
+
+    // the icon in the bar's tray, as the settings say (the bridge keeps it while it runs)
+    function _tray(): void {
+        if (bridge.running)
+            root.ask("tray", { on: Prefs.tray }, a => {
+                if (!a.ok)
+                    console.warn("hyprseat: the tray:", a.error ? a.error.raw : "");
+            });
     }
 
     // new notices are shown once; those already there when we start are not news
@@ -200,6 +214,7 @@ Singleton {
                 for (const r of q)
                     bridge.write(JSON.stringify(r) + "\n");
                 T.load();
+                root._tray();
             } else {
                 // it went away (or the language changed): the answers it owed will not come
                 root.up = false;
@@ -216,6 +231,9 @@ Singleton {
         function onLanguageChanged(): void {
             if (bridge.running)
                 bridge.running = false;
+        }
+        function onTrayChanged(): void {
+            root._tray();
         }
     }
 

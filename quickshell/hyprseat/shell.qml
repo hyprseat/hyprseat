@@ -35,6 +35,20 @@ ShellRoot {
 
     ShowOverlay {}
 
+    // the icon in the bar's tray: left click the panel, right click (or its menu) the window
+    Connections {
+        target: Service
+
+        function onTrayAsked(what): void {
+            if (what.do === "panel")
+                Nav.panelOpen = !Nav.panelOpen;
+            else if (what.do === "settings")
+                Nav.open("settings", "");
+            else
+                Nav.open("seats", "");
+        }
+    }
+
     // qs -c hyprseat ipc call hyprseat <function> [args]
     IpcHandler {
         target: "hyprseat"

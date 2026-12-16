@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the app's words (tr, trf!, trn, n_ in gui/src; tr in overlay/src, the splash's; T.tr, T.f, T.n in the Quickshell interface,
+# Collects the app's words (tr in gui/src, the tray icon's menu; tr in overlay/src, the splash's; T.tr, T.f, T.n in the Quickshell interface,
 # quickshell/hyprseat) into gui/po/hyprseat.pot and merges them
 # into each gui/po/<lang>.po: new ones come untranslated, gone ones become obsolete (#~).
 # Also the service's messages (hyprseatd's, in daemon/src: what the app shows when it refuses or

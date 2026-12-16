@@ -4,7 +4,8 @@
 //!
 //! In, one request per line: an op of the API without `v` (`{"id": 3, "op": "start", "seat": "tv",
 //! ...}`), or one of the bridge's own (`strings`, `doctor`, `sessions`, `accounts`, `recent`,
-//! `forget`, `lend`, `reclaim`, `lock`, `sign-out`). Each is answered, in the order they finish,
+//! `forget`, `lend`, `reclaim`, `lock`, `sign-out`, and `tray` with `on`: the icon in the bar's
+//! tray, or not). Each is answered, in the order they finish,
 //! by a line with its `id`: the API's answer (`{"id": 3, "ok": true, ...}`), its refusal's message in the user's
 //! language (`error.message`; as the service said it in `error.raw`).
 //!
@@ -12,7 +13,8 @@
 //! the API's `watch` with the answer of its op (`seats` with `status`'s, ...), `sessions` (logind:
 //! who is signed in where, since when, locked or not), `dpms` (each connector: on or off), and
 //! `service` (`{"up": bool}`: the service went away or came back; on coming back every kind is
-//! sent again). Seats that stop are remembered for `recent` (`$XDG_STATE_HOME/hyprseat`).
+//! sent again), and `tray` (`{"do": "panel", "x", "y"}`, `"window"` or `"settings"`: what the icon
+//! was asked). Seats that stop are remembered for `recent` (`$XDG_STATE_HOME/hyprseat`).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -26,7 +28,10 @@ use hyprseatd::api::{self, Op, Request, Response};
 use hyprseatd::{desktop, unix};
 use serde_json::{json, Value};
 
-use crate::{i18n, recent};
+use crate::{i18n, recent, tray};
+
+/// The lines out, for what speaks of itself (the icon).
+static OUT: std::sync::OnceLock<Out> = std::sync::OnceLock::new();
 
 fn socket() -> PathBuf {
     std::env::var_os("HYPRSEAT_SOCKET")
@@ -505,6 +510,20 @@ fn handle(req: Value) -> Value {
         }),
         "lend" => arg("output").and_then(|o| done(desktop::lend(&o))),
         "reclaim" => arg("output").and_then(|o| done(desktop::reclaim(&o))),
+        "tray" => {
+            let on = req.get("on").and_then(Value::as_bool).unwrap_or(true);
+            let out = OUT.get().cloned();
+            done(tray::set(on, move |a| {
+                let data = match a {
+                    tray::Action::Panel(x, y) => json!({"do": "panel", "x": x, "y": y}),
+                    tray::Action::Window => json!({"do": "window"}),
+                    tray::Action::Settings => json!({"do": "settings"}),
+                };
+                if let Some(out) = &out {
+                    out.line(&json!({"event": "tray", "data": data}));
+                }
+            }))
+        }
         "lock" => done(desktop::lock()),
         "sign-out" => done(desktop::sign_out()),
         _ => {
@@ -536,6 +555,7 @@ fn handle(req: Value) -> Value {
 /// Runs the bridge until stdin closes.
 pub fn run() -> std::process::ExitCode {
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
+    let _ = OUT.set(out.clone());
     {
         let out = out.clone();
         std::thread::spawn(move || watch(out));
@@ -631,11 +651,11 @@ mod tests {
         assert!(at <= now && now - at < 600, "{at} vs {now}");
         let mut last = None;
         seats_changed(&mut last, &[seat("tv"), seat("studio")]);
-        assert!(recent::all().is_empty());
+        assert!(recent::stopped().is_empty());
         seats_changed(&mut last, &[seat("studio")]);
-        assert_eq!(recent::all()[0].seat, "tv");
+        assert_eq!(recent::stopped()[0].seat.seat, "tv");
         seats_changed(&mut last, &[seat("studio"), seat("tv")]);
-        assert!(recent::all().is_empty());
+        assert!(recent::stopped().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

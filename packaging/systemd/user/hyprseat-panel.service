@@ -1,14 +1,15 @@
 [Unit]
-Description=Hyprseat: your sticks and what is shared with you
+Description=Hyprseat: its icon in the bar, its panel and window
 Documentation=https://github.com/hyprseat/hyprseat
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
-# only with the computer's own desktop: at a seat the daemon starts the panel, and nobody lends
+# only with the computer's own desktop: at a seat the daemon starts the interface
 ExecCondition=/opt/hyprseat/bin/hyprseat on-main-seat
-ExecStart=/opt/hyprseat/bin/hyprseat-app --panel --background
+# Quickshell with Hyprseat's interface (/etc/xdg/quickshell/hyprseat), unless it already runs
+ExecStart=/opt/hyprseat/bin/hyprseat-app --background
 Restart=on-failure
 RestartSec=5
 

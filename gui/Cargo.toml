@@ -5,13 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Hyprseat's app: seats, screens, devices, sound and setups, through hyprseatd"
+description = "Hyprseat's interface: the bridge to hyprseatd, the tray icon, and the way to open it"
 
 [dependencies]
 hyprseatd = { path = "../daemon" }
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
-async-channel = "2"
+gio = "0.22"
+glib = "0.22"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

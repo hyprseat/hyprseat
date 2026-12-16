@@ -2,9 +2,8 @@
 //! built into the binary. The language is the one chosen in the app's settings (`choose`), else the
 //! first of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` that has a catalog; English is the source.
 //!
-//! In the code: `tr("Stop seat…")`, `trf!("{seat} stopped", seat = name)` (named placeholders,
-//! which a translation may reorder) and `trn("{n} screen", "{n} screens", n)`.
-//! `scripts/po-update.sh` collects them into `gui/po/hyprseat.pot` and merges it into the catalogs.
+//! The interface (QML) gets them all (`words`) and translates by itself; here, `tr("…")` for the
+//! tray icon's menu. `scripts/po-update.sh` collects them into `gui/po/hyprseat.pot` and merges it into the catalogs.
 //!
 //! The service (hyprseatd) speaks English; what it says when it refuses or fails is translated
 //! here too (`service`): the catalogs have its messages as `msgctxt "service"`, with their `{…}`
@@ -381,11 +380,6 @@ pub fn words() -> (&'static str, BTreeMap<String, Vec<String>>) {
     (c.lang, words)
 }
 
-/// Marks `s` for translation where it must stay a `&'static str`: `tr` it where it is shown.
-pub const fn n_(s: &'static str) -> &'static str {
-    s
-}
-
 /// `s` in the user's language.
 pub fn tr(s: &str) -> String {
     catalog()
@@ -393,40 +387,6 @@ pub fn tr(s: &str) -> String {
         .and_then(|v| v.first())
         .cloned()
         .unwrap_or_else(|| s.to_string())
-}
-
-/// `s` in the user's language, its `{name}` placeholders filled in: `trf!("{seat} stopped", seat = x)`.
-#[macro_export]
-macro_rules! trf {
-    ($s:literal $(, $k:ident = $v:expr)* $(,)?) => {
-        $crate::i18n::filled($s, &[$((stringify!($k), &$v as &dyn std::fmt::Display)),*])
-    };
-}
-
-/// What `trf!` expands to.
-pub fn filled(s: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-    fill(&tr(s), args)
-}
-
-/// The singular or the plural, by `n` (both languages here have two forms: one, and the rest),
-/// with `{n}` filled in.
-pub fn trn(one: &str, many: &str, n: usize) -> String {
-    let key = format!("{one}\0{many}");
-    let i = usize::from(n != 1);
-    let s = catalog()
-        .and_then(|c| c.entries.get(&key))
-        .and_then(|v| v.get(i).or(v.last()))
-        .cloned()
-        .unwrap_or_else(|| if n == 1 { one } else { many }.to_string());
-    fill(&s, &[("n", &n)])
-}
-
-fn fill(s: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-    let mut out = s.to_string();
-    for (k, v) in args {
-        out = out.replace(&format!("{{{k}}}"), &v.to_string());
-    }
-    out
 }
 
 #[cfg(test)]
@@ -474,7 +434,6 @@ msgstr "Di' \"ciao\""
             vec!["{n} schermo", "{n} schermi"]
         );
         assert_eq!(c["Say \"hi\""], vec!["Di' \"ciao\""]);
-        assert_eq!(fill("{a} and {b}", &[("a", &"x"), ("b", &2)]), "x and 2");
     }
 
     #[test]

@@ -20,7 +20,7 @@
 //! (/var/lib/hyprseat/setups.json); what it remembers between runs (devices seen, seats' numbers and
 //! colours, settings for the whole computer) in `--memory` (/var/lib/hyprseat/memory.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
 //! users run to show a seat's name on its screens. `--panel` is hyprseat-app (next to the daemon, if
-//! there), whose panel is started in the desktop of whoever signs in at a seat. `--login-screen` is
+//! there), which starts Hyprseat's interface in the desktop of whoever signs in at a seat. `--login-screen` is
 //! the SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
 //! asks (/etc/sddm.conf.d/hyprseat.conf; `none`: never), for SDDM's account (`sddm`), running
 //! hyprseat-login-compositor (next to the daemon).

@@ -18,7 +18,11 @@ Legenda:
 - `hyprseat-app --bridge`: processo Rust, JSON a righe su stdin/stdout; inoltra le op, gli eventi `watch`,
   e i dati che QML non legge da solo (logind, sysfs, `doctor`, account, versioni). Traduce i
   messaggi del servizio (`i18n::service`).
-- Tray in Rust (`tray.rs`), che apre il pannello con `qs ipc`.
+- Tray in Rust (`gui/src/tray.rs`), dentro il bridge: c'è finché l'interfaccia gira; i clic
+  arrivano all'interfaccia come evento `tray` (niente `qs ipc`).
+- `hyprseat-app` senza GTK: ponte (`--bridge`) e lanciatore (`--page`, `--seat`, `--new-seat`,
+  `--panel` chiamano l'IPC dell'interfaccia, avviandola se non gira; `--background` la avvia e
+  basta: l'unità utente e il daemon nelle postazioni).
 - Pezzi a runtime con `hyprctl` (sintassi Lua o hyprlang a seconda della config dell'utente).
 
 ## Pannello con Caelestia
@@ -41,7 +45,7 @@ Superficie layer-shell nostra, non dentro Caelestia (i suoi file non si toccano)
 
 | Elemento | Fonte |
 |---|---|
-| Icona nella barra (tray), apre/chiude il pannello | API (tray.rs) + NUOVO: `qs ipc` e posizione |
+| Icona nella barra (tray), apre/chiude il pannello | ✅ bridge (`tray.rs`), evento `tray`; `tests/ui/tray.sh` |
 | Finestra flottante, centrata, bordo primario | NUOVO: pezzo a runtime `window_rule` |
 | Finestra in sola lettura per chi non è admin (occhio nell'intestazione, azioni nascoste) | API `policy` |
 | Chi sei: avatar, ruolo, postazione | API `status` + `policy` |
@@ -248,7 +252,7 @@ finestra, una volta sola. Differenze:
 11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
 12. **Fatto.** `hyprseat doctor --json`: controlli con `id`, stato e dettaglio; versioni (Hyprseat, Hyprland e Aquamarine con le patch, Quickshell); «nessuna tastiera o mouse libero».
 13. **Fatto.** `hyprseat-app --bridge` (JSON a righe; nell'app, che ha le traduzioni dei messaggi del servizio): op dell'API e proprie (doctor, sessions, accounts, recent, forget, lend, reclaim, lock, sign-out); eventi di `watch` con i dati, `sessions` (logind: bloccata, ora d'ingresso), `dpms`, `service`. Evento `settings` nel daemon.
-14. Pezzi a runtime + `hyprseat pieces`. **In parte:** li mette la shell (`services/Pieces.qml`):
+14. **Fatto.** Pezzi a runtime + `hyprseat pieces`. Li mette la shell (`services/Pieces.qml`):
     `hyprctl eval` (Hyprland 0.57 usa sempre il gestore Lua, anche con un `.conf` esplicito) o
     `hyprctl keyword` sugli Hyprland che non hanno `eval`; di nuovo a ogni `configreloaded`; uno
     spento sparisce subito (`set_enabled(false)`, `remove()`). Scorciatoie libere da `hyprctl binds -j`.
@@ -256,8 +260,9 @@ finestra, una volta sola. Differenze:
     nella sua config. Doctor (in una sessione Hyprland): `pieces` («Integrazione con Hyprland»:
     l'interfaccia gira, le scorciatoie sono in `hyprctl binds`; «N scorciatoie, N regole») e
     `panel` («Pannello e icona»: Quickshell, l'interfaccia installata, l'unità abilitata).
-    Resta: l'unità `hyprseat-panel.service` che avvia l'interfaccia Quickshell e l'icona (oggi
-    avvia ancora l'app GTK), con la rimozione di GTK.
+    `hyprseat-panel.service` (e il daemon, in ogni postazione) avvia l'interfaccia Quickshell
+    (`hyprseat-app --background`); `install.sh` la mette in `/etc/xdg/quickshell/hyprseat`.
+    L'app GTK e `tests/gui` non ci sono più.
 15. **Fatto** (da provare su un computer vero). `hyprseat-overlay --splash start|login|stop`:
     dopo ogni `bring_up` (desktop, schermata di accesso, login da essa) il daemon la avvia nella
     sessione della postazione; `start`/`login` finiscono da soli quando una finestra o un layer

@@ -20,6 +20,8 @@
 #   /opt/hyprseat/bin/{hyprseatd,hyprseat,hyprseat-session,hyprseat-overlay,hyprseat-app,
 #                      hyprseat-lease-agent}
 #   /usr/local/bin/{hyprseat,hyprseat-app} -> /opt/hyprseat/bin/
+#   /etc/xdg/quickshell/hyprseat         the interface (Quickshell: `qs -c hyprseat`; it needs the
+#                                        packages quickshell and ttf-material-symbols-variable)
 #   /etc/systemd/system/hyprseatd.service (enabled)
 #   /etc/systemd/user/hyprseat-{provide,panel}.service (enabled for every user: they start with a
 #                                        graphical session, i.e. with Hyprland under uwsm)
@@ -42,6 +44,7 @@ APPS=/usr/local/share/applications
 ICON=/usr/local/share/icons/hicolor/scalable/apps/io.github.hyprseat.Hyprseat.svg
 DESKTOP=(io.github.hyprseat.Hyprseat.desktop io.github.hyprseat.Hyprseat.Panel.desktop)
 SHARE=/usr/local/share
+SHELL_DIR=/etc/xdg/quickshell/hyprseat
 # what goes where in $SHARE: source in this tree, destination
 DOCS=(
     "packaging/man/hyprseat.1 man/man1/hyprseat.1"
@@ -112,6 +115,15 @@ install)
         read -r from to <<<"$d"
         install -Dm644 "$HERE/$from" "$SHARE/$to"
     done
+    # the interface: replaced whole, so that nothing of an older one stays
+    rm -rf --one-file-system "$SHELL_DIR"
+    install -d -m755 "$(dirname "$SHELL_DIR")"
+    cp -r --no-preserve=ownership,mode "$HERE/quickshell/hyprseat" "$SHELL_DIR"
+    chown -R root:root "$SHELL_DIR"
+    find "$SHELL_DIR" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
+    command -v qs >/dev/null || echo "warning: no Quickshell (qs): the interface needs it (pacman -S quickshell)" >&2
+    fc-list -q "Material Symbols Rounded" ||
+        echo "warning: no Material Symbols Rounded font: the interface's icons need it (pacman -S ttf-material-symbols-variable)" >&2
     if [[ -e /etc/pam.d/hyprseat ]]; then
         # the system accounts, those a newer Hyprseat adds (hyprseat-greeter) too
         install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
@@ -168,6 +180,7 @@ uninstall)
         read -r _ to <<<"$d"
         rm -f "$SHARE/$to"
     done
+    rm -rf --one-file-system "$SHELL_DIR"
     for l in "${LINKS[@]}"; do
         [[ $(readlink "/usr/local/bin/$l" 2>/dev/null) != "$PREFIX/bin/$l" ]] || rm -f "/usr/local/bin/$l"
     done

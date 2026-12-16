@@ -35,8 +35,9 @@ accounts (see `tests/e2e/test_daemon.py`), a Hyprseat compositor in `/opt/hyprse
 running: they stop the test accounts' compositors. Never run them on a computer someone is using
 for a seat.
 
-The app can be looked at without any of that, against a stand-in service:
-`tests/gui/shot.sh <out dir> --page seats` (a headless weston, screenshots).
+The interface can be looked at without any of that, against a stand-in service, in a nested
+Hyprland on the VKMS test device: `echo 'ipc window seats' | tests/ui/shot.sh <out dir>` (screenshots; the commands it
+reads are at its top). `tests/ui/tray.sh` checks the tray icon on a bus of its own.
 
 ## Style
 
@@ -46,8 +47,8 @@ The app can be looked at without any of that, against a stand-in service:
 - The daemon is the only privileged part: a new operation goes in the API's closed set
   (`daemon/src/api.rs`), checks the caller (`SO_PEERCRED`, the policy), and never trusts a path,
   a name or a number it was sent.
-- Words the app shows go through `tr`/`trf!`/`trn`; run `scripts/po-update.sh` and translate what
-  is new in `gui/po/it.po` (or add a language).
+- Words the interface shows go through `T.tr`/`T.f`/`T.n` (QML) or `tr` (Rust); run
+  `scripts/po-update.sh` and translate what is new in `gui/po/it.po` (or add a language).
 - Patches to Hyprland and Aquamarine stay small and generic, in `patches/` as `git format-patch`
   series on the upstream release, and on the `hyprseat/*` branches of the forks.
 

@@ -34,12 +34,7 @@ fn file() -> Option<PathBuf> {
     state_dir().map(|d| d.join("stopped.json"))
 }
 
-/// The seats stopped lately, the last first.
-pub fn all() -> Vec<SeatStatus> {
-    stopped().into_iter().map(|s| s.seat).collect()
-}
-
-/// The same, with when each stopped.
+/// The seats stopped lately, the last first, with when each stopped.
 pub fn stopped() -> Vec<Stopped> {
     file()
         .and_then(|f| fs::read(f).ok())
