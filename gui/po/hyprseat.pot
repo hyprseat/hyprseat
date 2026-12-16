@@ -6,7 +6,7 @@ msgstr ""
 msgid "Hyprseat’s service hung up"
 msgstr ""
 
-#: gui/src/client.rs:36 gui/src/panel.rs:323
+#: gui/src/client.rs:36 gui/src/panel.rs:326
 msgid "Hyprseat’s service is not running"
 msgstr ""
 
@@ -14,39 +14,39 @@ msgstr ""
 msgid "the request failed"
 msgstr ""
 
-#: gui/src/main.rs:107 gui/src/main.rs:226 gui/src/pages/seats.rs:37 gui/src/pages/setups.rs:278
+#: gui/src/main.rs:232 gui/src/main.rs:354 gui/src/pages/seats.rs:37 gui/src/pages/setups.rs:278
 msgid "Seats"
 msgstr ""
 
-#: gui/src/main.rs:112 gui/src/pages/devices.rs:20 gui/src/pages/newseat.rs:564 gui/src/pages/seat.rs:143
+#: gui/src/main.rs:237 gui/src/pages/devices.rs:20 gui/src/pages/newseat.rs:564 gui/src/pages/seat.rs:143
 msgid "Devices"
 msgstr ""
 
-#: gui/src/main.rs:117 gui/src/pages/drives.rs:20 gui/src/panel.rs:360
+#: gui/src/main.rs:242 gui/src/pages/drives.rs:20 gui/src/panel.rs:363
 msgid "Drives"
 msgstr ""
 
-#: gui/src/main.rs:122 gui/src/pages/audio.rs:18 gui/src/pages/newseat.rs:571
+#: gui/src/main.rs:247 gui/src/pages/audio.rs:18 gui/src/pages/newseat.rs:571
 msgid "Sound"
 msgstr ""
 
-#: gui/src/main.rs:127 gui/src/pages/people.rs:18
+#: gui/src/main.rs:252 gui/src/pages/people.rs:18
 msgid "People"
 msgstr ""
 
-#: gui/src/main.rs:132 gui/src/pages/system.rs:22
+#: gui/src/main.rs:257 gui/src/pages/system.rs:22
 msgid "System"
 msgstr ""
 
-#: gui/src/main.rs:137 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
+#: gui/src/main.rs:262 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
 msgid "Settings"
 msgstr ""
 
-#: gui/src/main.rs:149 gui/src/main.rs:201 gui/src/main.rs:222 gui/src/pages/settings.rs:178 gui/src/panel.rs:70 gui/src/tray.rs:229 gui/src/tray.rs:239
+#: gui/src/main.rs:271 gui/src/main.rs:329 gui/src/main.rs:350 gui/src/pages/settings.rs:185 gui/src/panel.rs:70 gui/src/tray.rs:235 gui/src/tray.rs:245
 msgid "Hyprseat"
 msgstr ""
 
-#: gui/src/main.rs:276
+#: gui/src/main.rs:438
 #, rust-format
 msgid "{me} · admin"
 msgstr ""
@@ -88,7 +88,7 @@ msgstr ""
 msgid "With its screen"
 msgstr ""
 
-#: gui/src/pages/audio.rs:72 gui/src/pages/devices.rs:323 gui/src/pages/seats.rs:213 gui/src/panel.rs:335 gui/src/ui.rs:405
+#: gui/src/pages/audio.rs:72 gui/src/pages/devices.rs:323 gui/src/pages/seats.rs:213 gui/src/panel.rs:338 gui/src/ui.rs:438
 msgid "Your desktop"
 msgstr ""
 
@@ -164,7 +164,7 @@ msgstr ""
 msgid "{n2} is free for the seats"
 msgstr ""
 
-#: gui/src/pages/devices.rs:145 gui/src/ui.rs:370
+#: gui/src/pages/devices.rs:145 gui/src/ui.rs:403
 msgid "Use on my desktop"
 msgstr ""
 
@@ -270,7 +270,7 @@ msgstr ""
 msgid "{user} (you)"
 msgstr ""
 
-#: gui/src/pages/drives.rs:83 gui/src/panel.rs:372
+#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375
 msgid "Read only"
 msgstr ""
 
@@ -287,7 +287,7 @@ msgstr ""
 msgid "{label} closed for you; others still have it"
 msgstr ""
 
-#: gui/src/pages/drives.rs:125 gui/src/panel.rs:528
+#: gui/src/pages/drives.rs:125 gui/src/panel.rs:531
 #, rust-format
 msgid "{label} can be unplugged"
 msgstr ""
@@ -378,7 +378,7 @@ msgstr ""
 msgid "Person"
 msgstr ""
 
-#: gui/src/pages/newseat.rs:186 gui/src/pages/seats.rs:192 gui/src/pages/seats.rs:288 gui/src/pages/setups.rs:286 gui/src/ui.rs:423 gui/src/ui.rs:424
+#: gui/src/pages/newseat.rs:186 gui/src/pages/seats.rs:192 gui/src/pages/seats.rs:288 gui/src/pages/setups.rs:286 gui/src/ui.rs:456 gui/src/ui.rs:457
 msgid "Login screen"
 msgstr ""
 
@@ -458,7 +458,7 @@ msgstr ""
 msgid "Starting…"
 msgstr ""
 
-#: gui/src/pages/newseat.rs:609 gui/src/ui.rs:324
+#: gui/src/pages/newseat.rs:609 gui/src/ui.rs:357
 msgid "it stopped half way"
 msgstr ""
 
@@ -656,11 +656,11 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-#: gui/src/pages/seats.rs:191 gui/src/ui.rs:425
+#: gui/src/pages/seats.rs:191 gui/src/ui.rs:458
 msgid "In use"
 msgstr ""
 
-#: gui/src/pages/seats.rs:193 gui/src/ui.rs:422
+#: gui/src/pages/seats.rs:193 gui/src/ui.rs:455
 msgid "Screen off"
 msgstr ""
 
@@ -743,117 +743,117 @@ msgstr ""
 msgid "Yours only: each person who uses Hyprseat has their own."
 msgstr ""
 
-#: gui/src/pages/settings.rs:55
+#: gui/src/pages/settings.rs:57
 #, rust-format
 msgid "As the system ({language})"
 msgstr ""
 
-#: gui/src/pages/settings.rs:62
+#: gui/src/pages/settings.rs:64
 msgid "Language"
 msgstr ""
 
-#: gui/src/pages/settings.rs:83
+#: gui/src/pages/settings.rs:85
 msgid "Size"
 msgstr ""
 
-#: gui/src/pages/settings.rs:84
+#: gui/src/pages/settings.rs:86
 msgid "Of the text, and of everything sized by it"
 msgstr ""
 
-#: gui/src/pages/settings.rs:98
+#: gui/src/pages/settings.rs:100
 msgid "As the system"
 msgstr ""
 
-#: gui/src/pages/settings.rs:98
+#: gui/src/pages/settings.rs:100
 msgid "Light"
 msgstr ""
 
-#: gui/src/pages/settings.rs:98
+#: gui/src/pages/settings.rs:100
 msgid "Dark"
 msgstr ""
 
-#: gui/src/pages/settings.rs:100
+#: gui/src/pages/settings.rs:102
 msgid "Colours"
 msgstr ""
 
-#: gui/src/pages/settings.rs:113
+#: gui/src/pages/settings.rs:118
 msgid "Panel"
 msgstr ""
 
-#: gui/src/pages/settings.rs:114
+#: gui/src/pages/settings.rs:119
 msgid "The small window of whoever sits at a seat: their USB sticks, what is shared with them, Lock and Sign out."
 msgstr ""
 
-#: gui/src/pages/settings.rs:117
+#: gui/src/pages/settings.rs:122
 msgid "Icon in the bar"
 msgstr ""
 
-#: gui/src/pages/settings.rs:118
+#: gui/src/pages/settings.rs:123
 msgid "In the tray of your bar, if it has one: a click opens your panel, its menu Hyprseat and these settings"
 msgstr ""
 
-#: gui/src/pages/settings.rs:130
+#: gui/src/pages/settings.rs:135
 msgid "Show the panel when a USB stick is plugged in"
 msgstr ""
 
-#: gui/src/pages/settings.rs:131
+#: gui/src/pages/settings.rs:136
 msgid "Otherwise it stays hidden: the icon or the apps menu opens it"
 msgstr ""
 
-#: gui/src/pages/settings.rs:143
+#: gui/src/pages/settings.rs:150
 msgid "Open your panel"
 msgstr ""
 
-#: gui/src/pages/settings.rs:157
+#: gui/src/pages/settings.rs:164
 msgid "About Hyprseat"
 msgstr ""
 
-#: gui/src/pages/settings.rs:158
+#: gui/src/pages/settings.rs:165
 #, rust-format
 msgid "Version {v}"
 msgstr ""
 
-#: gui/src/pages/settings.rs:181
+#: gui/src/pages/settings.rs:188
 msgid "One computer, several seats: each with its own screens, keyboard, mouse and sound, at the same time."
 msgstr ""
 
-#: gui/src/pages/settings.rs:185
+#: gui/src/pages/settings.rs:192
 msgid "Hyprseat’s authors"
 msgstr ""
 
-#: gui/src/pages/settings.rs:198
+#: gui/src/pages/settings.rs:205
 msgid "This computer"
 msgstr ""
 
-#: gui/src/pages/settings.rs:199
+#: gui/src/pages/settings.rs:206
 msgid "For everyone who uses it; admins change it."
 msgstr ""
 
-#: gui/src/pages/settings.rs:202 gui/src/pages/system.rs:105
+#: gui/src/pages/settings.rs:209 gui/src/pages/system.rs:105
 msgid "The login screen lends screens"
 msgstr ""
 
-#: gui/src/pages/settings.rs:203
+#: gui/src/pages/settings.rs:210
 msgid "While nobody is signed in to this computer, the seats keep their screens. From the next time the login screen starts."
 msgstr ""
 
-#: gui/src/pages/settings.rs:220
+#: gui/src/pages/settings.rs:227
 msgid "Put the login screen on Hyprseat?"
 msgstr ""
 
-#: gui/src/pages/settings.rs:221
+#: gui/src/pages/settings.rs:228
 msgid "From the next sign-out, this computer’s login screen runs on Hyprseat’s compositor and lends the seats their screens. If it ever does not start: Ctrl+Alt+F3, sign in, then sudo hyprseat login-screen off."
 msgstr ""
 
-#: gui/src/pages/settings.rs:222
+#: gui/src/pages/settings.rs:229
 msgid "Turn on"
 msgstr ""
 
-#: gui/src/pages/settings.rs:227
+#: gui/src/pages/settings.rs:234
 msgid "The login screen lends screens from its next start"
 msgstr ""
 
-#: gui/src/pages/settings.rs:234
+#: gui/src/pages/settings.rs:241
 msgid "SDDM’s own login screen from its next start"
 msgstr ""
 
@@ -1122,91 +1122,91 @@ msgstr ""
 msgid "Sign out"
 msgstr ""
 
-#: gui/src/panel.rs:343
+#: gui/src/panel.rs:346
 msgid "USB stick plugged in"
 msgstr ""
 
-#: gui/src/panel.rs:345
+#: gui/src/panel.rs:348
 msgid "Shared with you: the others it is shared with see it too"
 msgstr ""
 
-#: gui/src/panel.rs:347
+#: gui/src/panel.rs:350
 msgid "Yours, nobody else sees it"
 msgstr ""
 
-#: gui/src/panel.rs:374
+#: gui/src/panel.rs:377
 #, rust-format
 msgid "Read only · also open on {n} other seat"
 msgid_plural "Read only · also open on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:379
+#: gui/src/panel.rs:382
 #, rust-format
 msgid "Also open on {n} other seat"
 msgid_plural "Also open on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:390
+#: gui/src/panel.rs:393
 msgid "Eject"
 msgstr ""
 
-#: gui/src/panel.rs:404
+#: gui/src/panel.rs:407
 #, rust-format
 msgid "Open in {apps}"
 msgstr ""
 
-#: gui/src/panel.rs:405
+#: gui/src/panel.rs:408
 msgid "Close it, or force: what is not saved there is lost."
 msgstr ""
 
-#: gui/src/panel.rs:407
+#: gui/src/panel.rs:410
 msgid "Force eject"
 msgstr ""
 
-#: gui/src/panel.rs:424
+#: gui/src/panel.rs:427
 msgid "Closed for you: unplug it, or mount it again"
 msgstr ""
 
-#: gui/src/panel.rs:427
+#: gui/src/panel.rs:430
 msgid "Mount"
 msgstr ""
 
-#: gui/src/panel.rs:440
+#: gui/src/panel.rs:443
 msgid "No stick plugged in"
 msgstr ""
 
-#: gui/src/panel.rs:454
+#: gui/src/panel.rs:457
 msgid "Shared with you"
 msgstr ""
 
-#: gui/src/panel.rs:462
+#: gui/src/panel.rs:465
 msgid "Only you"
 msgstr ""
 
-#: gui/src/panel.rs:464
+#: gui/src/panel.rs:467
 #, rust-format
 msgid "Also on {n} other seat"
 msgid_plural "Also on {n} other seats"
 msgstr[0] ""
 msgstr[1] ""
 
-#: gui/src/panel.rs:474
+#: gui/src/panel.rs:477
 msgid "This seat"
 msgstr ""
 
-#: gui/src/panel.rs:480
+#: gui/src/panel.rs:483
 #, rust-format
 msgid "port {port}"
 msgstr ""
 
-#: gui/src/panel.rs:526
+#: gui/src/panel.rs:529
 #, rust-format
 msgid "{label} closed for you. Another seat still has it open: leave it plugged in."
 msgstr ""
 
-#: gui/src/panel.rs:574 gui/src/panel.rs:578
+#: gui/src/panel.rs:577 gui/src/panel.rs:581
 msgid "Open"
 msgstr ""
 
@@ -1253,27 +1253,885 @@ msgstr ""
 msgid "Hide this icon"
 msgstr ""
 
-#: gui/src/tray.rs:240
+#: gui/src/tray.rs:246
 msgid "Your seat’s panel"
 msgstr ""
 
-#: gui/src/ui.rs:354
+#: gui/src/ui.rs:387
 msgid "{seat2} started"
 msgstr ""
 
-#: gui/src/ui.rs:367
+#: gui/src/ui.rs:400
 #, rust-format
 msgid "{seat} stopped"
 msgstr ""
 
-#: gui/src/ui.rs:374
+#: gui/src/ui.rs:407
 msgid "Back on your desktop"
 msgstr ""
 
-#: gui/src/ui.rs:414
+#: gui/src/ui.rs:447
 msgid "Hyprseat's overlay is not installed"
 msgstr ""
 
-#: gui/src/ui.rs:421
+#: gui/src/ui.rs:454
 msgid "Starting"
+msgstr ""
+
+#: daemon/src/broker.rs:335
+#, rust-format
+msgctxt "service"
+msgid "no user {}"
+msgstr ""
+
+#: daemon/src/broker.rs:338
+#, rust-format
+msgctxt "service"
+msgid "the audio broker cannot be root"
+msgstr ""
+
+#: daemon/src/channels.rs:56
+#, rust-format
+msgctxt "service"
+msgid "the compositor closed its supervisor socket"
+msgstr ""
+
+#: daemon/src/channels.rs:164
+#, rust-format
+msgctxt "service"
+msgid "the agent is gone"
+msgstr ""
+
+#: daemon/src/desktop.rs:77
+#, rust-format
+msgctxt "service"
+msgid "your compositor did not answer (is this a Hyprland session?)"
+msgstr ""
+
+#: daemon/src/desktop.rs:89
+#, rust-format
+msgctxt "service"
+msgid "your compositor refused: {}"
+msgstr ""
+
+#: daemon/src/desktop.rs:129
+#, rust-format
+msgctxt "service"
+msgid "no home directory"
+msgstr ""
+
+#: daemon/src/desktop.rs:151
+#, rust-format
+msgctxt "service"
+msgid "your desktop has no {output}"
+msgstr ""
+
+#: daemon/src/desktop.rs:155
+#, rust-format
+msgctxt "service"
+msgid "{output} is the only screen of your desktop: it stays"
+msgstr ""
+
+#: daemon/src/desktop.rs:178
+#, rust-format
+msgctxt "service"
+msgid "{output} is the only screen of this session: it stays"
+msgstr ""
+
+#: daemon/src/desktop.rs:226
+#, rust-format
+msgctxt "service"
+msgid "your compositor did not exit"
+msgstr ""
+
+#: daemon/src/desktop.rs:298
+#, rust-format
+msgctxt "service"
+msgid "nothing here locks the screen (hyprlock is not installed)"
+msgstr ""
+
+#: daemon/src/events.rs:70
+#, rust-format
+msgctxt "service"
+msgid "too many watchers"
+msgstr ""
+
+#: daemon/src/events.rs:73
+#, rust-format
+msgctxt "service"
+msgid "at most {PER_USER} watchers per user"
+msgstr ""
+
+#: daemon/src/greeter.rs:167
+#, rust-format
+msgctxt "service"
+msgid "{} is missing: install Hyprseat again"
+msgstr ""
+
+#: daemon/src/greeter.rs:173 daemon/src/greeter.rs:199
+#, rust-format
+msgctxt "service"
+msgid "{} is not the one Hyprseat writes: left alone"
+msgstr ""
+
+#: daemon/src/input.rs:106 daemon/src/seat.rs:38
+#, rust-format
+msgctxt "service"
+msgid "refused: {m}"
+msgstr ""
+
+#: daemon/src/input.rs:107
+#, rust-format
+msgctxt "service"
+msgid "timeout: {m}"
+msgstr ""
+
+#: daemon/src/input.rs:108
+#, rust-format
+msgctxt "service"
+msgid "verification failed: {}"
+msgstr ""
+
+#: daemon/src/input.rs:391
+#, rust-format
+msgctxt "service"
+msgid "no port {}"
+msgstr ""
+
+#: daemon/src/input.rs:404
+#, rust-format
+msgctxt "service"
+msgid "{c} is built in"
+msgstr ""
+
+#: daemon/src/input.rs:411
+#, rust-format
+msgctxt "service"
+msgid "{c}: a built-in port"
+msgstr ""
+
+#: daemon/src/input.rs:415
+#, rust-format
+msgctxt "service"
+msgid "{c}: the firmware does not say whether its port is removable"
+msgstr ""
+
+#: daemon/src/input.rs:703 daemon/src/input.rs:1017
+#, rust-format
+msgctxt "service"
+msgid "bad seat name {seat:?}"
+msgstr ""
+
+#: daemon/src/input.rs:982
+#, rust-format
+msgctxt "service"
+msgid "{seat} already has isolated devices"
+msgstr ""
+
+#: daemon/src/input.rs:1004 daemon/src/input.rs:1049
+#, rust-format
+msgctxt "service"
+msgid "{c} is gone"
+msgstr ""
+
+#: daemon/src/pam.rs:181
+#, rust-format
+msgctxt "service"
+msgid "bad user name"
+msgstr ""
+
+#: daemon/src/policy.rs:107
+#, rust-format
+msgctxt "service"
+msgid "bad user name {value:?}"
+msgstr ""
+
+#: daemon/src/policy.rs:111
+#, rust-format
+msgctxt "service"
+msgid "a second greeter"
+msgstr ""
+
+#: daemon/src/policy.rs:115
+#, rust-format
+msgctxt "service"
+msgid "bad port {value:?}"
+msgstr ""
+
+#: daemon/src/policy.rs:118
+#, rust-format
+msgctxt "service"
+msgid "unknown key {key:?}"
+msgstr ""
+
+#: daemon/src/policy.rs:128
+#, rust-format
+msgctxt "service"
+msgid "{u} cannot be both admin and user"
+msgstr ""
+
+#: daemon/src/policy.rs:131
+#, rust-format
+msgctxt "service"
+msgid "a seat never runs as root"
+msgstr ""
+
+#: daemon/src/policy.rs:136
+#, rust-format
+msgctxt "service"
+msgid "the greeter account {g} must have no other role"
+msgstr ""
+
+#: daemon/src/policy.rs:147
+#, rust-format
+msgctxt "service"
+msgid "the lender account {l} must have no other role"
+msgstr ""
+
+#: daemon/src/policy.rs:181
+#, rust-format
+msgctxt "service"
+msgid "bad user name {name:?}"
+msgstr ""
+
+#: daemon/src/policy.rs:200
+#, rust-format
+msgctxt "service"
+msgid "that would leave the policy without an admin"
+msgstr ""
+
+#: daemon/src/provider.rs:109
+#, rust-format
+msgctxt "service"
+msgid "no display provider in the session (hyprseat provide)"
+msgstr ""
+
+#: daemon/src/provider.rs:117
+#, rust-format
+msgctxt "service"
+msgid "the display provider: {e}"
+msgstr ""
+
+#: daemon/src/seat.rs:39
+#, rust-format
+msgctxt "service"
+msgid "failed: {m}"
+msgstr ""
+
+#: daemon/src/seat.rs:185
+#, rust-format
+msgctxt "service"
+msgid "a seat needs an output"
+msgstr ""
+
+#: daemon/src/seat.rs:188
+#, rust-format
+msgctxt "service"
+msgid "a seat has {MAX_OUTPUTS} outputs at most"
+msgstr ""
+
+#: daemon/src/seat.rs:192
+#, rust-format
+msgctxt "service"
+msgid "bad output name {o:?}"
+msgstr ""
+
+#: daemon/src/seat.rs:195
+#, rust-format
+msgctxt "service"
+msgid "{o} is named twice"
+msgstr ""
+
+#: daemon/src/seat.rs:332
+#, rust-format
+msgctxt "service"
+msgid "no greeter account in the policy"
+msgstr ""
+
+#: daemon/src/seat.rs:381
+#, rust-format
+msgctxt "service"
+msgid "the compositor did not start"
+msgstr ""
+
+#: daemon/src/seat.rs:384
+#, rust-format
+msgctxt "service"
+msgid "{} is not available now"
+msgstr ""
+
+#: daemon/src/seat.rs:400
+#, rust-format
+msgctxt "service"
+msgid "the primary session refused to lease {}"
+msgstr ""
+
+#: daemon/src/seat.rs:407
+#, rust-format
+msgctxt "service"
+msgid "no lease of {} within 15 s"
+msgstr ""
+
+#: daemon/src/seat.rs:430
+#, rust-format
+msgctxt "service"
+msgid "the agent sent something that is not a DRM device"
+msgstr ""
+
+#: daemon/src/seat.rs:438
+#, rust-format
+msgctxt "service"
+msgid "the compositor refused the lease"
+msgstr ""
+
+#: daemon/src/seat.rs:499
+#, rust-format
+msgctxt "service"
+msgid "the compositor refused {}: {e}"
+msgstr ""
+
+#: daemon/src/seat.rs:687
+#, rust-format
+msgctxt "service"
+msgid "the compositor: {e}"
+msgstr ""
+
+#: daemon/src/seat.rs:740
+#, rust-format
+msgctxt "service"
+msgid "the login screen ended: {why}"
+msgstr ""
+
+#: daemon/src/seat.rs:753
+#, rust-format
+msgctxt "service"
+msgid "the login screen: {e}"
+msgstr ""
+
+#: daemon/src/seat.rs:770
+#, rust-format
+msgctxt "service"
+msgid "no compositor"
+msgstr ""
+
+#: daemon/src/seat.rs:811
+#, rust-format
+msgctxt "service"
+msgid "the compositor exited"
+msgstr ""
+
+#: daemon/src/seat.rs:816
+#, rust-format
+msgctxt "service"
+msgid "the compositor closed its supervisor channel"
+msgstr ""
+
+#: daemon/src/seat.rs:1025 daemon/src/seat.rs:1048
+#, rust-format
+msgctxt "service"
+msgid "the session helper exited"
+msgstr ""
+
+#: daemon/src/server.rs:77
+#, rust-format
+msgctxt "service"
+msgid "{user} may not use a secondary seat"
+msgstr ""
+
+#: daemon/src/server.rs:79 daemon/src/server.rs:1905
+#, rust-format
+msgctxt "service"
+msgid "no user {user}"
+msgstr ""
+
+#: daemon/src/server.rs:81
+#, rust-format
+msgctxt "service"
+msgid "not as root"
+msgstr ""
+
+#: daemon/src/server.rs:89
+#, rust-format
+msgctxt "service"
+msgid "{user} is already using seat {}"
+msgstr ""
+
+#: daemon/src/server.rs:98
+#, rust-format
+msgctxt "service"
+msgid "the seat is going away"
+msgstr ""
+
+#: daemon/src/server.rs:511
+#, rust-format
+msgctxt "service"
+msgid "port {port} enabled again"
+msgstr ""
+
+#: daemon/src/server.rs:522
+#, rust-format
+msgctxt "service"
+msgid "input of {} released"
+msgstr ""
+
+#: daemon/src/server.rs:714
+#, rust-format
+msgctxt "service"
+msgid "{user} is not an admin (policy: admin)"
+msgstr ""
+
+#: daemon/src/server.rs:901
+#, rust-format
+msgctxt "service"
+msgid "no audio broker"
+msgstr ""
+
+#: daemon/src/server.rs:904
+#, rust-format
+msgctxt "service"
+msgid "{output} has no audio"
+msgstr ""
+
+#: daemon/src/server.rs:911 daemon/src/server.rs:991 daemon/src/server.rs:1916 daemon/src/server.rs:2379
+#, rust-format
+msgctxt "service"
+msgid "bad seat name {name:?}"
+msgstr ""
+
+#: daemon/src/server.rs:915 daemon/src/server.rs:2383
+#, rust-format
+msgctxt "service"
+msgid "no seat {name}"
+msgstr ""
+
+#: daemon/src/server.rs:917 daemon/src/server.rs:2387
+#, rust-format
+msgctxt "service"
+msgid "seat {name} belongs to someone else"
+msgstr ""
+
+#: daemon/src/server.rs:980 daemon/src/server.rs:1142 daemon/src/server.rs:1192 daemon/src/server.rs:2102
+#, rust-format
+msgctxt "service"
+msgid "bad device {device:?}"
+msgstr ""
+
+#: daemon/src/server.rs:994
+#, rust-format
+msgctxt "service"
+msgid "{name} named twice"
+msgstr ""
+
+#: daemon/src/server.rs:1007
+#, rust-format
+msgctxt "service"
+msgid "no seat {t}"
+msgstr ""
+
+#: daemon/src/server.rs:1009
+#, rust-format
+msgctxt "service"
+msgid "seat {t} belongs to someone else"
+msgstr ""
+
+#: daemon/src/server.rs:1024 daemon/src/server.rs:2134
+#, rust-format
+msgctxt "service"
+msgid "{id} overlaps {}, which is shared: unshare it first"
+msgstr ""
+
+#: daemon/src/server.rs:1030 daemon/src/server.rs:2116
+#, rust-format
+msgctxt "service"
+msgid "{id} is shared by someone else"
+msgstr ""
+
+#: daemon/src/server.rs:1059
+#, rust-format
+msgctxt "service"
+msgid "{id} overlaps {c} of seat {e}: unassign it first"
+msgstr ""
+
+#: daemon/src/server.rs:1068 daemon/src/server.rs:2142
+#, rust-format
+msgctxt "service"
+msgid "seat {} belongs to someone else"
+msgstr ""
+
+#: daemon/src/server.rs:1079 daemon/src/server.rs:2153
+#, rust-format
+msgctxt "service"
+msgid "seat {} is still starting"
+msgstr ""
+
+#: daemon/src/server.rs:1087 daemon/src/server.rs:2220
+#, rust-format
+msgctxt "service"
+msgid "taking it off {k}: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:1104
+#, rust-format
+msgctxt "service"
+msgid "{e} (it is back with its owner)"
+msgstr ""
+
+#: daemon/src/server.rs:1139 daemon/src/server.rs:1189
+#, rust-format
+msgctxt "service"
+msgid "no storage here"
+msgstr ""
+
+#: daemon/src/server.rs:1176
+#, rust-format
+msgctxt "service"
+msgid "something is open there: close it, or eject with force"
+msgstr ""
+
+#: daemon/src/server.rs:1178
+#, rust-format
+msgctxt "service"
+msgid "open in {}: close it, or eject with force"
+msgstr ""
+
+#: daemon/src/server.rs:1195
+#, rust-format
+msgctxt "service"
+msgid "you did not eject anything of it"
+msgstr ""
+
+#: daemon/src/server.rs:1211
+#, rust-format
+msgctxt "service"
+msgid "it is not yours to use any more"
+msgstr ""
+
+#: daemon/src/server.rs:1230
+#, rust-format
+msgctxt "service"
+msgid "seconds: 1 to 30"
+msgstr ""
+
+#: daemon/src/server.rs:1237
+#, rust-format
+msgctxt "service"
+msgid "no seat has {output}"
+msgstr ""
+
+#: daemon/src/server.rs:1240
+#, rust-format
+msgctxt "service"
+msgid "{output}'s seat is starting"
+msgstr ""
+
+#: daemon/src/server.rs:1248
+#, rust-format
+msgctxt "service"
+msgid "{seat} is not your seat"
+msgstr ""
+
+#: daemon/src/server.rs:1252
+#, rust-format
+msgctxt "service"
+msgid "{seat} is not on its screens now"
+msgstr ""
+
+#: daemon/src/server.rs:1262
+#, rust-format
+msgctxt "service"
+msgid "{seat}'s compositor was not found"
+msgstr ""
+
+#: daemon/src/server.rs:1323
+#, rust-format
+msgctxt "service"
+msgid "seconds: 1 to 60"
+msgstr ""
+
+#: daemon/src/server.rs:1327
+#, rust-format
+msgctxt "service"
+msgid "bad device {e:?}"
+msgstr ""
+
+#: daemon/src/server.rs:1383 daemon/src/server.rs:1398 daemon/src/server.rs:1543
+#, rust-format
+msgctxt "service"
+msgid "setups: {e}"
+msgstr ""
+
+#: daemon/src/server.rs:1393
+#, rust-format
+msgctxt "service"
+msgid "no setups here"
+msgstr ""
+
+#: daemon/src/server.rs:1434
+#, rust-format
+msgctxt "service"
+msgid "starts: one of {}"
+msgstr ""
+
+#: daemon/src/server.rs:1443
+#, rust-format
+msgctxt "service"
+msgid "no seat {s} runs"
+msgstr ""
+
+#: daemon/src/server.rs:1455
+#, rust-format
+msgctxt "service"
+msgid "{d} is not shared"
+msgstr ""
+
+#: daemon/src/server.rs:1474
+#, rust-format
+msgctxt "service"
+msgid "the audio of {o} follows its monitor"
+msgstr ""
+
+#: daemon/src/server.rs:1513
+#, rust-format
+msgctxt "service"
+msgid "at most {} setups"
+msgstr ""
+
+#: daemon/src/server.rs:1530 daemon/src/server.rs:1542
+#, rust-format
+msgctxt "service"
+msgid "no setup {name:?}"
+msgstr ""
+
+#: daemon/src/server.rs:1562
+#, rust-format
+msgctxt "service"
+msgid "stopping {s}: {}"
+msgstr ""
+
+#: daemon/src/server.rs:1585
+#, rust-format
+msgctxt "service"
+msgid "starting {}: {}"
+msgstr ""
+
+#: daemon/src/server.rs:1603
+#, rust-format
+msgctxt "service"
+msgid "ending the share of {d}: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:1613
+#, rust-format
+msgctxt "service"
+msgid "sharing {}: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:1633
+#, rust-format
+msgctxt "service"
+msgid "audio of {o}: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:1645
+#, rust-format
+msgctxt "service"
+msgid "audio of {}: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:1897
+#, rust-format
+msgctxt "service"
+msgid "hyprseatd is stopping"
+msgstr ""
+
+#: daemon/src/server.rs:1903
+#, rust-format
+msgctxt "service"
+msgid "{user} may not use a seat (policy: user)"
+msgstr ""
+
+#: daemon/src/server.rs:1907
+#, rust-format
+msgctxt "service"
+msgid "a secondary seat runs as another, unprivileged user"
+msgstr ""
+
+#: daemon/src/server.rs:1919
+#, rust-format
+msgctxt "service"
+msgid "a seat needs at least one input device"
+msgstr ""
+
+#: daemon/src/server.rs:1923
+#, rust-format
+msgctxt "service"
+msgid "bad device {d:?}"
+msgstr ""
+
+#: daemon/src/server.rs:1934
+#, rust-format
+msgctxt "service"
+msgid "{id} and {o} overlap"
+msgstr ""
+
+#: daemon/src/server.rs:1939
+#, rust-format
+msgctxt "service"
+msgid "seat {name} already exists"
+msgstr ""
+
+#: daemon/src/server.rs:1943
+#, rust-format
+msgctxt "service"
+msgid "{o} already belongs to seat {}"
+msgstr ""
+
+#: daemon/src/server.rs:1949
+#, rust-format
+msgctxt "service"
+msgid "{} already runs seat {}"
+msgstr ""
+
+#: daemon/src/server.rs:1956
+#, rust-format
+msgctxt "service"
+msgid "{} already belongs to seat {}"
+msgstr ""
+
+#: daemon/src/server.rs:1987
+#, rust-format
+msgctxt "service"
+msgid "no login screen: the policy names no greeter account (start --user)"
+msgstr ""
+
+#: daemon/src/server.rs:1989
+#, rust-format
+msgctxt "service"
+msgid "no greeter account {name}"
+msgstr ""
+
+#: daemon/src/server.rs:1991
+#, rust-format
+msgctxt "service"
+msgid "the greeter account cannot be root"
+msgstr ""
+
+#: daemon/src/server.rs:2106
+#, rust-format
+msgctxt "service"
+msgid "bad seat name {n:?}"
+msgstr ""
+
+#: daemon/src/server.rs:2125
+#, rust-format
+msgctxt "service"
+msgid "ending its share: {m}"
+msgstr ""
+
+#: daemon/src/server.rs:2178
+#, rust-format
+msgctxt "service"
+msgid "{id} overlaps {c} of seat {}: unassign it first"
+msgstr ""
+
+#: daemon/src/server.rs:2193
+#, rust-format
+msgctxt "service"
+msgid "no seat {k}"
+msgstr ""
+
+#: daemon/src/server.rs:2229
+#, rust-format
+msgctxt "service"
+msgid "giving it to {k}: {m} (it is back with its owner)"
+msgstr ""
+
+#: daemon/src/server.rs:2272
+#, rust-format
+msgctxt "service"
+msgid "unknown role {role:?} (admin, user, greeter, lender)"
+msgstr ""
+
+#: daemon/src/server.rs:2276
+#, rust-format
+msgctxt "service"
+msgid "this daemon's policy is not editable"
+msgstr ""
+
+#: daemon/src/server.rs:2309
+#, rust-format
+msgctxt "service"
+msgid "this daemon leaves the login screen alone"
+msgstr ""
+
+#: daemon/src/server.rs:2315
+#, rust-format
+msgctxt "service"
+msgid "no {} account: is SDDM the display manager?"
+msgstr ""
+
+#: daemon/src/server.rs:2363
+#, rust-format
+msgctxt "service"
+msgid "a seat is starting: try again"
+msgstr ""
+
+#: daemon/src/server.rs:2394
+#, rust-format
+msgctxt "service"
+msgid "seat {name} is still starting"
+msgstr ""
+
+#: daemon/src/server.rs:2414
+#, rust-format
+msgctxt "service"
+msgid "the seat: {e}"
+msgstr ""
+
+#: daemon/src/server.rs:2417
+#, rust-format
+msgctxt "service"
+msgid "the seat did not answer within 60 s"
+msgstr ""
+
+#: daemon/src/server.rs:2418
+#, rust-format
+msgctxt "service"
+msgid "the seat ended"
+msgstr ""
+
+#: daemon/src/setups.rs:19
+#, rust-format
+msgctxt "service"
+msgid "bad setup name {name:?}"
+msgstr ""
+
+#: daemon/src/storage.rs:424
+#, rust-format
+msgctxt "service"
+msgid "nothing of it is mounted for you"
+msgstr ""
+
+#: daemon/src/storage.rs:507
+#, rust-format
+msgctxt "service"
+msgid "not mountable"
+msgstr ""
+
+#: daemon/src/storage.rs:621
+#, rust-format
+msgctxt "service"
+msgid "something is open there"
+msgstr ""
+
+#: daemon/src/storage.rs:622
+#, rust-format
+msgctxt "service"
+msgid "open in {}"
+msgstr ""
+
+#: daemon/src/storage.rs:689
+#, rust-format
+msgctxt "service"
+msgid "no free name for {name}"
 msgstr ""

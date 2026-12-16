@@ -5,6 +5,10 @@
 //! In the code: `tr("Stop seat…")`, `trf!("{seat} stopped", seat = name)` (named placeholders,
 //! which a translation may reorder) and `trn("{n} screen", "{n} screens", n)`.
 //! `scripts/po-update.sh` collects them into `gui/po/hyprseat.pot` and merges it into the catalogs.
+//!
+//! The service (hyprseatd) speaks English; what it says when it refuses or fails is translated
+//! here too (`service`): the catalogs have its messages as `msgctxt "service"`, with their `{…}`
+//! holes as in its code, and a message is translated by the first of them it matches.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -15,6 +19,152 @@ const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../po/it.po"))];
 struct Catalog {
     /// msgid (or msgid + "\0" + msgid_plural) → the translations (one per plural form).
     entries: HashMap<String, Vec<String>>,
+    /// The service's messages and their translations, the most specific first.
+    service: Vec<(Vec<Piece>, Vec<Piece>)>,
+}
+
+/// The context of the service's messages in the catalogs.
+const SERVICE: &str = "service";
+
+/// A piece of a message: words, or a `{…}` hole (its name, without a format: empty if positional).
+#[derive(Debug, PartialEq)]
+enum Piece {
+    Words(String),
+    Hole(String),
+}
+
+/// The pieces of a message written as a Rust format string (`{{` is a brace).
+fn pieces(s: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut words = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '{' if it.peek() == Some(&'{') => {
+                it.next();
+                words.push('{');
+            }
+            '}' if it.peek() == Some(&'}') => {
+                it.next();
+                words.push('}');
+            }
+            '{' => {
+                let hole: String = it.by_ref().take_while(|&c| c != '}').collect();
+                if !words.is_empty() {
+                    out.push(Piece::Words(std::mem::take(&mut words)));
+                }
+                out.push(Piece::Hole(
+                    hole.split(':').next().unwrap_or("").trim().to_string(),
+                ));
+            }
+            c => words.push(c),
+        }
+    }
+    if !words.is_empty() {
+        out.push(Piece::Words(words));
+    }
+    out
+}
+
+/// What the holes of `p` hold in `s`, if `s` is a message of that form.
+fn matches<'a>(p: &[Piece], s: &'a str, out: &mut Vec<&'a str>) -> bool {
+    match p.split_first() {
+        None => s.is_empty(),
+        Some((Piece::Words(w), rest)) => s
+            .strip_prefix(w.as_str())
+            .is_some_and(|t| matches(rest, t, out)),
+        Some((Piece::Hole(_), rest)) => {
+            // the shortest that fits, at least one character
+            let ends = s.char_indices().skip(1).map(|(i, _)| i).chain([s.len()]);
+            for i in ends.filter(|&i| i > 0) {
+                out.push(&s[..i]);
+                if matches(rest, &s[i..], out) {
+                    return true;
+                }
+                out.pop();
+            }
+            false
+        }
+    }
+}
+
+/// `to` with its holes filled from those of `from` (by name; the positional ones in order).
+fn refill(from: &[Piece], held: &[String], to: &[Piece]) -> String {
+    let holes: Vec<&str> = from
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Hole(h) => Some(h.as_str()),
+            Piece::Words(_) => None,
+        })
+        .collect();
+    let mut positional = holes
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.is_empty())
+        .map(|(i, _)| i);
+    let mut out = String::new();
+    for p in to {
+        match p {
+            Piece::Words(w) => out.push_str(w),
+            Piece::Hole(h) => {
+                let i = if h.is_empty() {
+                    positional.next()
+                } else {
+                    holes.iter().position(|x| x == h)
+                };
+                out.push_str(i.and_then(|i| held.get(i)).map_or("", String::as_str));
+            }
+        }
+    }
+    out
+}
+
+/// A message of the service in the user's language: as it came, if the catalog does not have it.
+pub fn service(msg: &str) -> String {
+    match catalog() {
+        Some(c) => service_in(c, msg, 0),
+        None => msg.to_string(),
+    }
+}
+
+fn service_in(c: &Catalog, msg: &str, depth: u8) -> String {
+    for (from, to) in &c.service {
+        let mut held = Vec::new();
+        if matches(from, msg, &mut held) {
+            // what a hole held may be a message itself ("stopping tv: <why>")
+            let held: Vec<String> = held
+                .into_iter()
+                .map(|h| {
+                    if depth < 3 {
+                        service_in(c, h, depth + 1)
+                    } else {
+                        h.to_string()
+                    }
+                })
+                .collect();
+            return refill(from, &held, to);
+        }
+    }
+    msg.to_string()
+}
+
+/// The service's entries of a catalog, the most specific (the most words) first.
+fn service_entries(entries: &HashMap<String, Vec<String>>) -> Vec<(Vec<Piece>, Vec<Piece>)> {
+    let prefix = format!("{SERVICE}\u{4}");
+    let mut out: Vec<(Vec<Piece>, Vec<Piece>)> = entries
+        .iter()
+        .filter_map(|(k, v)| Some((pieces(k.strip_prefix(&prefix)?), pieces(v.first()?))))
+        .collect();
+    let words = |p: &[Piece]| -> usize {
+        p.iter()
+            .map(|p| match p {
+                Piece::Words(w) => w.len(),
+                Piece::Hole(_) => 0,
+            })
+            .sum()
+    };
+    out.sort_by_key(|(from, _)| std::cmp::Reverse(words(from)));
+    out
 }
 
 static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
@@ -82,8 +232,10 @@ fn catalog() -> Option<&'static Catalog> {
                 .iter()
                 .take_while(|l| l.as_str() != "en")
                 .find_map(|l| CATALOGS.iter().find(|(c, _)| c == l))?;
+            let entries = parse(pick.1);
             Some(Catalog {
-                entries: parse(pick.1),
+                service: service_entries(&entries),
+                entries,
             })
         })
         .as_ref()
@@ -117,6 +269,7 @@ fn unquote(s: &str) -> String {
 fn parse(text: &str) -> HashMap<String, Vec<String>> {
     #[derive(Default)]
     struct Entry {
+        ctxt: Option<String>,
         id: String,
         plural: Option<String>,
         strs: Vec<(usize, String)>,
@@ -124,7 +277,7 @@ fn parse(text: &str) -> HashMap<String, Vec<String>> {
     }
     let mut out = HashMap::new();
     let mut e = Entry::default();
-    // where the continuation lines go: 0 id, 1 plural, 2+n msgstr[n]
+    // where the continuation lines go: 0 id, 1 plural, 2+n msgstr[n], usize::MAX the context
     let mut field = 0usize;
     let mut flush = |e: &mut Entry| {
         let done = std::mem::take(e);
@@ -137,9 +290,14 @@ fn parse(text: &str) -> HashMap<String, Vec<String>> {
         if strs.is_empty() || strs.iter().any(String::is_empty) {
             return;
         }
-        let key = match done.plural {
-            Some(p) => format!("{}\0{p}", done.id),
+        let id = match done.ctxt {
+            // gettext's own way: the context, EOT, the id
+            Some(c) => format!("{c}\u{4}{}", done.id),
             None => done.id,
+        };
+        let key = match done.plural {
+            Some(p) => format!("{id}\0{p}"),
+            None => id,
         };
         out.insert(key, strs);
     };
@@ -150,11 +308,20 @@ fn parse(text: &str) -> HashMap<String, Vec<String>> {
             e.fuzzy = true;
         } else if l.starts_with('#') || l.is_empty() {
             continue;
+        } else if let Some(rest) = l.strip_prefix("msgctxt ") {
+            if !e.id.is_empty() || !e.strs.is_empty() {
+                let fuzzy = e.fuzzy && e.id.is_empty();
+                flush(&mut e);
+                e.fuzzy = fuzzy;
+            }
+            e.ctxt = Some(unquote(rest));
+            field = usize::MAX;
         } else if let Some(rest) = l.strip_prefix("msgid_plural ") {
             e.plural = Some(unquote(rest));
             field = 1;
         } else if let Some(rest) = l.strip_prefix("msgid ") {
             if !e.id.is_empty() || !e.strs.is_empty() {
+                // the entry before ends (its context with it)
                 let fuzzy = e.fuzzy && e.id.is_empty();
                 flush(&mut e);
                 e.fuzzy = fuzzy;
@@ -172,6 +339,11 @@ fn parse(text: &str) -> HashMap<String, Vec<String>> {
         } else if l.starts_with('"') {
             let more = unquote(l);
             match field {
+                usize::MAX => {
+                    if let Some(c) = e.ctxt.as_mut() {
+                        c.push_str(&more)
+                    }
+                }
                 0 => e.id.push_str(&more),
                 1 => {
                     if let Some(p) = e.plural.as_mut() {
@@ -284,6 +456,74 @@ msgstr "Di' \"ciao\""
         );
         assert_eq!(c["Say \"hi\""], vec!["Di' \"ciao\""]);
         assert_eq!(fill("{a} and {b}", &[("a", &"x"), ("b", &2)]), "x and 2");
+    }
+
+    #[test]
+    fn service_messages() {
+        let po = r#"
+msgctxt "service"
+msgid "{output} is the only screen of your desktop: it stays"
+msgstr "{output} è l’unico schermo del tuo desktop: resta"
+
+msgctxt "service"
+msgid "stopping {s}: {}"
+msgstr "fermando {s}: {}"
+
+msgctxt "service"
+msgid "seat {} is still starting"
+msgstr "la postazione {} sta ancora partendo"
+
+msgctxt "service"
+msgid "{id} overlaps {c} of seat {}: unassign it first"
+msgstr "{id} si sovrappone a {c} della postazione {}: prima restituiscilo"
+
+msgctxt "service"
+msgid "bad seat name {name:?}"
+msgstr "nome non valido: {name:?}"
+
+msgid "stopping {s}: {}"
+msgstr "not the service's"
+"#;
+        let entries = parse(po);
+        assert_eq!(entries["stopping {s}: {}"], vec!["not the service's"]);
+        let c = Catalog {
+            service: service_entries(&entries),
+            entries,
+        };
+        let t = |m: &str| service_in(&c, m, 0);
+        assert_eq!(
+            t("HDMI-A-1 is the only screen of your desktop: it stays"),
+            "HDMI-A-1 è l’unico schermo del tuo desktop: resta"
+        );
+        assert_eq!(
+            t("stopping tv: seat tv is still starting"),
+            "fermando tv: la postazione tv sta ancora partendo"
+        );
+        assert_eq!(
+            t("3-7 overlaps 3-7:1532:0098 of seat desk: unassign it first"),
+            "3-7 si sovrappone a 3-7:1532:0098 della postazione desk: prima restituiscilo"
+        );
+        assert_eq!(t("bad seat name \"a b\""), "nome non valido: \"a b\"");
+        assert_eq!(t("something else"), "something else");
+        assert_eq!(
+            pieces("a {{b}} {c:?}{}"),
+            vec![
+                Piece::Words("a {b} ".into()),
+                Piece::Hole("c".into()),
+                Piece::Hole("".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_italian_catalog_translates_the_service() {
+        let entries = parse(CATALOGS[0].1);
+        let c = Catalog {
+            service: service_entries(&entries),
+            entries,
+        };
+        assert!(c.service.len() > 100);
+        assert_eq!(service_in(&c, "no seat tv", 0), "nessuna postazione tv");
     }
 
     #[test]

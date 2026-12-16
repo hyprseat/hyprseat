@@ -225,8 +225,9 @@ pub fn apply_look(s: &crate::settings::Settings) {
     });
 }
 
-/// The service's reasons start lower case: shown as a sentence.
+/// The service's reasons, in the user's language; they start lower case: shown as a sentence.
 pub fn sentence(s: &str) -> String {
+    let s = crate::i18n::service(s);
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
