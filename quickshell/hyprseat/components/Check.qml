@@ -45,9 +45,13 @@ Item {
         anchors.rightMargin: root.boxed ? Theme.px(14) : 0
         spacing: Theme.px(12)
 
+        // by its label's first line when it has a hint below; centred with what it carries
+        // in front (a seat's chip, an icon), as that is
         Rectangle {
-            Layout.alignment: root.hint ? Qt.AlignTop : Qt.AlignVCenter
-            Layout.topMargin: root.hint ? Theme.px(2) : 0
+            readonly property bool atTop: root.hint !== "" && extraRow.children.length === 0
+
+            Layout.alignment: atTop ? Qt.AlignTop : Qt.AlignVCenter
+            Layout.topMargin: atTop ? Theme.px(2) : 0
             implicitWidth: Theme.px(20)
             implicitHeight: Theme.px(20)
             radius: root.radio ? width / 2 : Theme.px(6)

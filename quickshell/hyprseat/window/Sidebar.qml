@@ -129,8 +129,8 @@ Item {
             model: [
                 { id: "seats", label: T.tr("Seats"), icon: "chair", count: Model.seats.length + 1 },
                 { id: "screens", label: T.tr("Screens"), icon: "desktop_windows", count: Service.outputs.filter(o => o.connected).length },
-                { id: "devices", label: T.tr("Devices"), icon: "keyboard", count: Service.devices.filter(d => d.present && !(d.kinds || []).includes("storage") && (d.kinds || [])[0] !== "port").length },
-                { id: "drives", label: T.tr("Drives"), icon: "usb", count: Service.media.length },
+                { id: "devices", label: T.tr("Devices"), icon: "keyboard", count: Service.devices.filter(d => d.present && (d.kinds || [])[0] !== "port").length },
+                { id: "drives", label: T.tr("Drives"), icon: "usb", count: Service.media.length + Service.devices.filter(d => d.present && Model.kind(d) === "storage" && !Service.media.some(m => m.device === d.id)).length },
                 { id: "setups", label: T.tr("Setups"), icon: "bookmarks", count: Service.setups.length },
                 { id: "people", label: T.tr("People"), icon: "group", count: new Set((Service.policy.admins || []).concat(Service.policy.users || [])).size },
                 { id: "system", label: T.tr("System"), icon: "monitor_heart", count: Doctor.problems, warn: true }

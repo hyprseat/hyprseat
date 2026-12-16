@@ -467,9 +467,9 @@ fn pieces_text(p: &Pieces, lua: bool, ipc: &str) -> Vec<String> {
     }
     if p.blur {
         out.push(if lua {
-            r#"hl.layer_rule({ match = { namespace = "^hyprseat-(panel|show)$" }, blur = true, ignore_alpha = 0.3 })"#.to_string()
+            r#"hl.layer_rule({ match = { namespace = "^hyprseat-panel$" }, blur = true, ignore_alpha = 0.3 })"#.to_string()
         } else {
-            "layerrule = match:namespace ^(hyprseat-(panel|show))$, blur on, ignore_alpha 0.3".to_string()
+            "layerrule = match:namespace ^(hyprseat-panel)$, blur on, ignore_alpha 0.3".to_string()
         });
     }
     for (combo, what, call) in &p.keys {

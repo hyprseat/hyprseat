@@ -14,7 +14,7 @@ Dialog {
     readonly property string output: Nav.dialogArgs.output || ""
     readonly property var o: Model.output(output)
     // the screens that stay: your windows go there
-    readonly property var staying: Service.outputs.filter(x => x.connected && !x.seat && x.enabled && x.name !== output)
+    readonly property var staying: Model.desktopScreens.filter(x => x.name !== output)
     readonly property var spaces: Hyprland.workspaces.values.filter(w => w.monitor && w.monitor.name === output && w.id > 0).map(w => w.name).sort()
     readonly property int windows: Hyprland.toplevels.values.filter(t => t.workspace && t.workspace.monitor && t.workspace.monitor.name === output).length
     property bool wizard: false

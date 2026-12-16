@@ -17,9 +17,9 @@ Page {
     readonly property string focusId: Nav.focus
     readonly property bool admin: Service.admin
 
-    // drives are on their own page
-    readonly property var all: Service.devices.filter(d => !(d.kinds || []).includes("storage"))
-    readonly property var kinds: [["all", T.tr("All kinds")], ["keyboard", T.tr("Keyboards")], ["pointer", T.tr("Mice and touchpads")], ["controller", T.tr("Controllers")], ["audio", T.tr("Audio")], ["webcam", T.tr("Webcams")], ["hub", T.tr("Hubs")]]
+    // drives too (what is plugged where, to give or share); their files are on their own page
+    readonly property var all: Service.devices
+    readonly property var kinds: [["all", T.tr("All kinds")], ["keyboard", T.tr("Keyboards")], ["pointer", T.tr("Mice and touchpads")], ["controller", T.tr("Controllers")], ["audio", T.tr("Audio")], ["webcam", T.tr("Webcams")], ["storage", T.tr("Drives")], ["hub", T.tr("Hubs")]]
 
     function kindOf(d: var): string {
         if (d.hub)
@@ -62,6 +62,8 @@ Page {
             }
             return T.list(ks);
         }
+        if (Model.kind(d) === "storage")
+            return d.seat ? T.tr("a drive: its files on the Drives page") : T.tr("a drive: your desktop opens it");
         if (page.hubOf(d))
             return T.tr("from the hub");
         const k = d.kinds || [];

@@ -28,7 +28,9 @@ Singleton {
 
     readonly property var pages: ["seats", "screens", "devices", "drives", "setups", "people", "system"]
 
-    function open(page: string, arg: string): void {
+    // (arg untyped: a typed string left out arrives as the word "undefined")
+    function open(page: string, arg: var): void {
+        arg = typeof arg === "string" ? arg : "";
         // a new seat's steps are a dialog over the page there is
         if (page === "new-seat") {
             ask("new-seat", { output: arg || "" });

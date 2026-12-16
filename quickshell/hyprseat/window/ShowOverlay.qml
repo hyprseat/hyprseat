@@ -141,11 +141,28 @@ Variants {
                             }
                         }
                     }
-                    NumberAnimation on rest {
+                    // from full again each time Show is pressed, with the five seconds
+                    NumberAnimation {
+                        id: empty
+
+                        target: ring
+                        property: "rest"
                         from: 1
                         to: 0
-                        duration: Math.max(0, 5000 - (Date.now() - Overlay.at))
-                        running: !Theme.still
+                        duration: 5000
+                    }
+                    function start(): void {
+                        ring.rest = 1;
+                        if (!Theme.still)
+                            empty.restart();
+                    }
+                    Component.onCompleted: start()
+                    Connections {
+                        target: Overlay
+
+                        function onAtChanged(): void {
+                            ring.start();
+                        }
                     }
 
                     Txt {

@@ -308,6 +308,18 @@ finestra, una volta sola. Differenze:
   superficie piccola, ridisegnata mentre l'anello si svuota); sui tuoi schermi il velo c'è.
 - Dispositivi: le azioni stanno in una colonna di larghezza fissa nella vista per porta, così i
   proprietari sono allineati.
+- Unità: anche le chiavette della Principale che Hyprseat non monta (le apre il desktop), con
+  Condividi e Sposta; in Dispositivi le unità ci sono anch'esse, con il filtro «Unità» (16/12:
+  una chiavetta collegata non compariva da nessuna parte).
+- Schermi: la Principale tiene almeno uno schermo, contato fra quelli che il suo compositor
+  disegna davvero (non le uscite «accese» di un'altra scheda, come la VKMS dei test); lo schermo del
+  portatile si presta se ce n'è un altro (16/12). Il servizio rifiuta lo stesso, senza contare
+  le uscite headless.
+- Scorciatoie: mentre si preme, i modificatori tenuti compaiono subito («Ctrl Alt …», «Ora il
+  tasto»); un tasto senza modificatori lo dice invece di restare muto.
+- Mostra: premuto di nuovo, l'anello riparte pieno con i cinque secondi; sugli schermi delle
+  postazioni la scheda nuova prende il posto di quella vecchia. Hyprland non sfoca più il layer di
+  Mostra (sfocava l'ombra della scheda in un riquadro spostato in basso).
 - Setup: il pannello «Modifica» offre le postazioni, condivisioni e audio del setup stesso (l'API
   ne tiene o ne toglie, non ne aggiunge); «Salva ciò che gira ora» offre quelli che girano ora.
 - Sistema: le righe «Integrazione con Hyprland» e «Pannello e icona» arrivano con i pezzi a

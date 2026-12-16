@@ -224,6 +224,17 @@ fn keep(all: &BTreeMap<String, Placement>) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", f.display()))
 }
 
+/// A screen the desktop is shown on, for the rule that it keeps one: on, and not a headless
+/// output (one a streaming server or a test adds, which nobody sits in front of).
+fn shows(m: &Monitor) -> bool {
+    !m.disabled && !m.name.starts_with("HEADLESS-")
+}
+
+/// Whether lending `output` would leave the desktop with no screen it is shown on.
+fn last(mons: &[Monitor], output: &str) -> bool {
+    !mons.iter().any(|o| o.name != output && shows(o))
+}
+
 fn valid(output: &str) -> Result<(), String> {
     crate::seat::check_outputs(&[output.to_string()])
 }
@@ -238,7 +249,7 @@ pub fn lend(output: &str) -> Result<(), String> {
         .find(|m| m.name == output)
         .ok_or_else(|| format!("your desktop has no {output}"))?;
     if !m.disabled {
-        if !mons.iter().any(|o| o.name != output && !o.disabled) {
+        if last(&mons, output) {
             return Err(format!(
                 "{output} is the only screen of your desktop: it stays"
             ));
@@ -264,7 +275,7 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
         return Ok(());
     };
     if !m.disabled {
-        if !mons.iter().any(|o| o.name != output && !o.disabled) {
+        if last(&mons, output) {
             return Err(format!(
                 "{output} is the only screen of this session: it stays"
             ));
@@ -433,6 +444,17 @@ mod tests {
 
     fn mon(json: &str) -> Monitor {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn the_desktop_keeps_a_screen() {
+        let laptop = mon(r#"{"name":"eDP-1","disabled":false}"#);
+        let tv = mon(r#"{"name":"HDMI-A-1","disabled":false}"#);
+        let headless = mon(r#"{"name":"HEADLESS-2","disabled":false}"#);
+        let off = mon(r#"{"name":"DP-1","disabled":true}"#);
+        assert!(last(std::slice::from_ref(&laptop), "eDP-1"));
+        assert!(last(&[laptop.clone(), headless, off], "eDP-1"));
+        assert!(!last(&[laptop, tv], "eDP-1"));
     }
 
     #[test]

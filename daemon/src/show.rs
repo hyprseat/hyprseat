@@ -2,12 +2,15 @@
 //! of it starts and ends) in the seat's own session, as the
 //! user its compositor runs as, on the compositor's Wayland socket.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The Wayland session of a seat's compositor.
@@ -198,7 +201,7 @@ pub fn card(
         }
     }
     args.extend(["--seconds".into(), seconds.to_string()]);
-    spawn(overlay, s, &args, outputs, seconds)
+    spawn(overlay, s, &args, outputs, seconds, true)
 }
 
 /// The seat's screen while its compositor comes and goes (`phase`: start, login or stop), for
@@ -228,18 +231,33 @@ pub fn splash(
         args.extend(["--footer".into(), look.footer.clone()]);
     }
     args.extend(["--seconds".into(), "20".into()]);
-    spawn(overlay, s, &args, outputs, 20)
+    spawn(overlay, s, &args, outputs, 20, false)
 }
 
 /// Runs `overlay` in `s` with `args` on `outputs`, and reaps it (killed if it outlives `seconds`
 /// by much).
+/// The cards on show, by screen: one that comes takes the place of the one there (Show pressed
+/// again starts its five seconds over, not a second card over the first).
+static CARDS: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
+
 fn spawn(
     overlay: &Path,
     s: &Session,
     args: &[String],
     outputs: &[String],
     seconds: u32,
+    card: bool,
 ) -> io::Result<()> {
+    let gone = Arc::new(AtomicBool::new(false));
+    if card {
+        let mut cards = CARDS.lock().unwrap();
+        let cards = cards.get_or_insert_with(HashMap::new);
+        for o in outputs {
+            if let Some(old) = cards.insert(o.clone(), gone.clone()) {
+                old.store(true, Ordering::SeqCst);
+            }
+        }
+    }
     let mut c = Command::new(overlay);
     c.args(args);
     for o in outputs {
@@ -271,12 +289,12 @@ fn spawn(
                     return;
                 }
                 Ok(Some(_)) | Err(_) => return,
-                Ok(None) if start.elapsed() > limit => {
+                Ok(None) if start.elapsed() > limit || gone.load(Ordering::SeqCst) => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return;
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+                Ok(None) => std::thread::sleep(Duration::from_millis(40)),
             }
         }
     });

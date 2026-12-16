@@ -41,6 +41,9 @@ Page {
         return Model.seatOfUser(user);
     }
 
+    // plugged in and not mounted by Hyprseat: the main seat's own, which its desktop opens
+    readonly property var desk: Service.devices.filter(d => d.present && Model.kind(d) === "storage" && !Service.media.some(m => m.device === d.id))
+
     title: T.tr("Drives")
     summary: T.tr("Sticks and disks plugged into the seats. They come off when nobody keeps them open.")
 
@@ -317,10 +320,87 @@ Page {
         }
     }
 
+    // the main seat's: its desktop opens them (Hyprseat does not mount them); an admin may give
+    // one to a seat or share it
+    Repeater {
+        model: page.desk
+
+        delegate: Card {
+            id: deskCard
+
+            required property var modelData
+            readonly property var d: modelData
+
+            Layout.fillWidth: true
+            radius: Theme.px(24)
+            implicitHeight: deskRow.implicitHeight + Theme.px(36)
+
+            RowLayout {
+                id: deskRow
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: Theme.px(18)
+                spacing: Theme.px(14)
+
+                IconBox {
+                    box: 52
+                    iconSize: 24
+                    radius: Theme.px(16)
+                    name: "usb"
+                    color: Theme.c2
+                    fg: Theme.onv
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.px(2)
+                    Txt {
+                        Layout.fillWidth: true
+                        style: "t2"
+                        text: Model.name(deskCard.d)
+                    }
+                    Txt {
+                        Layout.fillWidth: true
+                        style: "sub"
+                        wrapMode: Text.Wrap
+                        text: deskCard.d.seat ? T.f("{port} · for {seat}, when it starts", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : T.f("{port} · on the main seat: your desktop opens it, as any stick", { port: Model.port(deskCard.d) })
+                    }
+                }
+                Btn {
+                    visible: page.admin && !deskCard.d.seat
+                    kind: "out"
+                    size: "sm"
+                    icon: "share"
+                    text: T.tr("Share…")
+                    onClicked: Nav.ask("share", { device: deskCard.d.id })
+                }
+                Btn {
+                    id: deskMove
+
+                    visible: page.admin
+                    kind: "tonal"
+                    size: "sm"
+                    text: T.tr("Move")
+                    onClicked: {
+                        deskMenu.parent = deskMove;
+                        deskMenu.x = deskMove.width - deskMenu.width;
+                        deskMenu.y = deskMove.height + Theme.px(6);
+                        deskMenu.show(deskCard.d);
+                    }
+                }
+            }
+        }
+    }
+
+    SeatMenu {
+        id: deskMenu
+    }
+
     // nothing plugged in
     Card {
         Layout.fillWidth: true
-        visible: Service.media.length === 0
+        visible: Service.media.length === 0 && page.desk.length === 0
         radius: Theme.px(24)
         implicitHeight: Theme.px(180)
 

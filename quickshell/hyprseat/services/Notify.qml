@@ -12,14 +12,15 @@ Singleton {
     property var snacks: []
     property int _next: 1
 
-    function show(text: string, action: string, act: var): void {
-        root._add({ text: text, action: action || "", act: act || null, error: false });
+    // (action and act untyped: a typed string left out arrives as the word "undefined")
+    function show(text: string, action: var, act: var): void {
+        root._add({ text: text, action: typeof action === "string" ? action : "", act: act || null, error: false });
     }
 
-    function error(text: string, action: string, act: var): void {
+    function error(text: string, action: var, act: var): void {
         if (!text)
             return;
-        root._add({ text: text, action: action || "", act: act || null, error: true });
+        root._add({ text: text, action: typeof action === "string" ? action : "", act: act || null, error: true });
     }
 
     function dismiss(id: int): void {

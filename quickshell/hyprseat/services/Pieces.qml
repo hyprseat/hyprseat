@@ -17,6 +17,7 @@ Singleton {
     property bool lua: true
     property bool known: false
     property bool _stillMade: false
+    property var _made: ({})
     // the binds Hyprland has now (`hyprctl binds -j`), to say whether a combination is free
     property var binds: []
     // the unit that starts the icon and the panel at sign-in: enabled or not (null: no unit)
@@ -67,7 +68,7 @@ Singleton {
         if (id === "window")
             out.push(root.lua ? "hl.window_rule({ match = { class = \"^org.quickshell$\", title = \"^Hyprseat$\" }, float = true, center = true })" : "windowrule = match:class ^(org.quickshell)$, match:title ^(Hyprseat)$, float on, center on");
         else if (id === "blur")
-            out.push(root.lua ? "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, blur = true, ignore_alpha = 0.3 })" : "layerrule = match:namespace ^(hyprseat-(panel|show))$, blur on, ignore_alpha 0.3");
+            out.push(root.lua ? "hl.layer_rule({ match = { namespace = \"^hyprseat-panel$\" }, blur = true, ignore_alpha = 0.3 })" : "layerrule = match:namespace ^(hyprseat-panel)$, blur on, ignore_alpha 0.3");
         else if (id === "still")
             out.push(root.lua ? root.stillRule : "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on, xray on");
         else if (id === "keys")
@@ -87,8 +88,11 @@ Singleton {
                     s += " table.insert(HYPRSEAT.keys, hl.bind(\"" + root.luaCombo(k.combo) + "\", hl.dsp.exec_cmd(\"" + root.ipc + " " + k.call + "\"), { description = \"" + k.what + "\" }));";
             return s;
         }
-        const make = id === "window" ? "hl.window_rule({ match = { class = \"^org.quickshell$\", title = \"^Hyprseat$\" }, float = true, center = true })" : "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, blur = true, ignore_alpha = 0.3 })";
-        return "HYPRSEAT = HYPRSEAT or {}; if HYPRSEAT." + id + " then HYPRSEAT." + id + ":set_enabled(" + on + ") elseif " + on + " then HYPRSEAT." + id + " = " + make + " end";
+        const make = id === "window" ? "hl.window_rule({ match = { class = \"^org.quickshell$\", title = \"^Hyprseat$\" }, float = true, center = true })" : "hl.layer_rule({ match = { namespace = \"^hyprseat-panel$\" }, blur = true, ignore_alpha = 0.3 })";
+        // made again once each start: one left by an older Hyprseat may say something else
+        const again = root._made[id] ? "" : "if HYPRSEAT." + id + " then HYPRSEAT." + id + ":set_enabled(false) end; HYPRSEAT." + id + " = nil; ";
+        root._made[id] = true;
+        return "HYPRSEAT = HYPRSEAT or {}; " + again + "if HYPRSEAT." + id + " then HYPRSEAT." + id + ":set_enabled(" + on + ") elseif " + on + " then HYPRSEAT." + id + " = " + make + " end";
     }
 
     // puts each piece as the preferences say

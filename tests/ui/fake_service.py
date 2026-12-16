@@ -70,6 +70,8 @@ S = {
         dev("2-2", "Logitech Unifying", ["port", "keyboard"], seat="bimbi", present=False),
         dev("3-5:1058:25a2", "WD Elements", ["storage"], shared=["seat0", "studio:ro"]),
         dev("3-6:0951:1666", "Kingston DataTraveler", ["storage"]),
+        # on the main seat, not mounted by Hyprseat: the desktop opens it
+        dev("3-7:090c:1000", "Samsung Flash Drive", ["storage"]),
         dev("4-1:1a2c:4c5e", "USB Keyboard", ["keyboard"]),
         dev("4-2:093a:2510", "Optical Mouse", ["pointer"]),
     ],

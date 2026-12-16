@@ -109,6 +109,19 @@ Singleton {
     }
 
     // laptop, projector, tv or monitor: the connector, then the size its EDID gives
+    // the screens your desktop shows now: on, nobody's, and drawn by your own compositor (a GPU
+    // it does not drive, a test's virtual card, has outputs "on" that are not yours). Without any
+    // in common (another compositor's names) the ones on and nobody's.
+    readonly property var desktopScreens: {
+        const on = Service.outputs.filter(o => o.connected && !o.seat && o.enabled);
+        const drawn = on.filter(o => Quickshell.screens.some(s => s.name === o.name));
+        return drawn.length ? drawn : on;
+    }
+    // the main seat keeps at least one screen: this is its last
+    function lastScreen(o: var): bool {
+        return !!o && root.desktopScreens.length <= 1 && root.desktopScreens.some(x => x.name === o.name);
+    }
+
     function outputKind(o: var): string {
         if (!o)
             return "monitor";

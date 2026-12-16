@@ -295,6 +295,8 @@ Page {
                                 text: {
                                     if (detail.s)
                                         return detail.off ? T.tr("Off: the seat stays on and finds it on again") : T.f("{who} is using it", { who: detail.s.user || T.tr("The login screen") });
+                                    if (detail.o && detail.o.enabled && Model.lastScreen(detail.o))
+                                        return T.tr("Your only screen: the Main seat keeps at least one");
                                     return detail.o && detail.o.enabled ? T.tr("Lend it and a seat can use it") : T.tr("Lent by your desktop: a seat can take it");
                                 }
                             }
@@ -304,6 +306,7 @@ Page {
                             kind: "tonal"
                             size: "sm"
                             text: detail.o && detail.o.enabled ? T.tr("Lend…") : T.tr("Take back")
+                            enabled: !(detail.o && detail.o.enabled && Model.lastScreen(detail.o))
                             onClicked: detail.o.enabled ? Nav.ask("lend", { output: detail.o.name }) : Actions.reclaim(detail.o.name)
                         }
                         Btn {

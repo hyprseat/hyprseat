@@ -38,7 +38,7 @@ Rectangle {
     readonly property var picked: outs.map(n => Model.output(n)).filter(o => o)
     readonly property var lent: picked.filter(o => mine(o))
     // your desktop's screens that stay with it
-    readonly property var staying: Service.outputs.filter(o => o.connected && !o.seat && o.enabled && !outs.includes(o.name))
+    readonly property var staying: Model.desktopScreens.filter(o => !outs.includes(o.name))
     readonly property var users: (Service.policy.users || []).filter(u => u !== Service.policy.greeter)
     readonly property var taken: Model.seats.filter(s => s.seat).map(s => s.seat)
     readonly property var usedColours: [1].concat(Model.seats.filter(s => s.seat).map(s => s.colour))
@@ -82,14 +82,12 @@ Rectangle {
     function free(o: var): bool {
         return !!o && !o.seat && !o.enabled;
     }
-    // what a screen cannot be chosen for, if anything: another seat's, the laptop's own, the last
-    // screen of your desktop
+    // what a screen cannot be chosen for, if anything: another seat's, the last screen of your
+    // desktop (the Main seat keeps at least one; the laptop's own too, with another plugged in)
     function locked(o: var): string {
         if (o.seat)
             return o.seat;
-        if (Model.outputKind(o) === "laptop")
-            return T.tr("Stays with the Main seat");
-        if (o.enabled && !outs.includes(o.name) && staying.length <= 1)
+        if (Model.desktopScreens.some(x => x.name === o.name) && !outs.includes(o.name) && staying.length <= 1)
             return T.tr("Your only screen");
         return "";
     }
@@ -474,13 +472,13 @@ Rectangle {
                                     readonly property var o: modelData
                                     readonly property var sz: root.tileSize(o)
                                     readonly property var s: o.seat ? Model.seat(o.seat) : null
-                                    // drawn as held: another seat's, or the laptop's own (the Main seat's for good)
-                                    readonly property bool held: !!s || Model.outputKind(o) === "laptop"
+                                    // drawn as held: another seat's, or the last of your desktop
+                                    readonly property bool held: !!s || lock !== ""
                                     readonly property string lock: root.locked(o)
                                     readonly property bool on: root.outs.includes(o.name)
                                     readonly property bool open: root.free(o) || (root.mine(o) && !lock)
                                     readonly property color k: s ? Theme.seat(s.colour) : Theme.seat(1)
-                                    readonly property string whoText: o.seat ? o.seat : Model.outputKind(o) === "laptop" ? T.tr("Stays with the Main seat") : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
+                                    readonly property string whoText: o.seat ? o.seat : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
 
                                     width: sz[0] + Theme.px(10)
                                     height: tiles.tallest + Theme.px(52)
