@@ -28,6 +28,11 @@ ShellRoot {
         Panel {}
     }
 
+    LazyLoader {
+        active: Nav.bye
+        Bye {}
+    }
+
     ShowOverlay {}
 
     // qs -c hyprseat ipc call hyprseat <function> [args]
@@ -52,6 +57,10 @@ ShellRoot {
         // the main seat's name over its screens, five seconds
         function flash(): void {
             Overlay.flash();
+        }
+        // "Bye, …" on the screens as at Sign out, without signing out: shows it, or hides it
+        function bye(): void {
+            Nav.bye = !Nav.bye;
         }
         // the panel by the bar: opens it, or closes it if open
         function panel(): void {

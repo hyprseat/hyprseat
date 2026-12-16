@@ -53,6 +53,10 @@ pub struct Settings {
     /// Notices at the seats (a stick that can be unplugged, a seat about to stop).
     #[serde(default = "yes")]
     pub notices: bool,
+    /// The hue (OKLCh degrees, 0..360) of the palette the main desktop shows, which the seats'
+    /// colours turn from: the same colours on every screen. None: Hyprseat's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue: Option<u16>,
 }
 
 fn yes() -> bool {
@@ -64,6 +68,7 @@ impl Default for Settings {
         Settings {
             transition: true,
             notices: true,
+            hue: None,
         }
     }
 }

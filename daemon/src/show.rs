@@ -1,4 +1,5 @@
-//! Showing a seat's name on its screens: `hyprseat-overlay` in the seat's own session, as the
+//! A seat's screens show it: `hyprseat-overlay` (its card on `show`, its splash while a compositor
+//! of it starts and ends) in the seat's own session, as the
 //! user its compositor runs as, on the compositor's Wayland socket.
 
 use std::fs;
@@ -115,8 +116,6 @@ pub fn session_of(proc_: &Path, user_runtime: &Path, helper: u32) -> Option<Sess
     })
 }
 
-/// Runs `overlay` in `s` showing `title` on `outputs` for `seconds`, and reaps it (killed if it
-/// outlives them by much).
 /// Starts the seat panel (`app --panel --background`) in the session `s`, detached: it ends with
 /// the session's compositor. Next to `app` come the tools it runs (hyprctl).
 pub fn start_panel(app: &Path, s: &Session) -> io::Result<()> {
@@ -162,18 +161,87 @@ pub fn start_panel(app: &Path, s: &Session) -> io::Result<()> {
     Ok(())
 }
 
-pub fn spawn(
+/// What a seat's screens show of it: its number and colour, and the name of its screen; None
+/// with the transition setting off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Splash {
+    pub number: u32,
+    /// "#rrggbb"
+    pub colour: String,
+    pub footer: String,
+}
+
+/// The seat's card (`show`): its name, number and colour on `outputs` for `seconds`.
+pub fn card(
     overlay: &Path,
     s: &Session,
-    title: &str,
+    seat: &str,
+    look: Option<&Splash>,
+    outputs: &[String],
+    seconds: u32,
+) -> io::Result<()> {
+    let mut args = vec!["--title".to_string(), seat.to_string()];
+    if let Some(l) = look {
+        args.extend([
+            "--number".into(),
+            l.number.to_string(),
+            "--colour".into(),
+            l.colour.clone(),
+        ]);
+        if let Some(o) = outputs.first() {
+            let detail = if l.footer.is_empty() || l.footer == *o {
+                o.clone()
+            } else {
+                format!("{} • {o}", l.footer)
+            };
+            args.extend(["--detail".into(), detail]);
+        }
+    }
+    args.extend(["--seconds".into(), seconds.to_string()]);
+    spawn(overlay, s, &args, outputs, seconds)
+}
+
+/// The seat's screen while its compositor comes and goes (`phase`: start, login or stop), for
+/// `user` if anyone; it ends by itself (see `hyprseat-overlay`).
+pub fn splash(
+    overlay: &Path,
+    s: &Session,
+    phase: &str,
+    seat: &str,
+    user: Option<&str>,
+    look: &Splash,
+    outputs: &[String],
+) -> io::Result<()> {
+    let mut args: Vec<String> = ["--splash", phase, "--title", seat, "--number"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    args.extend([
+        look.number.to_string(),
+        "--colour".into(),
+        look.colour.clone(),
+    ]);
+    if let Some(u) = user {
+        args.extend(["--user".into(), u.to_string()]);
+    }
+    if !look.footer.is_empty() {
+        args.extend(["--footer".into(), look.footer.clone()]);
+    }
+    args.extend(["--seconds".into(), "20".into()]);
+    spawn(overlay, s, &args, outputs, 20)
+}
+
+/// Runs `overlay` in `s` with `args` on `outputs`, and reaps it (killed if it outlives `seconds`
+/// by much).
+fn spawn(
+    overlay: &Path,
+    s: &Session,
+    args: &[String],
     outputs: &[String],
     seconds: u32,
 ) -> io::Result<()> {
     let mut c = Command::new(overlay);
-    c.arg("--title")
-        .arg(title)
-        .arg("--seconds")
-        .arg(seconds.to_string());
+    c.args(args);
     for o in outputs {
         c.arg("--output").arg(o);
     }
@@ -181,6 +249,7 @@ pub fn spawn(
         .env("PATH", "/usr/bin")
         .env("XDG_RUNTIME_DIR", &s.runtime)
         .env("WAYLAND_DISPLAY", &s.display)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", &s.instance)
         .uid(s.uid)
         .gid(s.gid)
         .current_dir("/")
@@ -214,10 +283,57 @@ pub fn spawn(
     Ok(())
 }
 
+/// The hue (OKLCh, degrees) of Hyprseat's own primary: the seats' colours turn from it when no
+/// admin's desktop has said which palette it shows.
+pub const DEFAULT_HUE: f64 = 242.08;
+
+/// Seat colour `colour` (1..=16) of the palette turned from `hue`, as the interface draws it on a
+/// dark background ("#rrggbb"): the same lightness and chroma for all, the hue turned by the
+/// golden angle.
+pub fn seat_colour(hue: f64, colour: u32) -> String {
+    let h = (hue + (colour.clamp(1, 16) - 1) as f64 * 137.508).rem_euclid(360.0);
+    let (l, c) = (0.82f64, 0.1f64);
+    let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+    let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let s_ = (l - 0.0894841775 * a - 1.291485548 * b).powi(3);
+    let rgb = [
+        4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+        -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+        -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
+    ];
+    let gam = |x: f64| {
+        let x = x.clamp(0.0, 1.0);
+        let v = if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        };
+        (v * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", gam(rgb[0]), gam(rgb[1]), gam(rgb[2]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn seat_colours_as_the_interface() {
+        // colour.js seats("#86cbff", true), Hyprseat's own palette
+        let js = ["#88ccff", "#feaaaa", "#8cd8aa", "#c8b8ff"];
+        for (i, c) in js.iter().enumerate() {
+            let ours = seat_colour(DEFAULT_HUE, i as u32 + 1);
+            let near = (1..7).step_by(2).all(|k| {
+                let a = u8::from_str_radix(&ours[k..k + 2], 16).unwrap() as i32;
+                let b = u8::from_str_radix(&c[k..k + 2], 16).unwrap() as i32;
+                (a - b).abs() <= 1
+            });
+            assert!(near, "seat {}: {ours} and {c}", i + 1);
+        }
+        assert_eq!(seat_colour(0.0, 17), seat_colour(0.0, 16));
+    }
 
     #[test]
     fn stat_and_lock() {

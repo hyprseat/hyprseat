@@ -221,7 +221,7 @@ for whatever is plugged in there.
 |---|---|
 | `daemon/` | `hyprseatd`, the `hyprseat` CLI, `hyprseat-session` (PAM), the API |
 | `agent/` | the lease agent that runs in your session |
-| `overlay/` | `hyprseat-overlay`: a seat's name on its screens |
+| `overlay/` | `hyprseat-overlay`: a seat's card on its screens, and its screen while it starts and ends |
 | `gui/` | `hyprseat-app`, the app (GTK4, libadwaita) |
 | `patches/` | Hyprland and Aquamarine patch series |
 | `packaging/` | services, launcher entries, icon, man pages, completions, the audio broker's configuration, system accounts |

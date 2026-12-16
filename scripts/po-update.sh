@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the app's words (tr, trf!, trn, n_ in gui/src; T.tr, T.f, T.n in the Quickshell interface,
+# Collects the app's words (tr, trf!, trn, n_ in gui/src; tr in overlay/src, the splash's; T.tr, T.f, T.n in the Quickshell interface,
 # quickshell/hyprseat) into gui/po/hyprseat.pot and merges them
 # into each gui/po/<lang>.po: new ones come untranslated, gone ones become obsolete (#~).
 # Also the service's messages (hyprseatd's, in daemon/src: what the app shows when it refuses or
@@ -16,8 +16,8 @@ from pathlib import Path
 LIT = r'"((?:[^"\\]|\\.)*)"'
 pat = re.compile(r'\b(?:tr|n_)\(\s*' + LIT + r'|\btrf!\(\s*' + LIT + r'|\btrn\(\s*' + LIT + r'\s*,\s*' + LIT)
 seen, out = {}, []
-for f in sorted(Path('gui/src').rglob('*.rs')):
-    if f.name == 'i18n.rs':
+for f in sorted(list(Path('gui/src').rglob('*.rs')) + list(Path('overlay/src').rglob('*.rs'))):
+    if f.name in ('i18n.rs', 'words.rs'):
         continue
     text = f.read_text()
     for m in pat.finditer(text):
@@ -75,7 +75,7 @@ def literals(text):
         else:
             i += 1
 NOT_SHOWN = re.compile(r'(\blog\(|eprintln!\(|println!\(|write!\(|writeln!\(|\.arg\(|\.args\(|\.env\(|Command::new\(|assert)\s*(format!\(\s*)?$')
-TECHNICAL = re.compile(r"""ENV\{\{|ATTRS|^Secret\(|^bad (magic|agent magic|UTF-16|confdir|service name|environment|node path|socket path|request)|^expected |^unexpected |^malformed |^strings serialize|^string of|^short send|^poll:|^udevadm|^setfacl|^pam_start|^hyprctl|^hyprlock:|^greeter (socket|config)|^compositor log|descriptors|^unknown (message|requester)|^message too large|^unsupported version|user namespace|^no agent channel|^watching the|^starting the session helper|^a compositor to give input|^the agent$|^not used$|^line \{\}|^\{p\}: |^\{\}: (port outside|no device nodes|still assigned|must be root|not a regular)|^\{what\}: |^no reply|^no \{\} yet|^bridge of|^\{output\} \(Hyprseat\)|^\{\} \(|^\{name\} \(|^ \(|^follows its monitor$|^just mounted$|^with a login screen$|^SDDM's own$|^its (owner|outputs)|^the greeter command|^\{c\} did not|^stop requested$|^A secondary seat cannot|^, now |^ transition |^ notices |^signed out$|^time is up$|^starts \{s""")
+TECHNICAL = re.compile(r"""ENV\{\{|ATTRS|^Secret\(|^bad (magic|agent magic|UTF-16|confdir|service name|environment|node path|socket path|request)|^expected |^unexpected |^malformed |^strings serialize|^string of|^short send|^poll:|^udevadm|^setfacl|^pam_start|^hyprctl|^hyprlock:|^greeter (socket|config)|^compositor log|descriptors|^unknown (message|requester)|^message too large|^unsupported version|user namespace|^no agent channel|^watching the|^starting the session helper|^a compositor to give input|^the agent$|^not used$|^line \{\}|^\{p\}: |^\{\}: (port outside|no device nodes|still assigned|must be root|not a regular)|^\{what\}: |^no reply|^no \{\} yet|^bridge of|^\{output\} \(Hyprseat\)|^\{\} \(|^\{name\} \(|^ \(|^follows its monitor$|^just mounted$|^with a login screen$|^SDDM's own$|^its (owner|outputs)|^the greeter command|^\{c\} did not|^stop requested$|^A secondary seat cannot|^, now |^ transition |^ notices |^ hue |^signed out$|^time is up$|^starts \{s""")
 service, where = [], {}
 for f in sorted(Path('daemon/src').glob('*.rs')):
     text = f.read_text()

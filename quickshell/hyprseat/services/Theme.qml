@@ -142,7 +142,24 @@ Singleton {
     readonly property color inversePrimary: C.tone(C.toLch(roles.p).h, 36, roles.dark ? 40 : 80)
 
     // the seats' colours: same lightness and chroma, the hue turned by the golden angle
-    readonly property var seatColours: C.seats(roles.p, roles.dark)
+    // the seats' colours turn from the main desktop's palette, the same on every screen: an admin
+    // there says which (`settings.hue`), everyone else takes it
+    readonly property int hue: Math.round(C.oklch(roles.p).h) % 360
+    readonly property bool hueSays: Service.admin && Service.onMain
+    readonly property var seatColours: C.seats(roles.p, roles.dark, hueSays || Service.settings.hue === undefined ? null : Service.settings.hue)
+    onHueChanged: tellHue()
+    onHueSaysChanged: tellHue()
+    function tellHue(): void {
+        if (root.hueSays && Service.up && Service.settings.hue !== root.hue)
+            Service.act("settings", { hue: root.hue });
+    }
+    Connections {
+        target: Service
+
+        function onSettingsChanged(): void {
+            root.tellHue();
+        }
+    }
     function seat(n: int): color {
         return seatColours[Math.max(0, Math.min(15, (n || 1) - 1))];
     }

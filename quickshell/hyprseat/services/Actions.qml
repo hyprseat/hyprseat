@@ -20,6 +20,25 @@ Singleton {
     }
 
     // the seat's name on its screens for five seconds; the main seat's on ours
+    // Signs out of this desktop; at a seat, with the transition on, after "Bye, giulia" on its
+    // screens for a moment
+    function signOut(): void {
+        Nav.panelOpen = false;
+        if (Service.onMain || Service.settings.transition === false) {
+            Service.act("sign-out");
+            return;
+        }
+        Nav.bye = true;
+        byeTimer.restart();
+    }
+    property Timer byeTimer: Timer {
+        interval: 1300
+        onTriggered: Service.act("sign-out", null, null, m => {
+            Nav.bye = false;
+            Notify.error(m);
+        })
+    }
+
     function show(seat: var): void {
         if (!seat || !seat.seat) {
             Overlay.flash();

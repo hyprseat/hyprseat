@@ -1262,6 +1262,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 Op::Settings {
                     transition,
                     notices,
+                    hue: None,
                 },
             )?
             .settings

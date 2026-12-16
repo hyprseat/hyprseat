@@ -149,9 +149,10 @@ function fromOklch(L, C, h) {
 }
 
 // Sixteen seat colours: the same lightness and chroma, the hue turned by the golden angle from the
-// primary's. Seat 1 (the computer's own desktop) is the primary's hue itself.
-function seats(primary, dark) {
-    const h0 = oklch(primary).h;
+// primary's (or `hue`, the main desktop's, so that every screen has the same ones). Seat 1 (the
+// computer's own desktop) is that hue itself.
+function seats(primary, dark, hue) {
+    const h0 = hue === undefined || hue === null ? oklch(primary).h : hue;
     const out = [];
     for (let i = 0; i < 16; i++)
         out.push(fromOklch(dark ? 0.82 : 0.5, dark ? 0.1 : 0.13, (h0 + i * 137.508) % 360));

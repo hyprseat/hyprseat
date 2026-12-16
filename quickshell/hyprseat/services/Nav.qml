@@ -9,6 +9,8 @@ Singleton {
 
     property bool windowOpen: false
     property bool panelOpen: false
+    // "Bye, giulia" on the seat's screens, while it signs out
+    property bool bye: false
     // seats, seat, screens, devices, drives, setups, people, system, settings, welcome
     property string page: "seats"
     // the seat the seat page shows ("" is the computer's own, the main seat)

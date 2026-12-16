@@ -273,6 +273,7 @@ impl Daemon {
                 }
                 d.setups_on_outputs();
                 d.sync_panels();
+                d.sync_splash();
                 drop(d);
                 thread::sleep(Duration::from_secs(2));
             }
@@ -860,7 +861,8 @@ impl Daemon {
             Op::Settings {
                 transition,
                 notices,
-            } => self.settings(peer, transition, notices),
+                hue,
+            } => self.settings(peer, transition, notices, hue),
             Op::SeatColour { seat, colour } => self.seat_colour(peer, &seat, colour),
             Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
                 Ok(()) => Response::ok(),
@@ -1422,12 +1424,125 @@ impl Daemon {
                 format!("{seat}'s compositor was not found"),
             )
         })?;
-        show::spawn(&self.cfg.overlay, &s, &seat, &[output.to_string()], seconds).map_err(|e| {
+        let look = live.splash.lock().unwrap().clone();
+        show::card(
+            &self.cfg.overlay,
+            &s,
+            &seat,
+            look.as_ref(),
+            &[output.to_string()],
+            seconds,
+        )
+        .map_err(|e| {
             (
                 ErrorKind::Failed,
                 format!("{}: {e}", self.cfg.overlay.display()),
             )
         })
+    }
+
+    /// What `seat`'s screens show of it (its number and colour; `footer`, its screen's name):
+    /// None with the transition setting off, or when it has no number (15 run already).
+    fn look(&self, seat: &str, footer: String) -> Option<show::Splash> {
+        let running: Vec<String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-").to_string())
+            .collect();
+        let (look, settings) = self.remember(|m| {
+            let had = m.seats.contains_key(seat);
+            let l = m.look_of(seat, |s| running.iter().any(|r| r == s));
+            ((l, m.settings.clone()), !had && l.is_some())
+        });
+        let l = look.filter(|_| settings.transition)?;
+        let hue = settings.hue.map_or(show::DEFAULT_HUE, f64::from);
+        Some(show::Splash {
+            number: l.number,
+            colour: show::seat_colour(hue, l.colour),
+            footer,
+        })
+    }
+
+    /// The name of a screen, as its splash says it: its model, else its connector.
+    fn screen_name(&self, outputs: &[String]) -> String {
+        let Some(first) = outputs.first() else {
+            return String::new();
+        };
+        outputs::list(&self.cfg.host)
+            .into_iter()
+            .find(|c| &c.name == first)
+            .and_then(|c| c.monitor)
+            .map(|m| m.model)
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| first.clone())
+    }
+
+    /// Keeps each running seat's splash as its number, colour and the settings are now.
+    fn sync_splash(&self) {
+        let lives: Vec<(String, Arc<seat::Live>, Vec<String>)> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|e| match &e.state {
+                State::Running { live, .. } => Some((
+                    e.spec.name.trim_start_matches("seat-hyprseat-").to_string(),
+                    Arc::clone(live),
+                    e.spec.outputs.clone(),
+                )),
+                State::Starting => None,
+            })
+            .collect();
+        for (seat, live, outputs) in lives {
+            let footer = live
+                .splash
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|l| l.footer.clone());
+            let footer = footer.unwrap_or_else(|| self.screen_name(&outputs));
+            let now = self.look(&seat, footer);
+            let mut held = live.splash.lock().unwrap();
+            if *held != now {
+                *held = now;
+            }
+        }
+    }
+
+    /// Before a seat stops: "Bye, giulia" on its screens, for a moment.
+    fn bye(&self, seat: &str, live: &seat::Live, outputs: &[String]) {
+        let Some(look) = live.splash.lock().unwrap().clone() else {
+            return;
+        };
+        if !live.leased.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(s) = show::session_of(
+            Path::new("/proc"),
+            Path::new("/run/user"),
+            live.pid.load(Ordering::SeqCst),
+        ) else {
+            return;
+        };
+        let user = if live.greeter.load(Ordering::SeqCst) {
+            None
+        } else {
+            live.user.lock().unwrap().clone()
+        };
+        match show::splash(
+            &self.cfg.overlay,
+            &s,
+            "stop",
+            seat,
+            user.as_deref(),
+            &look,
+            outputs,
+        ) {
+            Ok(()) => thread::sleep(Duration::from_millis(1500)),
+            Err(e) => log(format!("{seat}: splash: {e}")),
+        }
     }
 
     /// Starts the seat panel in the desktop of whoever signed in at a seat, once per desktop (it
@@ -1706,8 +1821,12 @@ impl Daemon {
         peer: unix::Peer,
         transition: Option<bool>,
         notices: Option<bool>,
+        hue: Option<u16>,
     ) -> Response {
-        if transition.is_some() || notices.is_some() {
+        if hue.is_some_and(|h| h >= 360) {
+            return Response::err(ErrorKind::Refused, "hue: 0 to 359");
+        }
+        if transition.is_some() || notices.is_some() || hue.is_some() {
             if peer.uid != 0 {
                 if let Err(m) = self.is_admin(peer) {
                     return Response::err(ErrorKind::Refused, m);
@@ -1720,6 +1839,7 @@ impl Daemon {
                     .map(|v| format!(" transition {v}"))
                     .unwrap_or_default(),
                 notices.map(|v| format!(" notices {v}")).unwrap_or_default()
+                    + &hue.map(|v| format!(" hue {v}")).unwrap_or_default()
             ));
         }
         let now = self.remember(|m| {
@@ -1729,6 +1849,9 @@ impl Daemon {
             }
             if let Some(v) = notices {
                 m.settings.notices = v;
+            }
+            if hue.is_some() {
+                m.settings.hue = hue;
             }
             let changed = m.settings != before;
             (m.settings.clone(), changed)
@@ -2516,7 +2639,8 @@ impl Daemon {
         } else {
             None
         };
-        let mut seat = match Seat::start(&self.cfg, spec, agent, greeter) {
+        let look = self.look(name, self.screen_name(outputs));
+        let mut seat = match Seat::start(&self.cfg, spec, agent, greeter, look) {
             Ok(s) => s,
             Err(e) => {
                 log(format!("{id}: {e}"));
@@ -3106,10 +3230,21 @@ impl Daemon {
                 return Response::err(ErrorKind::Refused, format!("seat {name} is still starting"))
             }
             Some(Entry {
-                state: State::Running { stop, .. },
-                ..
+                state: State::Running { live, .. },
+                spec,
             }) => {
-                let _ = write_byte(stop);
+                // first the seat says goodbye, then it ends
+                let (live, outputs) = (Arc::clone(live), spec.outputs.clone());
+                drop(seats);
+                self.bye(name, &live, &outputs);
+                seats = self.seats.lock().unwrap();
+                if let Some(Entry {
+                    state: State::Running { stop, .. },
+                    ..
+                }) = seats.get(&id)
+                {
+                    let _ = write_byte(stop);
+                }
             }
         }
         while seats.contains_key(&id) {

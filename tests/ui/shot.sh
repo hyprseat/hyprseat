@@ -11,6 +11,7 @@
 #   hypr dispatch ...         # hyprctl in that Hyprland
 #   keys -k Tab -k space      # wtype into that Hyprland (a virtual keyboard of its own)
 #   down / up                 # the stand-in service stops answering, and comes back
+#   run hyprseat-overlay ...  # a program in that Hyprland's session
 #   hlog virtual|permission   # the lines of Hyprland's log that match
 #   END
 # SHOT_SIZE (1600x1000), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
@@ -101,6 +102,11 @@ while read -r cmd rest; do
         qs -c caelestia >"$run/caelestia.log" 2>&1 &
         pids+=($!)
         sleep 3
+        ;;
+    # a program in that Hyprland's session, in the background
+    run)
+        bash -c "$rest" &
+        pids+=($!)
         ;;
     # the service stops answering, and comes back
     down) kill "$fakepid" && rm -f "$socket" ;;

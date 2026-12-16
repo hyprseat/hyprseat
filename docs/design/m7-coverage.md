@@ -253,7 +253,17 @@ finestra, una volta sola. Differenze:
     `hyprctl keyword` sugli Hyprland che non hanno `eval`; di nuovo a ogni `configreloaded`; uno
     spento sparisce subito (`set_enabled(false)`, `remove()`). Scorciatoie libere da `hyprctl binds -j`.
     Resta: `hyprseat pieces`, i controlli nel doctor, l'unità `hyprseat-panel.service`.
-15. Schermata dei passaggi nel compositor della postazione e all'uscita.
+15. **Fatto** (da provare su un computer vero). `hyprseat-overlay --splash start|login|stop`:
+    dopo ogni `bring_up` (desktop, schermata di accesso, login da essa) il daemon la avvia nella
+    sessione della postazione; `start`/`login` finiscono da soli quando una finestra o un layer
+    d'altri compare (IPC di Hyprland), al più 20 s. Le op che fermano (`stop`, la fine della grazia,
+    i setup) mostrano «Ciao, …» 1,5 s prima; lo spegnimento del daemon no. «Esci» dal pannello: lo
+    stesso saluto in QML (`window/Bye.qml`), poi `sign-out`. Spento con `settings transition off`.
+    Le parole dal catalogo dell'app, nella lingua del sistema. «Mostra» (`show`) ora è la scheda
+    del mockup: numero, colore, modello e connettore.
+    Colori uguali ovunque: `settings.hue`, la tinta della palette della Principale, che
+    l'interfaccia di un admin sulla Principale scrive; le altre la usano (`Theme.seatColours`), il
+    daemon ne calcola i colori dello splash (`show::seat_colour`, come `colour.js`).
 16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
 17. **Fatto.** `media.doors[].open`: i file che i programmi di quell'utente hanno aperti lì ora (Unità: «2 file aperti: …», «Nessun file aperto»).
 
@@ -302,6 +312,8 @@ finestra, una volta sola. Differenze:
     quando PipeWire ne dà il modello.
 - Tutti i dialoghi: Tab e Maiusc+Tab girano tra i controlli del dialogo, non escono sulla pagina
   sotto.
+- Splash: in basso a destra il modello dell'EDID dello schermo («QE55Q60…»), non il nome
+  dell'interfaccia («Samsung TV»), che il daemon non ricava; senza modello, il connettore.
 - Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».
 
 ## Correzioni da riportare nel mockup stesso

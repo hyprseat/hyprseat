@@ -77,7 +77,7 @@ Singleton {
             stdout: StdioCollector {
                 onStreamFinished: {
                     if (text.trim() === "sign-out")
-                        Service.act("sign-out");
+                        Actions.signOut();
                 }
             }
             onExited: p.destroy()

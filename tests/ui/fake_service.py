@@ -286,7 +286,7 @@ def answer(req):
     if op == "setups":
         return {**ok, "setups": S["setups"], "current": current()}
     if op == "settings":
-        for k in ("transition", "notices"):
+        for k in ("transition", "notices", "hue"):
             if k in req:
                 if not is_admin():
                     return refuse("only admins change what holds for everyone")

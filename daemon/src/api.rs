@@ -178,6 +178,9 @@ pub enum Op {
         transition: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notices: Option<bool>,
+        /// The hue the seats' colours turn from (0 to 359): what an admin's interface shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hue: Option<u16>,
     },
     /// Gives a seat (running or not yet) one of the 16 seat colours; its number stays. For
     /// admins and root. `status` says each seat's.

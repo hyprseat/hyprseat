@@ -20,7 +20,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -245,6 +245,9 @@ pub struct Live {
     pub pid: AtomicU32,
     /// Requests for the seat's thread, which a byte on its control pipe announces.
     pub requests: Mutex<Vec<(Request, Reply)>>,
+    /// What its screens show while a compositor of it starts and ends; None: black (the
+    /// transition setting is off). The daemon keeps it up to date.
+    pub splash: Mutex<Option<crate::show::Splash>>,
 }
 
 /// What a seat asks of the daemon while it runs.
@@ -305,12 +308,19 @@ enum Event {
 impl Seat {
     /// Starts a seat: the login screen if the spec names no user, otherwise that user's desktop.
     /// `agent` is our end of the agent's channel.
-    pub fn start(cfg: &Config, spec: Spec, agent: OwnedFd, greeter: Option<User>) -> Result<Seat> {
+    pub fn start(
+        cfg: &Config,
+        spec: Spec,
+        agent: OwnedFd,
+        greeter: Option<User>,
+        splash: Option<crate::show::Splash>,
+    ) -> Result<Seat> {
         // all or nothing by itself
         let uid = spec.user.as_ref().map(|u| u.uid);
         input::isolate(&cfg.host, &spec.name, &spec.devices, uid)?;
         let live = Arc::new(Live::default());
         *live.user.lock().unwrap() = spec.user.as_ref().map(|u| u.name.clone());
+        *live.splash.lock().unwrap() = splash;
         let mut seat = Seat {
             spec,
             compositor: None,
@@ -329,6 +339,7 @@ impl Seat {
                 let u = u.clone();
                 spawn(cfg, &seat.spec.name, &u, Role::Desktop)
                     .and_then(|c| seat.bring_up(cfg, c))
+                    .inspect(|_| seat.splash(cfg, Some(&u.name)))
                     .inspect(|_| seat.audio_follows_user(cfg, Some(u.uid)))
             }
             (None, Some(account)) => seat.show_greeter(cfg, account),
@@ -370,7 +381,35 @@ impl Seat {
         let c = spawn(cfg, &self.spec.name, &account, Role::Greeter(config))?;
         self.bring_up(cfg, c)?;
         self.live.greeter.store(true, Ordering::SeqCst);
+        self.splash(cfg, None);
         Ok(())
+    }
+
+    /// The seat's screen while what its compositor runs comes up: `user`'s desktop, or the login
+    /// screen. It ends by itself once that draws.
+    fn splash(&self, cfg: &Config, user: Option<&str>) {
+        let Some(look) = self.live.splash.lock().unwrap().clone() else {
+            return;
+        };
+        let pid = self.live.pid.load(Ordering::SeqCst);
+        let Some(s) = crate::show::session_of(Path::new("/proc"), Path::new("/run/user"), pid)
+        else {
+            eprintln!("hyprseatd: {}: no session for the splash", self.spec.name);
+            return;
+        };
+        let name = self.spec.name.trim_start_matches("seat-hyprseat-");
+        let phase = if user.is_some() { "start" } else { "login" };
+        if let Err(e) = crate::show::splash(
+            &cfg.overlay,
+            &s,
+            phase,
+            name,
+            user,
+            &look,
+            &self.spec.outputs,
+        ) {
+            eprintln!("hyprseatd: {}: splash: {e}", self.spec.name);
+        }
     }
 
     /// Waits for `c`'s hello, gets it the lease and the seat's input; it becomes the seat's
@@ -1058,6 +1097,7 @@ impl Seat {
             );
             return Some(Event::CompositorGone(e.to_string()));
         }
+        self.splash(cfg, Some(&user.name));
         None
     }
 

@@ -157,7 +157,7 @@ credentials, the policy.
 | `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving or leaving, a share |
 | `setups`, `setup-save`, `setup-apply`, `setup-delete` | anyone lists; admins change | setups (`m5.md`) |
 | `setup-edit` | an admin | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named |
-| `settings` | anyone reads; admins and root change | `{transition?, notices?}`: what holds for the whole computer (`memory.json`) |
+| `settings` | anyone reads; admins and root change | `{transition?, notices?, hue?}`: what holds for the whole computer (`memory.json`); `hue` (0–359), the main desktop's palette the seats' colours turn from, as an admin's interface says it |
 | `seat-colour` | an admin, or root | `{seat, colour}`: one of the 16 seat colours, for a seat running or not yet |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends

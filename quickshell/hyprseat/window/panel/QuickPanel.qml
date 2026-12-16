@@ -377,7 +377,7 @@ ColumnLayout {
                     sureTimer.restart();
                     return;
                 }
-                Service.act("sign-out");
+                Actions.signOut();
             }
         }
         Timer {
