@@ -17,7 +17,7 @@ jobs:
           pacman -Syu --noconfirm --needed
           base-devel git rust gtk4 libadwaita pango cairo wayland wayland-protocols
           libxkbcommon systemd gettext appstream desktop-file-utils shellcheck
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

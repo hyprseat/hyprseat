@@ -249,7 +249,13 @@ mod tests {
 
     #[test]
     fn finds_the_seats_compositor() {
-        let me = unsafe { libc::getuid() };
+        // the seat's user is never root: as root (CI), another uid, its files given to it
+        let root = unsafe { libc::getuid() } == 0;
+        let me = if root {
+            4242
+        } else {
+            unsafe { libc::getuid() }
+        };
         let t = std::env::temp_dir().join(format!("hyprseat-show-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         let (p, run) = (t.join("proc"), t.join("run"));
@@ -261,11 +267,11 @@ mod tests {
         let hypr = run.join(me.to_string()).join("hypr");
         for (sig, pid, d) in [("a", 200, "wayland-1"), ("b", 102, "wayland-2")] {
             fs::create_dir_all(hypr.join(sig)).unwrap();
-            fs::write(
-                hypr.join(sig).join("hyprland.lock"),
-                format!("{pid}\n{d}\n"),
-            )
-            .unwrap();
+            let lock = hypr.join(sig).join("hyprland.lock");
+            fs::write(&lock, format!("{pid}\n{d}\n")).unwrap();
+            if root {
+                std::os::unix::fs::chown(&lock, Some(me), Some(me)).unwrap();
+            }
         }
         let s = session_of(&p, &run, 100).unwrap();
         assert_eq!(
