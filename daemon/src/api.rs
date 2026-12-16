@@ -213,6 +213,19 @@ pub struct Device {
     /// Shared with these (seat names, `seat0`, `:ro` for read-only); empty: not shared.
     #[serde(default)]
     pub shared: Vec<String>,
+    /// What it is, the first kind being the one to show it as: "hub", "keyboard", "pointer" (a
+    /// mouse), "touchpad", "controller", "audio", "webcam", "storage", "other"; "port" for a
+    /// claimed port with nothing on it.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// Plugged in now. A seat's claim on a device that is not (or on an empty port) is listed
+    /// too, unplugged, with the name it had when it was last seen.
+    #[serde(default = "plugged")]
+    pub present: bool,
+}
+
+fn plugged() -> bool {
+    true
 }
 
 /// A connector of a graphics card.
@@ -324,10 +337,17 @@ pub struct SeatStatus {
     pub user: String,
     pub outputs: Vec<String>,
     pub devices: Vec<String>,
-    /// "starting", "running", or "waiting" (running without any of its outputs: they are
-    /// unplugged, or the primary session is gone and the seat waits for it to come back).
+    /// "starting", "running", "greeter" (running, its login screen up: nobody has signed in
+    /// yet), or "waiting" (running without any of its outputs: they are unplugged, or the primary
+    /// session is gone and the seat waits for it to come back).
     pub state: String,
     pub pid: Option<u32>,
+    /// The seat's number (2 to 16; 1 is the computer's own desktop) and colour (1 to 16, one of
+    /// the palette's seat colours): the same for everyone who looks. 0: none left.
+    #[serde(default)]
+    pub number: u32,
+    #[serde(default)]
+    pub colour: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

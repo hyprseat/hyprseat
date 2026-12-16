@@ -408,6 +408,146 @@ fn reads_udev_records() {
     );
 }
 
+/// An interface of `dev` with its class triple, and an evdev node under it that udev describes
+/// with `props`.
+fn iface(f: &Fixture, dev: &Path, port: &str, n: u32, class: (&str, &str, &str), props: &str) {
+    let i = dev.join(format!("{port}:1.{n}"));
+    write(&i.join("bInterfaceClass"), &format!("{}\n", class.0));
+    write(&i.join("bInterfaceSubClass"), &format!("{}\n", class.1));
+    write(&i.join("bInterfaceProtocol"), &format!("{}\n", class.2));
+    if !props.is_empty() {
+        let minor = 100 + n + 10 * port.len() as u32;
+        f.class_node(
+            &i,
+            &format!("input/input{minor}/event{minor}"),
+            &format!("input/event{minor}"),
+            (13, minor),
+        );
+        write(&f.root.join(format!("udev/c13:{minor}")), props);
+    }
+}
+
+#[test]
+fn tells_what_a_device_is() {
+    let f = Fixture::new("kinds");
+    let h = f.host();
+    let at = |port: &str| {
+        list(&h)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id.port == port)
+            .unwrap()
+    };
+    // a gaming mouse: a boot mouse, and a keyboard interface for its macros
+    let m = f.device("usb3", "3-7", "1532", "0098", "removable", "00", (189, 300));
+    iface(
+        &f,
+        &m,
+        "3-7",
+        0,
+        ("03", "01", "02"),
+        "E:ID_INPUT=1\nE:ID_INPUT_MOUSE=1\n",
+    );
+    iface(
+        &f,
+        &m,
+        "3-7",
+        1,
+        ("03", "01", "01"),
+        "E:ID_INPUT=1\nE:ID_INPUT_KEYBOARD=1\n",
+    );
+    assert_eq!(kinds(&h, &at("3-7")), ["pointer", "keyboard"]);
+    // a receiver: a keyboard first, and a mouse
+    let r = f.device("usb3", "3-8", "046d", "c52b", "removable", "00", (189, 301));
+    iface(
+        &f,
+        &r,
+        "3-8",
+        0,
+        ("03", "01", "01"),
+        "E:ID_INPUT=1\nE:ID_INPUT_KEYBOARD=1\n",
+    );
+    iface(
+        &f,
+        &r,
+        "3-8",
+        1,
+        ("03", "01", "02"),
+        "E:ID_INPUT=1\nE:ID_INPUT_MOUSE=1\n",
+    );
+    assert_eq!(kinds(&h, &at("3-8")), ["keyboard", "pointer"]);
+    // a headset: audio, and volume keys that do not make it a keyboard
+    let a = f.device("usb3", "3-9", "0b0e", "245e", "removable", "00", (189, 302));
+    iface(&f, &a, "3-9", 0, ("01", "01", "00"), "");
+    iface(
+        &f,
+        &a,
+        "3-9",
+        3,
+        ("03", "00", "00"),
+        "E:ID_INPUT=1\nE:ID_INPUT_KEY=1\n",
+    );
+    assert_eq!(kinds(&h, &at("3-9")), ["audio"]);
+    // a pad with keys
+    let p = f.device(
+        "usb3",
+        "3-10",
+        "054c",
+        "0ce6",
+        "removable",
+        "00",
+        (189, 303),
+    );
+    iface(
+        &f,
+        &p,
+        "3-10",
+        0,
+        ("03", "00", "00"),
+        "E:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nE:ID_INPUT_KEYBOARD=1\n",
+    );
+    assert_eq!(kinds(&h, &at("3-10")), ["controller", "keyboard"]);
+    // a touchpad, a webcam, a stick, a hub, and something unknown
+    let t = f.device(
+        "usb3",
+        "3-11",
+        "06cb",
+        "0001",
+        "removable",
+        "00",
+        (189, 304),
+    );
+    iface(
+        &f,
+        &t,
+        "3-11",
+        0,
+        ("03", "00", "00"),
+        "E:ID_INPUT=1\nE:ID_INPUT_TOUCHPAD=1\nE:ID_INPUT_MOUSE=1\n",
+    );
+    assert_eq!(kinds(&h, &at("3-11")), ["touchpad"]);
+    let c = f.device("usb3", "3-12", "5986", "11ad", "fixed", "ef", (189, 305));
+    iface(&f, &c, "3-12", 0, ("0e", "01", "00"), "");
+    iface(&f, &c, "3-12", 1, ("0e", "02", "00"), "");
+    assert_eq!(kinds(&h, &at("3-12")), ["webcam"]);
+    let s = f.device(
+        "usb3",
+        "3-13",
+        "0781",
+        "5581",
+        "removable",
+        "00",
+        (189, 306),
+    );
+    iface(&f, &s, "3-13", 0, ("08", "06", "50"), "");
+    assert_eq!(kinds(&h, &at("3-13")), ["storage"]);
+    f.device("usb3", "3-1", "05e3", "0608", "removable", "09", (189, 307));
+    assert_eq!(kinds(&h, &at("3-1")), ["hub"]);
+    let o = f.device("usb3", "3-14", "8087", "0026", "fixed", "e0", (189, 308));
+    iface(&f, &o, "3-14", 0, ("e0", "01", "01"), "");
+    assert_eq!(kinds(&h, &at("3-14")), ["other"]);
+}
+
 fn node() -> Node {
     Node {
         kind: NodeKind::Evdev,

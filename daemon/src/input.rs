@@ -498,6 +498,99 @@ pub fn nodes(host: &Host, dev: &UsbDevice) -> io::Result<Vec<Node>> {
     Ok(out)
 }
 
+/// What a USB device is, for people: the first kind is the one to show it as, the others are
+/// what else it does (a receiver is a keyboard and a mouse; a headset is audio and has keys).
+/// Kinds: "hub", "keyboard", "pointer" (a mouse), "touchpad", "controller", "audio", "webcam",
+/// "storage", "other". From its USB interfaces, and from udev's view of its input nodes.
+pub fn kinds(host: &Host, dev: &UsbDevice) -> Vec<&'static str> {
+    if dev.hub {
+        return vec!["hub"];
+    }
+    const ORDER: [&str; 7] = [
+        "keyboard",
+        "pointer",
+        "touchpad",
+        "controller",
+        "audio",
+        "webcam",
+        "storage",
+    ];
+    let mut found: BTreeSet<&'static str> = BTreeSet::new();
+    // the boot protocol of the first HID interface: what the maker says the device is (a gaming
+    // mouse also has a keyboard interface, for its macros)
+    let mut boot: Option<&'static str> = None;
+    let prefix = format!("{}:", dev.id.port);
+    let mut ifaces: Vec<PathBuf> = fs::read_dir(&dev.sysfs)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    ifaces.sort();
+    for i in &ifaces {
+        match read_trim(&i.join("bInterfaceClass"))
+            .unwrap_or_default()
+            .as_str()
+        {
+            "01" => {
+                found.insert("audio");
+            }
+            "0e" => {
+                found.insert("webcam");
+            }
+            "08" => {
+                found.insert("storage");
+            }
+            "03" if boot.is_none()
+                && read_trim(&i.join("bInterfaceSubClass")).as_deref() == Some("01") =>
+            {
+                boot = match read_trim(&i.join("bInterfaceProtocol")).as_deref() {
+                    Some("01") => Some("keyboard"),
+                    Some("02") => Some("pointer"),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+    for n in nodes(host, dev).unwrap_or_default() {
+        if n.kind != NodeKind::Evdev {
+            continue;
+        }
+        let rec = udev_record(host, &n);
+        let on = |k: &str| rec.props.get(k).is_some_and(|v| v == "1");
+        if on("ID_INPUT_KEYBOARD") {
+            found.insert("keyboard");
+        }
+        if on("ID_INPUT_TOUCHPAD") {
+            found.insert("touchpad");
+        } else if on("ID_INPUT_MOUSE") || on("ID_INPUT_POINTINGSTICK") || on("ID_INPUT_TABLET") {
+            found.insert("pointer");
+        }
+        if on("ID_INPUT_JOYSTICK") {
+            found.insert("controller");
+        }
+    }
+    // a controller or a webcam may have keys too: they come first; then the boot protocol
+    let first = ["controller", "webcam"]
+        .into_iter()
+        .find(|k| found.contains(k))
+        .or(boot.filter(|b| found.contains(b) || found.is_empty()));
+    let mut out: Vec<&'static str> = first.into_iter().collect();
+    out.extend(
+        ORDER
+            .iter()
+            .copied()
+            .filter(|k| found.contains(k) && Some(*k) != first),
+    );
+    if out.is_empty() {
+        out.push("other");
+    }
+    out
+}
+
 /// The devices of a claim that are there now: the claimed device (or whatever is on a claimed
 /// port), the root of the claimed subtree.
 pub fn present(host: &Host, c: &Claim) -> Option<UsbDevice> {

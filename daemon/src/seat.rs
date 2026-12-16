@@ -79,6 +79,9 @@ pub struct Config {
     pub storage: Option<std::sync::Arc<crate::storage::Storage>>,
     /// Where the setups are kept; None: no setups.
     pub setups: Option<PathBuf>,
+    /// What the daemon remembers between runs (devices seen, seats' numbers and colours, settings
+    /// for the whole computer); None: remembered only while it runs (tests).
+    pub memory: Option<PathBuf>,
     /// hyprseat-overlay, which shows a seat's name on its screens.
     pub overlay: PathBuf,
     /// hyprseat-app, whose panel (`--panel --background`) is started in the desktop of whoever

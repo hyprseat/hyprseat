@@ -1,0 +1,233 @@
+//! What the daemon remembers between runs, beyond the policy and the setups: the devices it has
+//! seen (to name a claimed device while it is unplugged), the seats' numbers and colours (the same
+//! for everyone who looks), and the settings that hold for the whole computer. One root-owned
+//! JSON file, written whole. See docs/design/m7-coverage.md.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+pub const PATH: &str = "/var/lib/hyprseat/memory.json";
+/// Seat numbers and colours: 1 is the computer's own desktop, the seats take 2 to 16.
+pub const COLOURS: u32 = 16;
+/// Devices remembered at most (the oldest seen are forgotten first).
+pub const MAX_DEVICES: usize = 512;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory {
+    /// By claim (`port:vendor:product`): what it is called and what it is.
+    #[serde(default)]
+    pub devices: BTreeMap<String, Known>,
+    /// By seat name (as `start` takes it).
+    #[serde(default)]
+    pub seats: BTreeMap<String, SeatLook>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub name: String,
+    pub kinds: Vec<String>,
+    /// When it was last seen, seconds since the epoch: which to forget first.
+    #[serde(default)]
+    pub seen: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatLook {
+    /// 2..=16, unique among the seats remembered.
+    pub number: u32,
+    /// 1..=16: which of the palette's seat colours.
+    pub colour: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// The screen with the seat's name while it starts and ends, instead of black.
+    #[serde(default = "yes")]
+    pub transition: bool,
+    /// Notices at the seats (a stick that can be unplugged, a seat about to stop).
+    #[serde(default = "yes")]
+    pub notices: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            transition: true,
+            notices: true,
+        }
+    }
+}
+
+impl Memory {
+    /// A seat's number and colour; a seat seen for the first time takes the lowest free number
+    /// (and that colour). None when 15 seats are remembered already.
+    pub fn look_of(&mut self, seat: &str) -> Option<SeatLook> {
+        if let Some(l) = self.seats.get(seat) {
+            return Some(*l);
+        }
+        let number = (2..=COLOURS).find(|n| !self.seats.values().any(|l| l.number == *n))?;
+        let look = SeatLook {
+            number,
+            colour: number,
+        };
+        self.seats.insert(seat.to_string(), look);
+        Some(look)
+    }
+
+    /// Remembers a device as seen now; true if that changed what is remembered.
+    pub fn saw(&mut self, claim: &str, name: &str, kinds: &[&str], now: u64) -> bool {
+        let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+        let same = self
+            .devices
+            .get(claim)
+            .is_some_and(|k| k.name == name && k.kinds == kinds);
+        let entry = self.devices.entry(claim.to_string()).or_default();
+        // the time alone is not worth a write more than once an hour
+        let stale = now.saturating_sub(entry.seen) > 3600;
+        entry.name = name.to_string();
+        entry.kinds = kinds;
+        if !same || stale {
+            entry.seen = now;
+        }
+        while self.devices.len() > MAX_DEVICES {
+            let oldest = self
+                .devices
+                .iter()
+                .min_by_key(|(_, k)| k.seen)
+                .map(|(c, _)| c.clone())
+                .unwrap();
+            self.devices.remove(&oldest);
+        }
+        !same || stale
+    }
+}
+
+/// What `path` holds; nothing remembered if it does not exist. Refused if anyone but root may
+/// write it.
+pub fn load(path: &Path) -> io::Result<Memory> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Memory::default()),
+        Err(e) => return Err(e),
+    };
+    use std::os::unix::fs::MetadataExt;
+    if !meta.file_type().is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err(io::Error::other(format!(
+            "{}: not a regular file of root's that only root may write",
+            path.display()
+        )));
+    }
+    let m: Memory = serde_json::from_slice(&fs::read(path)?)
+        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+    Ok(checked(m))
+}
+
+/// What a person edited by hand that does not hold is dropped, not trusted: numbers and colours
+/// out of range, a number taken twice.
+fn checked(mut m: Memory) -> Memory {
+    let mut taken = Vec::new();
+    m.seats.retain(|_, l| {
+        let ok = (2..=COLOURS).contains(&l.number)
+            && (1..=COLOURS).contains(&l.colour)
+            && !taken.contains(&l.number);
+        if ok {
+            taken.push(l.number);
+        }
+        ok
+    });
+    m
+}
+
+/// Writes it in one go: a new file beside it, synced, renamed over it.
+pub fn save(path: &Path, m: &Memory) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp: PathBuf = path.with_extension("json.new");
+    let _ = fs::remove_file(&tmp);
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let mut text = serde_json::to_vec_pretty(m).map_err(io::Error::other)?;
+    text.push(b'\n');
+    f.write_all(&text)?;
+    f.sync_all()?;
+    fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seats_take_the_lowest_free_number() {
+        let mut m = Memory::default();
+        assert_eq!(m.look_of("tv").unwrap().number, 2);
+        assert_eq!(m.look_of("studio").unwrap().number, 3);
+        assert_eq!(m.look_of("tv").unwrap().number, 2);
+        m.seats.remove("tv");
+        assert_eq!(m.look_of("bimbi").unwrap().number, 2);
+        for i in 0..13 {
+            assert!(m.look_of(&format!("s{i}")).is_some());
+        }
+        assert_eq!(m.look_of("one-too-many"), None);
+    }
+
+    #[test]
+    fn devices_are_remembered_and_the_oldest_forgotten() {
+        let mut m = Memory::default();
+        assert!(m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 100));
+        assert!(!m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 200));
+        assert!(m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 5000));
+        assert!(m.saw("1-2:045e:0b12", "Xbox", &["controller"], 5001));
+        for i in 0..MAX_DEVICES {
+            m.saw(
+                &format!("3-{i}:0001:0001"),
+                "x",
+                &["other"],
+                10_000 + i as u64,
+            );
+        }
+        assert_eq!(m.devices.len(), MAX_DEVICES);
+        assert!(!m.devices.contains_key("1-2:045e:0b12"));
+    }
+
+    #[test]
+    fn saved_and_read_back_and_bad_seats_dropped() {
+        let dir = std::env::temp_dir().join(format!("hyprseat-memory-{}", std::process::id()));
+        let path = dir.join("memory.json");
+        let mut m = Memory::default();
+        m.look_of("tv");
+        m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 100);
+        m.settings.transition = false;
+        save(&path, &m).unwrap();
+        // load checks that root owns it, and the tests may not run as root: read it by hand
+        let back: Memory = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(checked(back), m);
+        let hand: Memory = serde_json::from_str(
+            r#"{"seats":{"a":{"number":2,"colour":2},"b":{"number":2,"colour":3},"c":{"number":40,"colour":1}}}"#,
+        )
+        .unwrap();
+        assert!(hand.settings.transition && hand.settings.notices);
+        let hand = checked(hand);
+        assert_eq!(hand.seats.len(), 1);
+        assert!(hand.seats.contains_key("a"));
+        let _ = fs::remove_dir_all(dir);
+    }
+}

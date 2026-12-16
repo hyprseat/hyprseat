@@ -370,6 +370,7 @@ class Daemon(Process):
                      # the users' doors to storage: never the real /run/media in tests
                      "--user-media", str(run_dir) + "-media",
                      "--setups", str(Path(workdir) / "setups.json"),
+                     "--memory", str(Path(workdir) / "memory.json"),
                      # staged next to the CLI and the socket, where the seats' users can run it
                      "--overlay", str(Path(socket).parent / "hyprseat-overlay")] + [str(a) for a in (audio or ["--audio", "none"])]
         if greeter:

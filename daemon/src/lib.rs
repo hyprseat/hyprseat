@@ -10,6 +10,7 @@ pub mod events;
 pub mod greeter;
 pub mod identify;
 pub mod input;
+pub mod memory;
 pub mod outputs;
 pub mod pam;
 pub mod policy;

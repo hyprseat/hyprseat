@@ -59,6 +59,11 @@ The sound broker's account (\fBhyprseat\-audio\fR, when it exists).
 .BR \-\-setups " \fIpath\fR|" none
 The saved setups (\fI/var/lib/hyprseat/setups.json\fR).
 .TP
+.BR \-\-memory " \fIpath\fR|" none
+What the service remembers between runs: the devices it has seen (to name a claimed one while it
+is unplugged), each seat's number and colour, and the settings for the whole computer
+(\fI/var/lib/hyprseat/memory.json\fR).
+.TP
 .BI \-\-overlay " path" "\fR, " \-\-panel " path\fR|" none
 The program that shows a seat's name on its screens, and the panel started in the desktop of
 whoever signs in at a seat (next to the service).
@@ -81,6 +86,9 @@ for ports the firmware does not report removable. Edited with
 .TP
 .I /run/udev/rules.d/72\-seat\-hyprseat\-*.rules
 The isolation of each seat's devices, while it runs.
+.TP
+.I /var/lib/hyprseat/setups.json, /var/lib/hyprseat/memory.json
+The saved setups, and what the service remembers between runs; root's.
 .TP
 .I /etc/pam.d/hyprseat, /etc/pam.d/hyprseat\-login
 PAM services of the seats' sessions and logins.

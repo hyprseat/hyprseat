@@ -553,11 +553,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     (None, true) => String::new(),
                 };
                 let sel = if d.selectable { "selectable" } else { "-" };
-                let hub = if d.hub { "hub" } else { "-" };
-                println!(
-                    "{}\t{}\t{}\t{hub}\t{}\t{}",
-                    d.id, d.removable, sel, seat, d.name
-                );
+                let kinds = if d.kinds.is_empty() {
+                    "-".to_string()
+                } else {
+                    d.kinds.join(",")
+                };
+                let place = if d.present {
+                    d.removable.as_str()
+                } else {
+                    "unplugged"
+                };
+                println!("{}\t{place}\t{sel}\t{kinds}\t{seat}\t{}", d.id, d.name);
             }
         }
         "outputs" => {

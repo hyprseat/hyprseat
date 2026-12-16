@@ -258,6 +258,8 @@ mod tests {
             devices: vec![],
             state: "running".into(),
             pid: None,
+            number: 0,
+            colour: 0,
         };
         let s = Snapshot {
             seats: vec![seat("tv"), seat("kids"), seat("study")],

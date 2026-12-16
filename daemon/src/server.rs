@@ -134,6 +134,8 @@ pub struct Daemon {
     outputs_seen: Mutex<BTreeSet<String>>,
     /// The seat panels started: by seat, for which user's compositor (uid, display).
     panels: Mutex<BTreeMap<String, (u32, String)>>,
+    /// What is remembered between runs (`memory`): written to `cfg.memory` on each change.
+    memory: Mutex<crate::memory::Memory>,
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -216,7 +218,14 @@ impl Daemon {
             applying: Mutex::new(()),
             outputs_seen: Mutex::new(BTreeSet::new()),
             panels: Mutex::new(BTreeMap::new()),
+            memory: Mutex::new(crate::memory::Memory::default()),
         });
+        if let Some(path) = &d.cfg.memory {
+            match crate::memory::load(path) {
+                Ok(m) => *d.memory.lock().unwrap() = m,
+                Err(e) => log(format!("memory: {e}; starting from nothing")),
+            }
+        }
         if let Some(path) = &d.cfg.setups {
             let loaded = setups::load(path).map_err(|e| e.to_string());
             if let Err(e) = &loaded {
@@ -1803,51 +1812,131 @@ impl Daemon {
             .collect()
     }
 
+    /// Changes what is remembered and, if `f` says it changed something, writes it.
+    fn remember<T>(&self, f: impl FnOnce(&mut crate::memory::Memory) -> (T, bool)) -> T {
+        let mut m = self.memory.lock().unwrap();
+        let (out, changed) = f(&mut m);
+        if changed {
+            if let Some(path) = &self.cfg.memory {
+                if let Err(e) = crate::memory::save(path, &m) {
+                    log(format!("memory: {}: {e}", path.display()));
+                }
+            }
+        }
+        out
+    }
+
     fn devices(&self) -> Response {
-        let held: Vec<(Claim, String)> = {
+        let host = &self.cfg.host;
+        // by seat: its own claims (to find those with nothing plugged), and every claim with its
+        // peer port (a USB 3 port is also a USB 2 one) to find who holds what is plugged
+        type BySeat = Vec<(Claim, String)>;
+        let (claims, held): (BySeat, BySeat) = {
             let seats = self.seats.lock().unwrap();
-            seats
-                .values()
-                .flat_map(|e| {
-                    e.spec
-                        .devices
-                        .iter()
-                        .flat_map(|d| input::with_peer(&self.cfg.host, d))
-                        .map(|d| (d, e.spec.name.clone()))
-                })
-                .collect()
+            let name = |e: &Entry| e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
+            (
+                seats
+                    .values()
+                    .flat_map(|e| e.spec.devices.iter().map(move |c| (c.clone(), name(e))))
+                    .collect(),
+                seats
+                    .values()
+                    .flat_map(|e| {
+                        e.spec
+                            .devices
+                            .iter()
+                            .flat_map(|d| input::with_peer(host, d))
+                            .map(move |d| (d, name(e)))
+                    })
+                    .collect(),
+            )
         };
         let shares = self.shares.lock().unwrap().clone();
-        match input::list(&self.cfg.host) {
-            Ok(list) => Response {
-                devices: Some(
-                    list.into_iter()
-                        .map(|d| Device {
-                            id: device_string(&Claim::device(&d.id)),
-                            name: d.name.clone(),
-                            removable: format!("{:?}", d.removable).to_lowercase(),
-                            selectable: input::resolve_claim(&self.cfg.host, &Claim::device(&d.id))
-                                .is_ok(),
-                            hub: d.hub,
-                            seat: held
-                                .iter()
-                                .find(|(c, _)| holds(c, &d))
-                                .map(|(_, s)| s.trim_start_matches("seat-hyprseat-").to_string()),
-                            shared: shares
-                                .iter()
-                                .find(|sh| {
-                                    input::with_peer(&self.cfg.host, &sh.claim)
-                                        .iter()
-                                        .any(|c| holds(c, &d))
-                                })
-                                .map(Share::describe)
-                                .unwrap_or_default(),
-                        })
+        let shared_of = |d: &input::UsbDevice| {
+            shares
+                .iter()
+                .find(|sh| {
+                    input::with_peer(host, &sh.claim)
+                        .iter()
+                        .any(|c| holds(c, d))
+                })
+                .map(Share::describe)
+                .unwrap_or_default()
+        };
+        let list = match input::list(host) {
+            Ok(l) => l,
+            Err(e) => return Response::err(ErrorKind::Failed, e.to_string()),
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut out: Vec<Device> = list
+            .iter()
+            .map(|d| {
+                let id = device_string(&Claim::device(&d.id));
+                Device {
+                    name: d.name.clone(),
+                    removable: format!("{:?}", d.removable).to_lowercase(),
+                    selectable: input::resolve_claim(host, &Claim::device(&d.id)).is_ok(),
+                    hub: d.hub,
+                    seat: held
+                        .iter()
+                        .find(|(c, _)| holds(c, d))
+                        .map(|(_, s)| s.clone()),
+                    shared: shared_of(d),
+                    kinds: input::kinds(host, d)
+                        .iter()
+                        .map(|k| k.to_string())
                         .collect(),
-                ),
-                ..Response::ok()
-            },
-            Err(e) => Response::err(ErrorKind::Failed, e.to_string()),
+                    present: true,
+                    id,
+                }
+            })
+            .collect();
+        let unplugged: Vec<Device> = self.remember(|m| {
+            let mut changed = false;
+            for d in &out {
+                let kinds: Vec<&str> = d.kinds.iter().map(String::as_str).collect();
+                changed |= m.saw(&d.id, &d.name, &kinds, now);
+            }
+            let absent = claims
+                .iter()
+                .filter(|(c, _)| {
+                    !input::with_peer(host, c)
+                        .iter()
+                        .any(|p| input::present(host, p).is_some())
+                })
+                .map(|(c, seat)| {
+                    let id = device_string(c);
+                    let known = m.devices.get(&id);
+                    Device {
+                        name: known.map(|k| k.name.clone()).unwrap_or_default(),
+                        removable: "unknown".into(),
+                        selectable: true,
+                        hub: known.is_some_and(|k| k.kinds.iter().any(|x| x == "hub")),
+                        seat: Some(seat.clone()),
+                        shared: shares
+                            .iter()
+                            .find(|sh| sh.claim == *c)
+                            .map(Share::describe)
+                            .unwrap_or_default(),
+                        kinds: match (known, &c.kind) {
+                            (Some(k), _) => k.kinds.clone(),
+                            (None, None) => vec!["port".into()],
+                            (None, Some(_)) => vec!["other".into()],
+                        },
+                        present: false,
+                        id,
+                    }
+                })
+                .collect();
+            (absent, changed)
+        });
+        out.extend(unplugged);
+        Response {
+            devices: Some(out),
+            ..Response::ok()
         }
     }
 
@@ -1855,8 +1944,19 @@ impl Daemon {
         let seats = self.seats.lock().unwrap();
         let list = seats
             .values()
-            .map(|e| SeatStatus {
-                seat: e.spec.name.trim_start_matches("seat-hyprseat-").to_string(),
+            .map(|e| {
+                let name = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
+                let look = self.remember(|m| {
+                    let had = m.seats.contains_key(&name);
+                    let l = m.look_of(&name);
+                    (l, !had && l.is_some())
+                });
+                (e, name, look)
+            })
+            .map(|(e, name, look)| SeatStatus {
+                number: look.map_or(0, |l| l.number),
+                colour: look.map_or(0, |l| l.colour),
+                seat: name,
                 user: e.user().unwrap_or_else(|| "-".into()),
                 outputs: e.spec.outputs.clone(),
                 devices: e.spec.devices.iter().map(device_string).collect(),
@@ -2455,6 +2555,7 @@ pub fn default_config() -> Config {
         audio: None,
         storage: None,
         setups: Some(PathBuf::from(setups::PATH)),
+        memory: Some(PathBuf::from(crate::memory::PATH)),
         overlay: here.join("hyprseat-overlay"),
         panel: Some(here.join("hyprseat-app")).filter(|p| p.exists()),
         login_screen: Some(crate::greeter::LoginScreen {

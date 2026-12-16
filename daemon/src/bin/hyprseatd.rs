@@ -6,7 +6,8 @@
 //!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
-//!             [--user-media DIR] [--setups PATH|none] [--overlay PATH] [--panel PATH|none]
+//!             [--user-media DIR] [--setups PATH|none] [--memory PATH|none] [--overlay PATH]
+//!             [--panel PATH|none]
 //!             [--login-screen PATH|none] [--login-screen-user NAME] [--login-screen-compositor PATH]
 //!
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
@@ -16,7 +17,8 @@
 //! runtime directories are (/run/user): both for tests, which must not touch the desktop's audio.
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
-//! (/var/lib/hyprseat/setups.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
+//! (/var/lib/hyprseat/setups.json); what it remembers between runs (devices seen, seats' numbers and
+//! colours, settings for the whole computer) in `--memory` (/var/lib/hyprseat/memory.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
 //! users run to show a seat's name on its screens. `--panel` is hyprseat-app (next to the daemon, if
 //! there), whose panel is started in the desktop of whoever signs in at a seat. `--login-screen` is
 //! the SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
@@ -107,6 +109,10 @@ fn run() -> Result<(), String> {
             "--setups" => {
                 let v = value()?;
                 cfg.setups = (v != "none").then(|| v.into());
+            }
+            "--memory" => {
+                let v = value()?;
+                cfg.memory = (v != "none").then(|| v.into());
             }
             "--polkit-rules" => {
                 let v = value()?;
