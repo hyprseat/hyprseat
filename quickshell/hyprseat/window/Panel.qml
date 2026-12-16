@@ -108,24 +108,51 @@ PanelWindow {
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: Nav.panelOpen = false
+        // out of the bar: from its side, a little smaller (the same with measured motion, sooner)
+        readonly property real away: Theme.still ? 0 : Theme.px(24)
         opacity: 0
-        scale: Theme.rich ? 0.96 : 1
+        scale: Theme.still ? 1 : 0.94
         transformOrigin: win.where === "left" ? Item.Left : win.where === "right" ? Item.Right : win.where === "bottom" ? Item.Bottom : Item.Top
+        transform: Translate {
+            id: shift
+
+            x: win.where === "left" ? -frame.away : win.where === "right" ? frame.away : 0
+            y: win.where === "top" ? -frame.away : win.where === "bottom" ? frame.away : 0
+
+            Behavior on x {
+                NumberAnimation {
+                    duration: Theme.d3
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.emph
+                }
+            }
+            Behavior on y {
+                NumberAnimation {
+                    duration: Theme.d3
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.emph
+                }
+            }
+        }
         Component.onCompleted: {
             opacity = 1;
             scale = 1;
+            shift.x = 0;
+            shift.y = 0;
         }
 
         Behavior on opacity {
             NumberAnimation {
-                duration: Theme.d1
+                duration: Theme.d3
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.emph
             }
         }
         Behavior on scale {
             NumberAnimation {
-                duration: Theme.d2
+                duration: Theme.d3
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.spring
+                easing.bezierCurve: Theme.emph
             }
         }
 

@@ -22,6 +22,15 @@ ColumnLayout {
 
     spacing: Theme.px(16)
 
+    // after the panel comes out: the chip springs, the rows come one after the other
+    Arrive {
+        id: arrive
+
+        column: root
+        after: Theme.d1
+    }
+    Component.onCompleted: arrive.play()
+
     // ---- who and where ----
     RowLayout {
         Layout.fillWidth: true
@@ -33,6 +42,23 @@ ColumnLayout {
             size: "l"
             number: root.number
             colour: root.colour
+            scale: Theme.still ? 1 : 0.4
+            Component.onCompleted: bounce.start()
+
+            SequentialAnimation on scale {
+                id: bounce
+
+                running: false
+                PauseAnimation {
+                    duration: Theme.d1
+                }
+                NumberAnimation {
+                    to: 1
+                    duration: Theme.d2
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.spring
+                }
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true

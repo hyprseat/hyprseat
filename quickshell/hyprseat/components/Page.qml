@@ -66,61 +66,13 @@ Flickable {
 
     // the sections come in from below, one after the other
     function play(): void {
-        let i = 0;
-        for (const child of column.children) {
-            if (!child.visible)
-                continue;
-            const t = slide.createObject(child, { target: child, delay: i * Theme.stagger });
-            t.start();
-            i++;
-        }
+        arrive.play();
+    }
+    Arrive {
+        id: arrive
+
+        column: column
     }
 
-    Component.onCompleted: if (Theme.rich) play()
-
-    property Component slide: Component {
-        SequentialAnimation {
-            id: anim
-
-            property Item target
-            property int delay
-            property Translate shift: Translate {
-                y: Theme.px(16)
-            }
-
-            Component.onCompleted: target.transform = [shift]
-
-            PropertyAction {
-                target: anim.target
-                property: "opacity"
-                value: 0
-            }
-            PauseAnimation {
-                duration: anim.delay
-            }
-            ParallelAnimation {
-                NumberAnimation {
-                    target: anim.target
-                    property: "opacity"
-                    from: 0
-                    to: 1
-                    duration: Theme.d3
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.emph
-                }
-                NumberAnimation {
-                    target: anim.shift
-                    property: "y"
-                    to: 0
-                    duration: Theme.d3
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.emph
-                }
-            }
-            onFinished: {
-                target.transform = [];
-                destroy();
-            }
-        }
-    }
+    Component.onCompleted: play()
 }

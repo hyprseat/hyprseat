@@ -60,7 +60,7 @@ Popup {
         }
         NumberAnimation {
             property: "scale"
-            from: Theme.rich ? 0.92 : 1
+            from: Theme.still ? 1 : 0.92
             to: 1
             duration: Theme.d2
             easing.type: Easing.BezierSpline

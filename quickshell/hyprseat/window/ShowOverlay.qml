@@ -58,7 +58,7 @@ Variants {
             color: Theme.c1
             border.width: Theme.px(2)
             border.color: Theme.seat(1)
-            scale: Theme.rich ? 0.9 : 1
+            scale: Theme.still ? 1 : 0.9
             opacity: 0
             Component.onCompleted: {
                 scale = 1;

@@ -650,7 +650,7 @@ Rectangle {
                                         radius: width / 2
                                         color: Theme.p
                                         opacity: 0
-                                        visible: Theme.rich && !root.hasInput
+                                        visible: !Theme.still && !root.hasInput
 
                                         SequentialAnimation on scale {
                                             running: ping.visible && root.step === 1

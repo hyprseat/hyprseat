@@ -70,7 +70,7 @@ Item {
             return d || "";
         }
         onLoaded: {
-            item.scale = Theme.rich ? 0.92 : 1;
+            item.scale = Theme.still ? 1 : 0.92;
             item.opacity = 0;
             pop.restart();
         }
