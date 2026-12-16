@@ -224,8 +224,8 @@ pub struct Notice {
 }
 
 /// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
-/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`). Events of one kind that come
-/// close together may arrive as one.
+/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`, `settings`).
+/// Events of one kind that come close together may arrive as one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
@@ -233,8 +233,8 @@ pub struct Event {
 }
 
 /// The kinds of `Event`.
-pub const EVENTS: [&str; 8] = [
-    "seats", "devices", "outputs", "media", "audio", "policy", "setups", "notices",
+pub const EVENTS: [&str; 9] = [
+    "seats", "devices", "outputs", "media", "audio", "policy", "setups", "notices", "settings",
 ];
 
 /// `{"v": 1, "op": ..., <the op's fields>}`. Any other field is refused.

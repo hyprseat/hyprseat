@@ -315,6 +315,8 @@ impl Daemon {
         self.events.update("policy", &*self.policy.read().unwrap());
         self.events.update("setups", &self.setups_now());
         self.events.update("notices", &self.notices.last());
+        let settings = self.memory.lock().unwrap().settings.clone();
+        self.events.update("settings", &settings);
     }
 
     /// The doors seats and shares should have now: a seat's devices for its user, a share's for

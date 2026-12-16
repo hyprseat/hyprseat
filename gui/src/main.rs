@@ -4,15 +4,18 @@
 //!
 //!   hyprseat-app [--page seats|devices|drives|audio|people|system|settings] [--new-seat] [--seat <seat>]
 //!   hyprseat-app --panel [--background]
+//!   hyprseat-app --bridge [--lang <lang>]
 //!
 //! `--page` opens that page; `--new-seat` opens the new seat's steps, `--seat` a seat's own; in the
 //! window already open, if there is one (the app runs once per user: a second start hands its
 //! arguments to the first). The window keeps its size in `$XDG_STATE_HOME/hyprseat/window.json`.
+//! `--bridge` speaks JSON lines for the Quickshell interface (see bridge.rs).
 //! `--panel` is the small panel of whoever sits at a seat: their sticks, what is shared with them.
 //! Started with the session as `--panel --background`, it shows itself when a stick of theirs comes
 //! in; started again (from the launcher), it shows itself. $HYPRSEAT_SOCKET is the
 //! service's socket (/run/hyprseat/api.sock).
 
+mod bridge;
 mod client;
 mod i18n;
 mod pages;
@@ -63,7 +66,7 @@ struct Start {
     seat: Option<String>,
 }
 
-const USAGE: &str = "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel [--background] | --version";
+const USAGE: &str = "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel [--background] | --bridge [--lang <lang>] | --version";
 
 /// What the command line asks to open; None: it is not one this program takes.
 fn parse(args: impl IntoIterator<Item = String>) -> Option<Start> {
@@ -85,6 +88,18 @@ fn main() -> glib::ExitCode {
     match args.first().map(String::as_str) {
         Some("--panel") => {
             return panel::run(args.get(1).map(String::as_str) == Some("--background"))
+        }
+        Some("--bridge") => {
+            // the interface's language, for the service's messages
+            let lang = match args.get(1).map(String::as_str) {
+                Some("--lang") => args.get(2).cloned(),
+                _ => settings::Settings::load().language,
+            };
+            i18n::choose(lang.as_deref());
+            return match bridge::run() {
+                std::process::ExitCode::SUCCESS => glib::ExitCode::SUCCESS,
+                _ => glib::ExitCode::FAILURE,
+            };
         }
         Some("--version") => {
             println!("hyprseat-app {}", env!("CARGO_PKG_VERSION"));

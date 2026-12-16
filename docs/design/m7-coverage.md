@@ -15,7 +15,7 @@ Legenda:
 
 - `quickshell/hyprseat/`: config Quickshell, istanza separata `qs -c hyprseat` (pannello, finestra,
   schermata dei passaggi, Mostra).
-- `hyprseat bridge`: processo Rust, JSON a righe su stdin/stdout; inoltra le op, gli eventi `watch`,
+- `hyprseat-app --bridge`: processo Rust, JSON a righe su stdin/stdout; inoltra le op, gli eventi `watch`,
   e i dati che QML non legge da solo (logind, sysfs, `doctor`, account, versioni). Traduce i
   messaggi del servizio (`i18n::service`).
 - Tray in Rust (`tray.rs`), che apre il pannello con `qs ipc`.
@@ -237,7 +237,7 @@ Admin:
 10. **Fatto.** `setup-edit`: rinomina, quando parte, quali postazioni, condivisioni e audio tenere.
 11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
 12. **Fatto.** `hyprseat doctor --json`: controlli con `id`, stato e dettaglio; versioni (Hyprseat, Hyprland e Aquamarine con le patch, Quickshell); «nessuna tastiera o mouse libero».
-13. `hyprseat bridge` (JSON a righe), con logind e sysfs per bloccata/spento/ora d'ingresso.
+13. **Fatto.** `hyprseat-app --bridge` (JSON a righe; nell'app, che ha le traduzioni dei messaggi del servizio): op dell'API e proprie (doctor, sessions, accounts, recent, forget, lend, reclaim, lock, sign-out); eventi di `watch` con i dati, `sessions` (logind: bloccata, ora d'ingresso), `dpms`, `service`. Evento `settings` nel daemon.
 14. Pezzi a runtime + `hyprseat pieces`.
 15. Schermata dei passaggi nel compositor della postazione e all'uscita.
 16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
