@@ -252,7 +252,12 @@ finestra, una volta sola. Differenze:
     `hyprctl eval` (Hyprland 0.57 usa sempre il gestore Lua, anche con un `.conf` esplicito) o
     `hyprctl keyword` sugli Hyprland che non hanno `eval`; di nuovo a ogni `configreloaded`; uno
     spento sparisce subito (`set_enabled(false)`, `remove()`). Scorciatoie libere da `hyprctl binds -j`.
-    Resta: `hyprseat pieces`, i controlli nel doctor, l'unità `hyprseat-panel.service`.
+    `hyprseat pieces [--conf]` li stampa come sono accesi (Lua o hyprland.conf), per chi li vuole
+    nella sua config. Doctor (in una sessione Hyprland): `pieces` («Integrazione con Hyprland»:
+    l'interfaccia gira, le scorciatoie sono in `hyprctl binds`; «N scorciatoie, N regole») e
+    `panel` («Pannello e icona»: Quickshell, l'interfaccia installata, l'unità abilitata).
+    Resta: l'unità `hyprseat-panel.service` che avvia l'interfaccia Quickshell e l'icona (oggi
+    avvia ancora l'app GTK), con la rimozione di GTK.
 15. **Fatto** (da provare su un computer vero). `hyprseat-overlay --splash start|login|stop`:
     dopo ogni `bring_up` (desktop, schermata di accesso, login da essa) il daemon la avvia nella
     sessione della postazione; `start`/`login` finiscono da soli quando una finestra o un layer

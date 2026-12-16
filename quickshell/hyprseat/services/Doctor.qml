@@ -41,6 +41,10 @@ Singleton {
             return ok ? T.tr("Screens connected") : T.tr("No screen for one more seat");
         case "free-input":
             return ok ? T.tr("Keyboards and mice free") : T.tr("No free keyboard or mouse");
+        case "pieces":
+            return ok ? T.tr("Integration with Hyprland") : T.tr("Integration with Hyprland is not in place");
+        case "panel":
+            return ok ? T.tr("Panel and icon") : c.status === "warn" ? T.tr("The panel and icon do not start by themselves") : T.tr("The panel and icon cannot start");
         }
         return c.id;
     }
@@ -52,6 +56,11 @@ Singleton {
             const m = /(\d+)\s*\/\s*(\d+)/.exec(c.detail || "");
             if (m)
                 return T.f("{n} of {all} outputs", { n: m[1], all: m[2] });
+        }
+        if (c.id === "pieces") {
+            const m = /(\d+) shortcuts, (\d+) rules/.exec(c.detail || "");
+            if (m)
+                return T.n("{n} shortcut", "{n} shortcuts", Number(m[1])) + ", " + T.n("{n} rule", "{n} rules", Number(m[2]));
         }
         if (c.id === "free-input")
             return T.list((c.detail || "").split(/,\s*(?=\d)/).map(x => {
@@ -77,6 +86,14 @@ Singleton {
             return { text: T.f("Missing: {what}. Installing Hyprseat again puts them back.", { what: c.detail || "" }), go: "", page: "" };
         case "service":
             return { text: c.detail || T.tr("Start it with: systemctl start hyprseatd"), go: "", page: "" };
+        case "pieces":
+            return c.detail ? { text: T.tr("A shortcut of Hyprseat’s is taken by another bind: change it in Settings."), go: T.tr("Settings"), page: "settings" } : { text: T.tr("Hyprseat’s interface is not running: its window rule, the panel’s blur and the shortcuts are there only while it runs."), go: "", page: "" };
+        case "panel":
+            if (c.detail === "quickshell")
+                return { text: T.tr("Quickshell is missing: the panel and the window need it (package quickshell)."), go: "", page: "" };
+            if (c.status === "fail")
+                return { text: T.tr("Hyprseat’s interface is not installed: installing Hyprseat again puts it back."), go: "", page: "" };
+            return { text: T.tr("They start only by hand. Turn on “Icon and panel at sign-in” in Settings."), go: T.tr("Settings"), page: "settings" };
         }
         return { text: c.detail || "", go: "", page: "" };
     }

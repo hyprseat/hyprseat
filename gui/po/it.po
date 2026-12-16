@@ -71,7 +71,8 @@ msgid "System"
 msgstr "Sistema"
 
 #: gui/src/main.rs:277 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
-#: quickshell/hyprseat/services/Doctor.qml:75 quickshell/hyprseat/window/Sidebar.qml:166
+#: quickshell/hyprseat/services/Doctor.qml:84 quickshell/hyprseat/services/Doctor.qml:90
+#: quickshell/hyprseat/services/Doctor.qml:96 quickshell/hyprseat/window/Sidebar.qml:166
 #: quickshell/hyprseat/window/dialogs/SearchDialog.qml:77
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:37
 msgid "Settings"
@@ -1743,12 +1744,46 @@ msgstr "Tastiere e mouse liberi"
 msgid "No free keyboard or mouse"
 msgstr "Nessuna tastiera o mouse libero"
 
-#: quickshell/hyprseat/services/Doctor.qml:54
+#: quickshell/hyprseat/services/Doctor.qml:45 quickshell/hyprseat/window/pages/SettingsPage.qml:325
+msgid "Integration with Hyprland"
+msgstr "Integrazione con Hyprland"
+
+#: quickshell/hyprseat/services/Doctor.qml:45
+msgid "Integration with Hyprland is not in place"
+msgstr "L’integrazione con Hyprland non c’è"
+
+#: quickshell/hyprseat/services/Doctor.qml:47
+msgid "Panel and icon"
+msgstr "Pannello e icona"
+
+#: quickshell/hyprseat/services/Doctor.qml:47
+msgid "The panel and icon do not start by themselves"
+msgstr "Pannello e icona non partono da soli"
+
+#: quickshell/hyprseat/services/Doctor.qml:47
+msgid "The panel and icon cannot start"
+msgstr "Pannello e icona non possono partire"
+
+#: quickshell/hyprseat/services/Doctor.qml:58
 #, rust-format
 msgid "{n} of {all} outputs"
 msgstr "{n} su {all} uscite"
 
-#: quickshell/hyprseat/services/Doctor.qml:67
+#: quickshell/hyprseat/services/Doctor.qml:63
+#, rust-format
+msgid "{n} shortcut"
+msgid_plural "{n} shortcuts"
+msgstr[0] "{n} scorciatoia"
+msgstr[1] "{n} scorciatoie"
+
+#: quickshell/hyprseat/services/Doctor.qml:63
+#, rust-format
+msgid "{n} rule"
+msgid_plural "{n} rules"
+msgstr[0] "{n} regola"
+msgstr[1] "{n} regole"
+
+#: quickshell/hyprseat/services/Doctor.qml:76
 msgid ""
 "For another seat plug in a USB keyboard and mouse, or move them from a seat that does not use "
 "them."
@@ -1756,21 +1791,21 @@ msgstr ""
 "Per un’altra postazione collega una tastiera e un mouse USB, o spostali da una postazione che non "
 "li usa."
 
-#: quickshell/hyprseat/services/Doctor.qml:67
+#: quickshell/hyprseat/services/Doctor.qml:76
 msgid "Go to the devices"
 msgstr "Vai ai dispositivi"
 
-#: quickshell/hyprseat/services/Doctor.qml:69 quickshell/hyprseat/window/pages/WelcomePage.qml:658
+#: quickshell/hyprseat/services/Doctor.qml:78 quickshell/hyprseat/window/pages/WelcomePage.qml:658
 msgid "A seat needs a screen more than your desktop keeps: plug one in, or lend one of yours."
 msgstr ""
 "Una postazione ha bisogno di uno schermo in più di quelli del tuo desktop: collegane uno, o "
 "prestane uno dei tuoi."
 
-#: quickshell/hyprseat/services/Doctor.qml:69
+#: quickshell/hyprseat/services/Doctor.qml:78
 msgid "Go to the screens"
 msgstr "Vai agli schermi"
 
-#: quickshell/hyprseat/services/Doctor.qml:71
+#: quickshell/hyprseat/services/Doctor.qml:80
 msgid ""
 "Add exec-once = hyprseat provide to your Hyprland configuration and sign in again: seats can then "
 "use your screens."
@@ -1778,25 +1813,47 @@ msgstr ""
 "Aggiungi exec-once = hyprseat provide alla configurazione di Hyprland e rientra: così le "
 "postazioni possono usare i tuoi schermi."
 
-#: quickshell/hyprseat/services/Doctor.qml:73
+#: quickshell/hyprseat/services/Doctor.qml:82
 msgid "Without it, seats start only with a person chosen. Installing Hyprseat again makes it."
 msgstr "Senza, le postazioni partono solo con una persona scelta. Reinstallare Hyprseat lo crea."
 
-#: quickshell/hyprseat/services/Doctor.qml:75
+#: quickshell/hyprseat/services/Doctor.qml:84
 #, rust-format
 msgid "Without it, seats start only with a person chosen. {detail}"
 msgstr "Senza, le postazioni partono solo con una persona scelta. {detail}"
 
-#: quickshell/hyprseat/services/Doctor.qml:77
+#: quickshell/hyprseat/services/Doctor.qml:86
 #, rust-format
 msgid "Missing: {what}. Installing Hyprseat again puts them back."
 msgstr "Mancano: {what}. Reinstallare Hyprseat li rimette."
 
-#: quickshell/hyprseat/services/Doctor.qml:79
+#: quickshell/hyprseat/services/Doctor.qml:88
 msgid "Start it with: systemctl start hyprseatd"
 msgstr "Avvialo con: systemctl start hyprseatd"
 
-#: quickshell/hyprseat/services/Doctor.qml:88 quickshell/hyprseat/window/pages/WelcomePage.qml:690
+#: quickshell/hyprseat/services/Doctor.qml:90
+msgid "A shortcut of Hyprseat’s is taken by another bind: change it in Settings."
+msgstr "Una scorciatoia di Hyprseat è già usata da un’altra: cambiala in Impostazioni."
+
+#: quickshell/hyprseat/services/Doctor.qml:90
+msgid ""
+"Hyprseat’s interface is not running: its window rule, the panel’s blur and the shortcuts are "
+"there only while it runs."
+msgstr "L’interfaccia di Hyprseat non è in esecuzione: la regola della finestra, la sfocatura del pannello e le scorciatoie ci sono solo mentre gira."
+
+#: quickshell/hyprseat/services/Doctor.qml:93
+msgid "Quickshell is missing: the panel and the window need it (package quickshell)."
+msgstr "Manca Quickshell: servono al pannello e alla finestra (pacchetto quickshell)."
+
+#: quickshell/hyprseat/services/Doctor.qml:95
+msgid "Hyprseat’s interface is not installed: installing Hyprseat again puts it back."
+msgstr "L’interfaccia di Hyprseat non è installata: reinstallare Hyprseat la rimette."
+
+#: quickshell/hyprseat/services/Doctor.qml:96
+msgid "They start only by hand. Turn on “Icon and panel at sign-in” in Settings."
+msgstr "Partono solo a mano. Attiva «Icona e pannello all’accesso» in Impostazioni."
+
+#: quickshell/hyprseat/services/Doctor.qml:105 quickshell/hyprseat/window/pages/WelcomePage.qml:690
 #, rust-format
 msgid "{v} + {n} patch"
 msgid_plural "{v} + {n} patches"
@@ -3889,10 +3946,6 @@ msgstr "Dispositivi della postazione"
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:302
 msgid "Keyboard, mouse and controllers that are yours now"
 msgstr "Tastiera, mouse e controller che sono tuoi ora"
-
-#: quickshell/hyprseat/window/pages/SettingsPage.qml:325
-msgid "Integration with Hyprland"
-msgstr "Integrazione con Hyprland"
 
 #: quickshell/hyprseat/window/pages/SettingsPage.qml:333
 #, rust-format

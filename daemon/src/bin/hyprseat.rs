@@ -397,6 +397,233 @@ fn versions() -> serde_json::Value {
     v
 }
 
+/// The interface's settings of whoever runs this (`~/.config/hyprseat/app.json`); `{}` if none.
+fn app_settings() -> serde_json::Value {
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    dir.and_then(|d| std::fs::read_to_string(d.join("hyprseat/app.json")).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+/// What the interface adds to Hyprland while it runs (Pieces.qml), as `app.json` has them on:
+/// the window rule, the panel's blur, the two shortcuts (`[combo, what, call]`).
+struct Pieces {
+    window: bool,
+    blur: bool,
+    keys: Vec<(String, &'static str, &'static str)>,
+}
+
+fn pieces_on(app: &serde_json::Value) -> Pieces {
+    let on = |k: &str| app.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+    let key = |k: &str, d: &str| {
+        app.get(k)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(d)
+            .to_string()
+    };
+    Pieces {
+        window: on("piece_window"),
+        blur: on("piece_blur"),
+        keys: if on("piece_keys") {
+            vec![
+                (
+                    key("key_panel", "SUPER ALT, P"),
+                    "Hyprseat: open the panel",
+                    "panel",
+                ),
+                (
+                    key("key_window", "SUPER ALT, H"),
+                    "Hyprseat: open the window",
+                    "window seats",
+                ),
+            ]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// The pieces as lines of a configuration: Lua (Hyprland 0.57 on) or hyprland.conf.
+fn pieces_text(p: &Pieces, lua: bool, ipc: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if p.window {
+        out.push(if lua {
+            r#"hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true })"#.to_string()
+        } else {
+            "windowrule = match:class ^(org.quickshell)$, match:title ^(Hyprseat)$, float on, center on".to_string()
+        });
+    }
+    if p.blur {
+        out.push(if lua {
+            r#"hl.layer_rule({ match = { namespace = "^hyprseat-(panel|show)$" }, blur = true, ignore_alpha = 0.3 })"#.to_string()
+        } else {
+            "layerrule = match:namespace ^(hyprseat-(panel|show))$, blur on, ignore_alpha 0.3".to_string()
+        });
+    }
+    for (combo, what, call) in &p.keys {
+        out.push(if lua {
+            let (mods, key) = combo.rsplit_once(',').unwrap_or(("", combo));
+            let caps: Vec<&str> = mods
+                .split([' ', '+'])
+                .filter(|m| !m.is_empty())
+                .chain([key.trim()])
+                .collect();
+            format!(
+                r#"hl.bind("{}", hl.dsp.exec_cmd("{ipc} {call}"), {{ description = "{what}" }})"#,
+                caps.join(" + ")
+            )
+        } else {
+            format!("bindd = {combo}, {what}, exec, {ipc} {call}")
+        });
+    }
+    out
+}
+
+/// The interface's own Quickshell runs for us (`qs … hyprseat`).
+fn interface_running() -> bool {
+    // SAFETY: plain query.
+    let me = unsafe { libc::getuid() };
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            use std::os::unix::fs::MetadataExt;
+            e.metadata().is_ok_and(|m| m.uid() == me)
+        })
+        .filter_map(|e| std::fs::read(e.path().join("cmdline")).ok())
+        .any(|c| {
+            let args: Vec<&[u8]> = c.split(|b| *b == 0).collect();
+            let prog = args
+                .first()
+                .map(|a| {
+                    String::from_utf8_lossy(a)
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            (prog == "qs" || prog == "quickshell")
+                && args.iter().skip(1).any(|a| {
+                    String::from_utf8_lossy(a)
+                        .trim_end_matches('/')
+                        .ends_with("hyprseat")
+                })
+                && !args.iter().any(|a| *a == b"ipc")
+        })
+}
+
+/// Where the interface is installed: the system's, else one of the user's own.
+fn interface_dir() -> Option<PathBuf> {
+    let user = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|d| d.join("quickshell/hyprseat"));
+    [Some(PathBuf::from("/etc/xdg/quickshell/hyprseat")), user]
+        .into_iter()
+        .flatten()
+        .find(|d| d.join("shell.qml").exists())
+}
+
+/// `doctor`: what Hyprseat adds to Hyprland, and the panel and icon at sign-in. Only in a
+/// Hyprland session.
+fn doctor_desktop(r: &mut Report) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let app = app_settings();
+    let p = pieces_on(&app);
+    let rules = p.window as usize + p.blur as usize;
+    let running = interface_running();
+    let binds = Command::new("hyprctl")
+        .args(["binds", "-j"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let found = p
+        .keys
+        .iter()
+        .filter(|(_, what, _)| binds.contains(what))
+        .count();
+    let detail = format!("{found} shortcuts, {rules} rules");
+    if !running {
+        r.warn(
+            "pieces",
+            "",
+            "Hyprseat's interface is not running: its window rule, the panel's blur and its shortcuts are there only while it runs",
+        );
+    } else if found < p.keys.len() {
+        r.warn(
+            "pieces",
+            detail,
+            "Hyprseat's shortcuts are not in Hyprland: another bind may have them (Settings, or hyprseat pieces)",
+        );
+    } else {
+        r.ok(
+            "pieces",
+            detail.clone(),
+            format!("added to Hyprland: {detail}"),
+        );
+    }
+
+    let qs = ["/usr/bin/qs", "/usr/bin/quickshell"]
+        .iter()
+        .any(|q| std::path::Path::new(q).exists());
+    let dir = interface_dir();
+    // at a seat the daemon starts it: the unit is for the computer's own desktop
+    let at_seat = std::env::var("XDG_SEAT").is_ok_and(|s| s.starts_with("seat-hyprseat-"));
+    let unit = Command::new("systemctl")
+        .args(["--user", "is-enabled", "hyprseat-panel.service"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if !qs {
+        r.fail(
+            "panel",
+            "quickshell",
+            "no Quickshell (qs): the panel and the window need it (package quickshell)",
+        );
+    } else if dir.is_none() {
+        r.fail(
+            "panel",
+            "/etc/xdg/quickshell/hyprseat",
+            "Hyprseat's interface is not installed (/etc/xdg/quickshell/hyprseat)",
+        );
+    } else if !at_seat && unit != "enabled" {
+        r.warn(
+            "panel",
+            "hyprseat-panel.service",
+            "the icon and the panel do not start at sign-in: systemctl --user enable hyprseat-panel.service",
+        );
+    } else {
+        r.ok(
+            "panel",
+            "hyprseat-panel.service",
+            "the icon and the panel start at sign-in (hyprseat-panel.service)",
+        );
+    }
+}
+
+/// `pieces [--conf]`: what Hyprseat's interface adds to Hyprland while it runs, as you have it
+/// on, in Lua (or hyprland.conf): to see it, or to put it in your own configuration.
+fn pieces(conf: bool) {
+    let ipc = interface_dir()
+        .map(|d| format!("qs -p {} ipc call hyprseat", d.display()))
+        .unwrap_or_else(|| "qs -c hyprseat ipc call hyprseat".into());
+    let p = pieces_on(&app_settings());
+    let lines = pieces_text(&p, !conf, &ipc);
+    if lines.is_empty() {
+        eprintln!("all of them are off (Settings → Integration with Hyprland)");
+    }
+    for l in lines {
+        println!("{l}");
+    }
+}
+
 /// Connected outputs, as the kernel names them (`HDMI-A-1`, ...).
 fn connected_outputs() -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir("/sys/class/drm")
@@ -667,6 +894,7 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
             );
         }
     }
+    doctor_desktop(&mut r);
     if json {
         let out = serde_json::json!({
             "checks": r.checks,
@@ -709,6 +937,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("login-screen", "login-screen [on|off]", "this computer's login screen lending the seats their screens"),
     ("recover", "recover", "give back what no seat holds"),
     ("doctor", "doctor [--json]", "check the system (changes nothing); --json for programs, with the versions"),
+    ("pieces", "pieces [--conf]", "what Hyprseat's interface adds to Hyprland while it runs, in Lua (--conf: hyprland.conf), to put in your own configuration"),
     ("help", "help [<command>]", "this, or one command's"),
 ];
 
@@ -1309,6 +1538,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 println!("{d}");
             }
         }
+        "pieces" => {
+            let conf = match args.next().as_deref() {
+                None => false,
+                Some("--conf") => true,
+                Some(a) => return Err(format!("unknown argument {a}")),
+            };
+            pieces(conf);
+        }
         "doctor" => {
             let json = match args.next().as_deref() {
                 None => false,
@@ -1370,5 +1607,35 @@ fn main() -> ExitCode {
             eprintln!("hyprseat: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pieces_as_lines() {
+        let all = pieces_on(&serde_json::json!({}));
+        let lua = pieces_text(&all, true, "qs -c hyprseat ipc call hyprseat");
+        assert_eq!(lua.len(), 4);
+        assert!(
+            lua[2].starts_with(
+                r#"hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("qs -c hyprseat ipc call hyprseat panel")"#
+            ),
+            "{}",
+            lua[2]
+        );
+        let conf = pieces_text(&all, false, "qs");
+        assert_eq!(
+            conf[3],
+            "bindd = SUPER ALT, H, Hyprseat: open the window, exec, qs window seats"
+        );
+        let some = pieces_on(
+            &serde_json::json!({"piece_blur": false, "piece_keys": false, "key_panel": "CTRL ALT, K"}),
+        );
+        assert_eq!(pieces_text(&some, true, "qs").len(), 1);
+        let keys = pieces_on(&serde_json::json!({"key_panel": "CTRL ALT, K"}));
+        assert!(pieces_text(&keys, true, "qs")[2].contains(r#""CTRL + ALT + K""#));
     }
 }

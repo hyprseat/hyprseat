@@ -215,7 +215,15 @@ Gives a seat one of the 16 seat colours (1 to 16), wherever it shows; its number
 Reports what a seat needs and what is missing. Changes nothing.
 .B \-\-json
 says it for programs, with the versions of what runs (Hyprseat, its compositor and patches,
-Quickshell).
+Quickshell). In a Hyprland session also what Hyprseat's interface adds to Hyprland, and
+whether the icon and the panel start at sign-in.
+.TP
+.BR pieces " [" \-\-conf ]
+Prints what Hyprseat's interface adds to Hyprland while it runs (the window floating and
+centred, blur behind the panel, its two shortcuts), as your settings have them on: in Lua, or
+.B \-\-conf
+for hyprland.conf. Changes nothing; for your own configuration, if you want them without the
+interface running.
 .SH POLICY
 Roles, in
 .IR /etc/hyprseat/policy.conf ,

@@ -14,7 +14,7 @@ function __hyprseat_setups
     hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}'
 end
 
-set -l commands status devices outputs identify show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount audio setups setup watch provide policy login-screen recover doctor help
+set -l commands status devices outputs identify show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount audio setups setup watch provide policy login-screen recover doctor pieces help
 complete -c hyprseat -f
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a status -d 'the seats'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a devices -d 'USB devices, hubs and ports'
@@ -43,6 +43,8 @@ complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a policy -d
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a login-screen -d 'the login screen lending screens'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a recover -d 'give back what no seat holds'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a doctor -d 'check the system'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a pieces -d 'what Hyprseat adds to Hyprland'
+complete -c hyprseat -n "__fish_seen_subcommand_from pieces" -l conf -d 'as hyprland.conf'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a help -d 'the commands'
 
 complete -c hyprseat -n "__fish_seen_subcommand_from stop assign" -a "(__hyprseat_seats)"

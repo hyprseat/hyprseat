@@ -173,6 +173,8 @@ def fixtures():
         {"id": "compositor", "status": "ok", "detail": "/opt/hyprseat/bin/Hyprland"},
         {"id": "outputs", "status": "ok", "detail": "7 / 10"},
         {"id": "free-input", "status": "warn", "detail": "3-6:0951:1666 (Kingston DataTraveler)"},
+        {"id": "pieces", "status": "ok", "detail": "2 shortcuts, 2 rules"},
+        {"id": "panel", "status": "ok", "detail": "hyprseat-panel.service"},
     ], "versions": {"hyprseat": "0.2.0", "hyprland": {"release": "0.57.2", "patches": 7, "commit": "4f1c2e0"},
                     "aquamarine": {"release": "0.16.0", "patches": 8, "commit": "9a8b7c6"},
                     "quickshell": {"release": "0.3.2"}}}
