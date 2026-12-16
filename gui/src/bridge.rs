@@ -4,7 +4,7 @@
 //!
 //! In, one request per line: an op of the API without `v` (`{"id": 3, "op": "start", "seat": "tv",
 //! ...}`), or one of the bridge's own (`strings`, `doctor`, `sessions`, `accounts`, `recent`,
-//! `forget`, `lend`, `reclaim`, `lock`, `sign-out`, and `tray` with `on`: the icon in the bar's
+//! `forget`, `phones` (see `apple`), `lend`, `reclaim`, `lock`, `sign-out`, and `tray` with `on`: the icon in the bar's
 //! tray, or not). Each is answered, in the order they finish,
 //! by a line with its `id`: the API's answer (`{"id": 3, "ok": true, ...}`), its refusal's message in the user's
 //! language (`error.message`; as the service said it in `error.raw`).
@@ -28,7 +28,7 @@ use hyprseatd::api::{self, Op, Request, Response};
 use hyprseatd::{desktop, unix};
 use serde_json::{json, Value};
 
-use crate::{i18n, recent, tray};
+use crate::{apple, i18n, recent, tray};
 
 /// The lines out, for what speaks of itself (the icon).
 static OUT: std::sync::OnceLock<Out> = std::sync::OnceLock::new();
@@ -508,6 +508,7 @@ fn handle(req: Value) -> Value {
             recent::forget(&s);
             ok(json!({}))
         }),
+        "phones" => Ok(ok(json!({ "phones": apple::phones() }))),
         "lend" => arg("output").and_then(|o| done(desktop::lend(&o))),
         "reclaim" => arg("output").and_then(|o| done(desktop::reclaim(&o))),
         "tray" => {

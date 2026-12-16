@@ -253,6 +253,12 @@ Singleton {
     function deviceIcon(d: var): string {
         if (d && d.hub)
             return "hub";
+        // a phone or a tablet: an Apple device that syncs, or one with its files or photos
+        const can = (d && d.about && d.about.can) || [];
+        if (kind(d) === "other" && (can.includes("apple") || can.includes("files") || can.includes("photos"))) {
+            const p = root.phones[d.id];
+            return p && p.class === "iPad" ? "tablet_mac" : "smartphone";
+        }
         // a USB microphone says so in its name, more or less
         if (kind(d) === "audio" && /\b(mic|microphone|yeti|snowball|quadcast|seiren|podcast|at2020|nt-usb|wave:?\s?[13])\b/i.test(d.name || ""))
             return "mic";
@@ -271,9 +277,140 @@ Singleton {
 
     // a device as people call it: built-in ones by what they are ("ITE Device(8910) Keyboard" is
     // the laptop's keyboard), the others by the name they give
+    // ---- what Apple devices say of themselves (the bridge asks usbmuxd: `phones`) ----
+    // by device id: {name, model, version, class}
+    property var phones: ({})
+
+    function askPhones(): void {
+        if (!Service.devices.some(d => d.present && d.id.includes(":05ac:"))) {
+            root.phones = {};
+            return;
+        }
+        Service.ask("phones", {}, r => {
+            const m = {};
+            for (const p of (r && r.phones) || [])
+                m[p.device] = p;
+            root.phones = m;
+        });
+    }
+    // usbmuxd comes up with the phone and takes a moment: asked twice after a change
+    Timer {
+        id: phonesSoon
+
+        interval: 1500
+        onTriggered: {
+            root.askPhones();
+            phonesLater.restart();
+        }
+    }
+    Timer {
+        id: phonesLater
+
+        interval: 5000
+        onTriggered: root.askPhones()
+    }
+    Connections {
+        target: Service
+
+        function onDevicesChanged(): void {
+            phonesSoon.restart();
+        }
+    }
+    // and now and then while one is plugged in: unlocked, a phone tells more
+    Timer {
+        running: Service.devices.some(d => d.present && d.id.includes(":05ac:"))
+        interval: 60000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.askPhones()
+    }
+
+    // what the phone tells of itself, when the one looking may know it: an admin, or the seat
+    // it is at (a phone's name is often its owner's)
+    function phone(d: var): var {
+        const p = d ? root.phones[d.id] : null;
+        return p && (Service.admin || (d.seat || "") === Service.mySeat) ? p : null;
+    }
+    // Apple's model codes, as people know them; others as they are
+    function appleModel(code: string): string {
+        const n = {
+            "iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max", "iPhone12,8": "iPhone SE (2)",
+            "iPhone13,1": "iPhone 12 mini", "iPhone13,2": "iPhone 12", "iPhone13,3": "iPhone 12 Pro", "iPhone13,4": "iPhone 12 Pro Max",
+            "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13", "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max",
+            "iPhone14,6": "iPhone SE (3)", "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
+            "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max", "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
+            "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
+            "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max", "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus", "iPhone17,5": "iPhone 16e",
+            "iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max", "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone Air"
+        }[code];
+        return n || code;
+    }
+    // which iPhones have a chip, for when the phone itself does not tell
+    function chipModels(chip: string): string {
+        return {
+            "A12": "XS, XS Max, XR",
+            "A13": "11, 11 Pro, SE (2)",
+            "A14": "12, 12 mini, 12 Pro",
+            "A15": "13, 14, SE (3)",
+            "A16": "14 Pro, 15, 15 Plus",
+            "A17 Pro": "15 Pro, 15 Pro Max",
+            "A18": "16, 16 Plus, 16 Pro, 16e"
+        }[chip] || "";
+    }
+    // what the device is beyond its name, in a few words: "iPhone 15 Pro · iOS 18.2 · photos,
+    // internet through the cable"
+    function aboutLine(d: var): string {
+        if (!d)
+            return "";
+        const a = d.about || {};
+        const p = root.phone(d);
+        const parts = [];
+        if (p && p.model) {
+            const os = p.class === "iPad" ? "iPadOS" : p.class === "Watch" ? "watchOS" : "iOS";
+            parts.push(root.appleModel(p.model) + (p.version ? " · " + os + " " + p.version : ""));
+        } else if (a.chip) {
+            const m = root.chipModels(a.chip);
+            parts.push(m ? T.f("{chip}: iPhone {models}", { chip: a.chip, models: m }) : a.chip);
+        }
+        const can = (a.can || []).map(c => ({ photos: T.tr("photos"), files: T.tr("files"), network: T.tr("internet through the cable") }[c])).filter(x => x);
+        if (can.length)
+            parts.push(T.list(can));
+        return parts.join(" · ");
+    }
+    // its battery, in words: "55%", "charging", ""
+    function batteryText(d: var): string {
+        const a = (d && d.about) || {};
+        if (a.battery !== undefined)
+            return a.charging === "charging" ? T.f("{n}%, charging", { n: a.battery }) : a.battery + "%";
+        return { charging: T.tr("Charging"), slow: T.tr("Charging slowly"), full: T.tr("Charged") }[a.charging] || "";
+    }
+    function batteryIcon(d: var): string {
+        const a = (d && d.about) || {};
+        if (a.charging === "charging" || a.charging === "slow")
+            return "battery_charging_full";
+        if (a.battery === undefined)
+            return "battery_full";
+        return a.battery < 15 ? "battery_alert" : a.battery < 50 ? "battery_3_bar" : a.battery < 85 ? "battery_5_bar" : "battery_full";
+    }
+    // the link, for the curious: "USB 2 · 480 Mbit/s · asks 500 mA"
+    function linkLine(d: var): string {
+        const a = (d && d.about) || {};
+        const parts = [];
+        if (a.speed !== undefined) {
+            const gen = a.speed >= 20000 ? "USB 3.2 2×2" : a.speed >= 10000 ? "USB 3.2" : a.speed >= 5000 ? "USB 3" : a.speed >= 480 ? "USB 2" : "USB 1";
+            parts.push(gen + " · " + (a.speed >= 1000 ? (a.speed / 1000) + " Gbit/s" : a.speed + " Mbit/s"));
+        }
+        if (a.power)
+            parts.push(T.f("asks {ma} mA", { ma: a.power }));
+        return parts.join(" · ");
+    }
+
     function name(d: var): string {
         if (!d)
             return "";
+        const ph = root.phone(d);
+        if (ph && ph.name)
+            return ph.name;
         if (d.removable === "fixed") {
             const n = {
                 keyboard: T.tr("Laptop keyboard"),

@@ -308,6 +308,32 @@ pub struct Device {
     /// the name and kinds of what was on it last).
     #[serde(default = "plugged")]
     pub present: bool,
+    /// More about it, from what the kernel shows (plugged devices only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
+}
+
+/// More about a device than its name (see `about`): only what it reports.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct About {
+    /// Its battery, percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
+    /// "charging", "slow" (charging slowly), "full", "no".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charging: Option<String>,
+    /// How fast it is connected, Mbit/s: 1.5 (as 1), 12, 480, 5000...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<u32>,
+    /// The power it asks for, mA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<u32>,
+    /// What it offers besides its kinds: "photos", "files", "network", "apple".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<String>,
+    /// An iPhone's chip: "A17 Pro".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip: Option<String>,
 }
 
 fn plugged() -> bool {

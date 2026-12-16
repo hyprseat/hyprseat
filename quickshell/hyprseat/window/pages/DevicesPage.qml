@@ -351,13 +351,28 @@ Page {
                         style: "mono"
                         color: Theme.onv
                         text: Model.port(row.device)
+
+                        // how it is connected, for the curious
+                        HoverHandler {
+                            id: linkHover
+                        }
+                        Tip {
+                            text: Model.linkLine(row.device)
+                            shown: linkHover.hovered
+                        }
                     }
                     Txt {
                         Layout.fillWidth: true
                         style: "sub"
-                        text: page.note(row.device)
+                        text: [page.note(row.device), Model.aboutLine(row.device)].filter(x => x).join(" · ")
                     }
                 }
+            }
+            Tag {
+                visible: Model.batteryText(row.device) !== ""
+                kind: (row.device.about || {}).battery < 15 ? "warn" : ""
+                icon: Model.batteryIcon(row.device)
+                text: Model.batteryText(row.device)
             }
             Tag {
                 visible: page.keeps(row.device)

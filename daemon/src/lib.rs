@@ -1,6 +1,7 @@
 //! hyprseatd: Hyprseat's privileged daemon. This crate holds its building blocks; the daemon binary
 //! and the development tools sit on top of them.
 
+pub mod about;
 pub mod api;
 pub mod audio;
 pub mod broker;

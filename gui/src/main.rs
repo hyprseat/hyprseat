@@ -17,6 +17,7 @@
 //! `~/.config/quickshell/hyprseat`; Quickshell is `qs`. $HYPRSEAT_SOCKET is the service's socket
 //! (/run/hyprseat/api.sock).
 
+mod apple;
 mod bridge;
 mod i18n;
 mod recent;

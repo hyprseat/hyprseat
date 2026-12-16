@@ -2436,6 +2436,7 @@ impl Daemon {
                         .map(|k| k.to_string())
                         .collect(),
                     present: true,
+                    about: crate::about::about(d),
                     id,
                 }
             })
@@ -2485,6 +2486,7 @@ impl Daemon {
                                 .collect(),
                         },
                         present: false,
+                        about: None,
                         id,
                     }
                 })

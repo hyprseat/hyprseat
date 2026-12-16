@@ -670,6 +670,31 @@ fn device_at(socket: &std::path::Path, path: &str) -> Result<String, String> {
 }
 
 /// Shows `seat0` on one of the caller's own outputs, in their own session.
+/// A device's `about`, as one field of `devices`: "battery=55% charging=no 480Mbit/s 500mA
+/// can=photos,network chip=A17 Pro".
+fn about_text(a: &api::About) -> String {
+    let mut out = Vec::new();
+    if let Some(b) = a.battery {
+        out.push(format!("battery={b}%"));
+    }
+    if let Some(c) = &a.charging {
+        out.push(format!("charging={c}"));
+    }
+    if let Some(s) = a.speed {
+        out.push(format!("{s}Mbit/s"));
+    }
+    if let Some(p) = a.power {
+        out.push(format!("{p}mA"));
+    }
+    if !a.can.is_empty() {
+        out.push(format!("can={}", a.can.join(",")));
+    }
+    if let Some(c) = &a.chip {
+        out.push(format!("chip={c}"));
+    }
+    out.join(" ")
+}
+
 fn show_here(output: &str, seconds: u32) -> Result<(), String> {
     let overlay = std::env::var_os("HYPRSEAT_OVERLAY")
         .map(PathBuf::from)
@@ -1028,7 +1053,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 } else {
                     "unplugged"
                 };
-                println!("{}\t{place}\t{sel}\t{kinds}\t{seat}\t{}", d.id, d.name);
+                let more = d.about.as_ref().map(about_text).unwrap_or_default();
+                println!(
+                    "{}\t{place}\t{sel}\t{kinds}\t{seat}\t{}\t{more}",
+                    d.id, d.name
+                );
             }
         }
         "outputs" => {

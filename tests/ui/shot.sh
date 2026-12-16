@@ -62,6 +62,10 @@ fake() {
     pids+=($!)
 }
 fake
+# an iPhone's own words, through a usbmuxd of its own (the bridge asks it: `phones`)
+export HYPRSEAT_USBMUXD=$run/usbmuxd HYPRSEAT_SYSFS=$run/sys
+python3 "$here/fake_usbmuxd.py" "$HYPRSEAT_USBMUXD" "$HYPRSEAT_SYSFS" >>"$run/fake.log" 2>&1 &
+pids+=($!)
 # a seat stopped twenty minutes ago, as the bridge remembers them
 mkdir -p "$XDG_STATE_HOME/hyprseat"
 cat >"$XDG_STATE_HOME/hyprseat/stopped.json" <<JSON

@@ -27,9 +27,12 @@ def out(name, maker, model, mode, seat=None, size=(527, 296), connected=True, en
             "size_mm": list(size) if connected else None}
 
 
-def dev(id, name, kinds, seat=None, removable="removable", hub=False, shared=(), present=True, selectable=True):
-    return {"id": id, "name": name, "removable": removable, "selectable": selectable, "hub": hub, "seat": seat,
-            "shared": list(shared), "kinds": kinds, "present": present}
+def dev(id, name, kinds, seat=None, removable="removable", hub=False, shared=(), present=True, selectable=True, about=None):
+    d = {"id": id, "name": name, "removable": removable, "selectable": selectable, "hub": hub, "seat": seat,
+         "shared": list(shared), "kinds": kinds, "present": present}
+    if about:
+        d["about"] = about
+    return d
 
 
 def seat(name, user, outputs, devices, number, state="running"):
@@ -53,13 +56,18 @@ S = {
     "devices": [
         dev("1-8:048d:c997", "ITE Device(8910) Keyboard", ["keyboard"], removable="fixed", selectable=False),
         dev("1-9:06cb:00f9", "Synaptics TM3562-003", ["touchpad"], removable="fixed", selectable=False),
-        dev("3-1:046d:b034", "Logitech MX Master 3S", ["pointer"]),
+        dev("3-1:046d:b034", "Logitech MX Master 3S", ["pointer"],
+            about={"battery": 55, "charging": "no", "speed": 12, "power": 98}),
+        # an iPhone: what the kernel tells (the bridge asks the rest of the fake usbmuxd)
+        dev("3-8:05ac:12a8", "iPhone", ["other"],
+            about={"charging": "slow", "speed": 480, "power": 500, "can": ["apple", "network", "photos"], "chip": "A17 Pro"}),
         dev("1-7:0408:5473", "Integrated Camera", ["webcam"], removable="fixed"),
         dev("3-3:b58e:9e84", "Blue Yeti", ["audio"], shared=["seat0", "tv"]),
         dev("1-4:05e3:0610", "Hub USB a 4 porte", ["hub"], seat="tv", hub=True),
         dev("1-4.1:046d:b342", "Logitech K380", ["keyboard"], seat="tv"),
         dev("1-4.2:1532:0083", "Razer Basilisk X", ["pointer"], seat="tv"),
-        dev("1-4.3:054c:0ce6", "DualSense", ["controller", "audio"], seat="tv"),
+        dev("1-4.3:054c:0ce6", "DualSense", ["controller", "audio"], seat="tv",
+            about={"battery": 80, "charging": "charging", "speed": 12, "power": 500}),
         dev("1-4.4:0781:5581", "SanDisk Ultra", ["storage"], seat="tv"),
         dev("2-3:05ac:024f", "Keychron K2", ["keyboard"], seat="studio"),
         dev("2-4:046d:c53f", "Logitech G305", ["pointer"], seat="studio"),
