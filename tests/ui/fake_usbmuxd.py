@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """usbmuxd for looking at the interface (tests/ui/shot.sh): one iPhone, with what an unpaired
-computer is told by its lockdownd. Usage: fake_usbmuxd.py <socket> <sysfs root>; it writes the
+computer is told by its lockdownd; trusted after a moment (it tells its name), then lost while
+still plugged in, as the real one does when a pairing breaks. Usage: fake_usbmuxd.py <socket> <sysfs root>; it writes the
 phone's busnum and devnum under <sysfs root>/bus/usb/devices/3-8, where the fake service has it."""
 import os
 import socket
@@ -16,6 +17,7 @@ for k, v in {"busnum": "3", "devnum": "12", "idVendor": "05ac", "idProduct": "12
         f.write(v + "\n")
 
 TRUSTED = threading.Event()
+LOST = threading.Event()
 PHONE = {"DeviceName": "iPhone di giulia", "ProductType": "iPhone16,1", "ProductVersion": "18.2", "DeviceClass": "iPhone"}
 
 
@@ -51,7 +53,13 @@ def serve(c):
             threading.Event().wait(4)
             TRUSTED.set()
             mux_reply(c, plist({"MessageType": "Paired", "DeviceID": 1}))
+            # then loses it, still plugged in, as usbmuxd does when a pairing breaks half way
+            threading.Event().wait(4)
+            LOST.set()
+            mux_reply(c, plist({"MessageType": "Detached", "DeviceID": 1}))
             threading.Event().wait(3600)
+        elif "ListDevices" in req and LOST.is_set():
+            mux_reply(c, '<plist version="1.0"><dict><key>DeviceList</key><array/></dict></plist>')
         elif "ListDevices" in req:
             mux_reply(c, '<plist version="1.0"><dict><key>DeviceList</key><array><dict><key>DeviceID</key><integer>1</integer>'
                          '<key>MessageType</key><string>Attached</string><key>Properties</key><dict><key>ConnectionType</key>'

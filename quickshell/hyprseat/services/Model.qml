@@ -281,10 +281,15 @@ Singleton {
     // by device id: {name, model, version, class}
     property var phones: ({})
 
+    // what usbmuxd tells now; a phone it lost while still plugged in (it drops one whose pairing
+    // fails half way) keeps what it told until it is unplugged
     function setPhones(list: var): void {
         const m = {};
+        for (const id of Object.keys(root.phones))
+            if (Service.devices.some(d => d.present && d.id === id))
+                m[id] = root.phones[id];
         for (const p of list || [])
-            m[p.device] = p;
+            m[p.device] = Object.assign({}, m[p.device] || {}, ...Object.keys(p).filter(k => p[k] !== "").map(k => ({ [k]: p[k] })));
         root.phones = m;
     }
     function askPhones(): void {
@@ -314,6 +319,12 @@ Singleton {
         target: Service
 
         function onDevicesChanged(): void {
+            // unplugged: forgotten (another phone may come on the same port)
+            const kept = {};
+            for (const id of Object.keys(root.phones))
+                if (Service.devices.some(d => d.present && d.id === id))
+                    kept[id] = root.phones[id];
+            root.phones = kept;
             phonesSoon.restart();
         }
         // usbmuxd's news, through the bridge: a phone trusted tells more at once
