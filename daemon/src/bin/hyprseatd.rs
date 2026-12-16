@@ -213,6 +213,15 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // A thread that panics may leave a lock poisoned and the service half working, refusing
+    // everything while systemd sees it running. The whole service ends instead, and systemd starts
+    // it again (Restart=on-failure): it recovers from the real state (docs/design/hyprseatd.md).
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        eprintln!("hyprseatd: a thread panicked: the service ends, to start again clean");
+        std::process::abort();
+    }));
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

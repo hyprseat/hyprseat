@@ -120,6 +120,19 @@ The daemon keeps no state that the system does not already show:
 The rule files are the journal: they name their devices, and the real state (the running
 compositors, the logind sessions, the mounts) is the rest of it.
 
+A thread of the daemon that panics ends the whole daemon (a panic hook aborts): a poisoned lock
+would otherwise leave it running and refusing everything, which systemd cannot see. systemd starts
+it again (`Restart=on-failure`), and it recovers as above; setups that start by themselves bring
+their seats back.
+
+`hyprseatd.service` has no sandboxing options, on purpose. The daemon mounts the seats' storage for
+their users, so it must stay in the host's mount namespace (`ProtectSystem`, `ProtectHome`,
+`PrivateTmp` and the like would give it one of its own, and its mounts would show nowhere else);
+and the seats' sessions are its descendants, so what limits it (`NoNewPrivileges`, seccomp filters
+such as `RestrictRealtime` or `SystemCallFilter`) would limit every desktop a seat runs: no sudo,
+no realtime audio. Its boundary is the API instead: a closed set of operations, the peer's
+credentials, the policy.
+
 ## API v1
 
 | op | from | does |
