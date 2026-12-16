@@ -223,6 +223,16 @@ Admin:
 | Pronto: schermo, tastiera o mouse, persona; Crea la prima postazione | API |
 | Salta, lo faccio dopo; non si ripresenta | UI (`app.json`) |
 
+**Fatto** (`window/pages/WelcomePage.qml`): si apre da sé la prima volta che un admin apre la
+finestra, una volta sola. Differenze:
+- Controlli: quelli che servono alla prima postazione, più ogni altro che non va; il servizio spento
+  torna verde da sé quando risponde, oltre a Ricontrolla.
+- Aspetto: i colori della fonte trovata (non solo Caelestia); «Icona e pannello all'accesso» spento e
+  spiegato quando l'unità utente non c'è.
+- Persone: aggiungere e togliere un account è subito una regola (`policy-edit`), non alla fine.
+- Pronto: gli schermi liberi prima di quelli da prestare; «Nessuno scelto» propone anche la
+  schermata di accesso.
+
 ## Lavoro nel daemon e nel bridge (NUOVO)
 
 1. **Fatto.** `api::Device.kinds` (il primo è quello da mostrare): keyboard, pointer, touchpad, controller, audio, webcam, hub, storage, other.

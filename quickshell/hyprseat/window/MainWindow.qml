@@ -35,8 +35,40 @@ FloatingWindow {
         }
     }
 
+    // the first time an admin opens it: the first start, once
+    property bool welcomeAsked: false
+    function maybeWelcome(): void {
+        if (win.welcomeAsked || !Prefs.loaded || !Service.seatsKnown)
+            return;
+        win.welcomeAsked = true;
+        if (Service.admin && !Prefs.onboarded && Nav.page === "seats" && Nav.dialog === "")
+            Nav.page = "welcome";
+    }
+    Connections {
+        target: Service
+
+        function onSeatsKnownChanged(): void {
+            win.maybeWelcome();
+        }
+    }
+    Connections {
+        target: Prefs
+
+        function onLoadedChanged(): void {
+            win.maybeWelcome();
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: Nav.page === "welcome"
+        focus: active
+        source: "pages/WelcomePage.qml"
+    }
+
     RowLayout {
         anchors.fill: parent
+        visible: Nav.page !== "welcome"
         spacing: 0
 
         Sidebar {
@@ -88,5 +120,8 @@ FloatingWindow {
         anchors.fill: parent
     }
 
-    Component.onCompleted: Doctor.run()
+    Component.onCompleted: {
+        Doctor.run();
+        maybeWelcome();
+    }
 }

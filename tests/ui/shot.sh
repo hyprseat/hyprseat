@@ -10,6 +10,7 @@
 #   caelestia                 # also run Caelestia's shell (its bar, for the attached panel)
 #   hypr dispatch ...         # hyprctl in that Hyprland
 #   keys -k Tab -k space      # wtype into that Hyprland (a virtual keyboard of its own)
+#   down / up                 # the stand-in service stops answering, and comes back
 #   hlog virtual|permission   # the lines of Hyprland's log that match
 #   END
 # SHOT_SIZE (1600x1000), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
@@ -53,7 +54,12 @@ esac
 
 socket=$run/api.sock
 export HYPRSEAT_FIXTURES=$run/fix
-HYPRSEAT_SHOT_AS=${SHOT_AS:-} python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >"$run/fake.log" 2>&1 & pids+=($!)
+fake() {
+    HYPRSEAT_SHOT_AS=${SHOT_AS:-} python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >>"$run/fake.log" 2>&1 &
+    fakepid=$!
+    pids+=($!)
+}
+fake
 # a seat stopped twenty minutes ago, as the bridge remembers them
 mkdir -p "$XDG_STATE_HOME/hyprseat"
 cat >"$XDG_STATE_HOME/hyprseat/stopped.json" <<JSON
@@ -96,6 +102,9 @@ while read -r cmd rest; do
         pids+=($!)
         sleep 3
         ;;
+    # the service stops answering, and comes back
+    down) kill "$fakepid" && rm -f "$socket" ;;
+    up) fake && sleep 1 ;;
     log) cat "$run/qs.log" "$run/ipc.log" 2>/dev/null ;;
     hlog) grep -iE "${rest:-.}" "$run/hyprland.log" ;;
     *) echo "unknown: $cmd" >&2 ;;
