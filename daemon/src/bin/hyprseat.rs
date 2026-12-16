@@ -9,23 +9,29 @@
 //!   hyprseat lock | sign-out
 //!   hyprseat [--socket PATH] watch
 //!   hyprseat [--socket PATH] start <seat> --output <output>... --device <claim>... [--user <user>]
-//!   hyprseat [--socket PATH] stop <seat>
+//!   hyprseat [--socket PATH] stop [--grace N] <seat>
 //!   hyprseat [--socket PATH] assign <claim> <seat>
 //!   hyprseat [--socket PATH] unassign <claim>
 //!   hyprseat [--socket PATH] share <claim> <seat>[:ro]...
 //!   hyprseat [--socket PATH] unshare <claim>
 //!   hyprseat [--socket PATH] media
-//!   hyprseat [--socket PATH] eject [--force] <claim>|<path>
+//!   hyprseat [--socket PATH] eject [--force] [--user <user> [--wait]] <claim>|<path>
 //!   hyprseat [--socket PATH] mount <claim>
 //!   hyprseat [--socket PATH] audio [<output> <seat>|seat0|follow]
 //!   hyprseat [--socket PATH] provide
-//!   hyprseat [--socket PATH] identify [--seconds N] [--exclude <claim>]...
+//!   hyprseat [--socket PATH] identify [--seconds N] [--exclude <claim>]... [--held]
+//!   hyprseat [--socket PATH] notices
 //!   hyprseat [--socket PATH] setups
 //!   hyprseat [--socket PATH] setup save <name> [--seat <seat>]... [--share <claim>]...
 //!                                   [--audio <output>]... [--starts manual|login|outputs]
+//!   hyprseat [--socket PATH] setup edit <name> [--rename <name>] [--starts manual|login|outputs]
+//!                                   [--seat <seat>]... [--share <claim>]...|--no-shares
+//!                                   [--audio <output>]...|--no-audio
 //!   hyprseat [--socket PATH] setup apply|delete <name>
+//!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off]
+//!   hyprseat [--socket PATH] colour <seat> <1-16>
 //!   hyprseat [--socket PATH] recover
-//!   hyprseat [--socket PATH] doctor
+//!   hyprseat [--socket PATH] doctor [--json]
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter|lender> <name>]
 //!   hyprseat [--socket PATH] login-screen [on|off]
 //!   hyprseat help [<command>] | --version
@@ -108,6 +114,13 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 /// Bytes as people read them: `1.2 GB` (powers of 1000, as drives are sold).
 fn gb(n: u64) -> String {
@@ -273,29 +286,115 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
 }
 
 /// What `doctor` found: lines, and whether anything is missing.
+/// `doctor`'s checks: printed as they come, or kept for `--json`.
 struct Report {
     failed: bool,
+    json: bool,
+    checks: Vec<serde_json::Value>,
 }
 
 impl Report {
-    fn ok(&mut self, what: impl AsRef<str>) {
-        println!("ok    {}", what.as_ref());
-    }
-    fn warn(&mut self, what: impl AsRef<str>) {
-        println!("warn  {}", what.as_ref());
-    }
-    fn fail(&mut self, what: impl AsRef<str>) {
-        println!("FAIL  {}", what.as_ref());
-        self.failed = true;
-    }
-    fn check(&mut self, good: bool, ok: impl AsRef<str>, fail: impl AsRef<str>) -> bool {
-        if good {
-            self.ok(ok);
+    /// One check: `id` says which (the app names it in the user's language), `detail` what it
+    /// found (names, paths), `text` the line for people reading the terminal.
+    fn add(&mut self, id: &str, status: &str, detail: impl Into<String>, text: impl AsRef<str>) {
+        if status == "fail" {
+            self.failed = true;
+        }
+        if self.json {
+            self.checks.push(serde_json::json!({
+                "id": id,
+                "status": status,
+                "detail": detail.into(),
+            }));
         } else {
-            self.fail(fail);
+            let tag = match status {
+                "ok" => "ok   ",
+                "warn" => "warn ",
+                _ => "FAIL ",
+            };
+            println!("{tag} {}", text.as_ref());
+        }
+    }
+    fn ok(&mut self, id: &str, detail: impl Into<String>, text: impl AsRef<str>) {
+        self.add(id, "ok", detail, text);
+    }
+    fn warn(&mut self, id: &str, detail: impl Into<String>, text: impl AsRef<str>) {
+        self.add(id, "warn", detail, text);
+    }
+    fn fail(&mut self, id: &str, detail: impl Into<String>, text: impl AsRef<str>) {
+        self.add(id, "fail", detail, text);
+    }
+    fn check(
+        &mut self,
+        id: &str,
+        good: bool,
+        detail: impl Into<String>,
+        ok: impl AsRef<str>,
+        fail: impl AsRef<str>,
+    ) -> bool {
+        if good {
+            self.ok(id, detail, ok);
+        } else {
+            self.fail(id, detail, fail);
         }
         good
     }
+}
+
+/// What runs, for `doctor`: Hyprseat, the seats' compositor and its library (release, patches),
+/// Quickshell.
+fn versions() -> serde_json::Value {
+    let mut v = serde_json::json!({ "hyprseat": env!("CARGO_PKG_VERSION") });
+    // written when the compositor is built: `<name> <release> <patches> <commit>`
+    if let Ok(text) = std::fs::read_to_string("/opt/hyprseat/share/hyprseat/versions") {
+        for l in text.lines() {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if let [name, release, patches, commit] = f[..] {
+                v[name.to_lowercase()] = serde_json::json!({
+                    "release": release,
+                    "patches": patches.parse::<u32>().unwrap_or(0),
+                    "commit": commit,
+                });
+            }
+        }
+    }
+    if v.get("hyprland").is_none() {
+        // built before that file: its tag says how many commits past the release
+        if let Ok(out) = std::process::Command::new("/opt/hyprseat/bin/Hyprland")
+            .arg("--version")
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(tag) = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Tag: v"))
+                .and_then(|t| t.split(',').next())
+            {
+                let mut it = tag.splitn(3, '-');
+                let release = it.next().unwrap_or_default();
+                let patches = it.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+                v["hyprland"] = serde_json::json!({ "release": release, "patches": patches });
+            }
+            if let Some(aq) = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Aquamarine: built against "))
+                .and_then(|t| t.split(',').next())
+            {
+                v["aquamarine"] = serde_json::json!({ "release": aq });
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("qs").arg("--version").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(q) = text
+            .split_whitespace()
+            .nth(1)
+            .filter(|_| text.starts_with("Quickshell"))
+        {
+            v["quickshell"] = serde_json::json!({ "release": q });
+        }
+    }
+    v
 }
 
 /// Connected outputs, as the kernel names them (`HDMI-A-1`, ...).
@@ -356,121 +455,224 @@ fn show_here(output: &str, seconds: u32) -> Result<(), String> {
     }
 }
 
-fn doctor(socket: &std::path::Path) -> Result<bool, String> {
-    let mut r = Report { failed: false };
+fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
+    let mut r = Report {
+        failed: false,
+        json,
+        checks: Vec::new(),
+    };
     // SAFETY: plain query.
     let me = User::name_of(unsafe { libc::getuid() }).unwrap_or_default();
     match call(socket, Op::Hello) {
         Ok(h) => {
-            r.ok(format!(
-                "hyprseatd {} (API {}) at {}",
+            let d = format!(
+                "hyprseatd {}, API {}",
                 h.daemon.unwrap_or_default(),
-                h.version.unwrap_or_default(),
-                socket.display()
-            ));
+                h.version.unwrap_or_default()
+            );
+            r.ok("service", d.clone(), format!("{d} at {}", socket.display()));
             r.check(
+                "provider",
                 h.provider == Some(true),
+                "hyprseat provide",
                 "this session provides its outputs (hyprseat provide)",
                 "no display provider for you: add `exec-once = hyprseat provide` to your session",
             );
         }
         Err(e) => {
-            r.fail(e);
+            r.fail("service", e.clone(), e);
         }
     }
     let policy = match Policy::load(std::path::Path::new(policy::PATH)) {
         Ok(p) => {
-            r.ok(format!("policy {}", policy::PATH));
+            r.ok("policy", policy::PATH, format!("policy {}", policy::PATH));
             Some(p)
         }
         Err(e) => {
-            r.fail(format!("policy {}: {e}", policy::PATH));
+            r.fail(
+                "policy",
+                format!("{}: {e}", policy::PATH),
+                format!("policy {}: {e}", policy::PATH),
+            );
             None
         }
     };
     if let Some(p) = &policy {
         r.check(
+            "admin",
             p.admins.contains(&me),
+            me.clone(),
             format!("{me} is an admin"),
             format!("{me} is not an admin of the policy"),
         );
+        let missing: Vec<&String> = p
+            .users
+            .iter()
+            .filter(|u| User::by_name(u).is_none())
+            .collect();
         if p.users.is_empty() {
-            r.fail("the policy names no seat user");
-        }
-        for u in &p.users {
-            r.check(
-                User::by_name(u).is_some(),
-                format!("seat user {u}"),
-                format!("seat user {u} does not exist"),
+            r.fail("seat-users", "", "the policy names no seat user");
+        } else if !missing.is_empty() {
+            let m = missing
+                .iter()
+                .map(|u| u.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            r.fail(
+                "seat-users",
+                m.clone(),
+                format!("seat users that do not exist: {m}"),
             );
+        } else {
+            let all = p.users.join(", ");
+            r.ok("seat-users", all.clone(), format!("seat users {all}"));
         }
         match &p.greeter {
-            None => r.warn("no greeter account: seats start only with --user"),
+            None => r.warn(
+                "greeter",
+                "",
+                "no greeter account: seats start only with --user",
+            ),
             Some(g) => {
                 r.check(
+                    "greeter",
                     User::by_name(g).is_some(),
+                    g.clone(),
                     format!("greeter account {g}"),
                     format!("greeter account {g} does not exist"),
                 );
                 let sddm = SddmConfig::system();
                 let greeter = std::path::Path::new("/usr/bin/sddm-greeter-qt6");
-                r.check(
-                    greeter.exists(),
-                    format!("login screen: {}", greeter.display()),
-                    "no /usr/bin/sddm-greeter-qt6 (package sddm)",
-                );
-                match &sddm.theme {
-                    Some(t) => {
-                        r.check(
-                            t.is_dir(),
-                            format!("login screen theme {}", t.display()),
+                let theme = sddm.theme.as_ref().map(|t| {
+                    t.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                });
+                let detail = format!("SDDM, {}", theme.as_deref().unwrap_or("default"));
+                if !greeter.exists() {
+                    r.fail(
+                        "login-screen",
+                        detail,
+                        "no /usr/bin/sddm-greeter-qt6 (package sddm)",
+                    );
+                } else {
+                    match &sddm.theme {
+                        Some(t) if !t.is_dir() => r.fail(
+                            "login-screen",
+                            detail,
                             format!("theme {} (/etc/sddm.conf) is missing", t.display()),
-                        );
+                        ),
+                        Some(t) => r.ok(
+                            "login-screen",
+                            detail,
+                            format!("login screen theme {}", t.display()),
+                        ),
+                        None => r.ok(
+                            "login-screen",
+                            detail,
+                            "login screen theme: SDDM's built-in one",
+                        ),
                     }
-                    None => r.ok("login screen theme: SDDM's built-in one"),
                 }
             }
         }
     }
-    for s in ["hyprseat", "hyprseat-login"] {
-        let path = std::path::Path::new("/etc/pam.d").join(s);
-        r.check(
-            path.exists(),
-            format!("PAM service {}", path.display()),
-            format!("no {} (scripts/dev-install.sh)", path.display()),
-        );
-    }
+    let pam: Vec<&str> = ["hyprseat", "hyprseat-login"]
+        .into_iter()
+        .filter(|s| !std::path::Path::new("/etc/pam.d").join(s).exists())
+        .collect();
+    r.check(
+        "pam",
+        pam.is_empty(),
+        if pam.is_empty() {
+            "hyprseat, hyprseat-login".to_string()
+        } else {
+            pam.join(", ")
+        },
+        "PAM services /etc/pam.d/hyprseat, /etc/pam.d/hyprseat-login",
+        format!(
+            "no /etc/pam.d/{} (scripts/dev-install.sh)",
+            pam.join(", /etc/pam.d/")
+        ),
+    );
     let hyprland = std::path::Path::new("/opt/hyprseat/bin/Hyprland");
     r.check(
+        "compositor",
         hyprland.exists(),
+        hyprland.display().to_string(),
         format!("secondary compositor {}", hyprland.display()),
         format!("no {}", hyprland.display()),
     );
     let outputs = connected_outputs();
+    let total = std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("status").exists())
+        .count();
+    let detail = format!("{} / {total}", outputs.len());
     if outputs.len() > 1 {
-        r.ok(format!("connected outputs: {}", outputs.join(", ")));
+        r.ok(
+            "outputs",
+            detail,
+            format!("connected outputs: {}", outputs.join(", ")),
+        );
     } else {
-        r.warn(format!(
-            "connected outputs: {} (a seat needs one more than the session keeps)",
-            if outputs.is_empty() {
-                "none".into()
-            } else {
-                outputs.join(", ")
-            }
-        ));
+        r.warn(
+            "outputs",
+            detail,
+            format!(
+                "connected outputs: {} (a seat needs one more than the session keeps)",
+                if outputs.is_empty() {
+                    "none".into()
+                } else {
+                    outputs.join(", ")
+                }
+            ),
+        );
     }
     if let Ok(d) = call(socket, Op::Devices) {
         let devices = d.devices.unwrap_or_default();
         let free: Vec<_> = devices
             .iter()
-            .filter(|d| d.selectable && d.seat.is_none())
-            .map(|d| format!("{} ({})", d.id, d.name))
+            .filter(|d| d.present && d.selectable && d.seat.is_none() && d.shared.is_empty())
             .collect();
-        if free.is_empty() {
-            r.warn("no USB input device a seat could take now");
+        let input = |k: &str| free.iter().any(|d| d.kinds.iter().any(|x| x == k));
+        let names = free
+            .iter()
+            .map(|d| format!("{} ({})", d.id, d.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let missing: Vec<&str> = [
+            (!input("keyboard")).then_some("keyboard"),
+            (!input("pointer") && !input("touchpad")).then_some("mouse"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !missing.is_empty() {
+            r.warn(
+                "free-input",
+                names,
+                format!(
+                    "no free {}: a new seat needs one (plug it in, or move it from a seat)",
+                    missing.join(" or ")
+                ),
+            );
         } else {
-            r.ok(format!("devices a seat could take: {}", free.join(", ")));
+            r.ok(
+                "free-input",
+                names.clone(),
+                format!("devices a seat could take: {names}"),
+            );
         }
+    }
+    if json {
+        let out = serde_json::json!({
+            "checks": r.checks,
+            "versions": versions(),
+        });
+        println!("{out}");
     }
     Ok(!r.failed)
 }
@@ -480,12 +682,13 @@ const HELP: &[(&str, &str, &str)] = &[
     ("status", "status", "the seats: state, screens, user, devices"),
     ("devices", "devices", "USB devices, hubs and ports, and who holds them"),
     ("outputs", "outputs", "the screens, and the seat holding each"),
-    ("identify", "identify [--seconds N] [--exclude <claim>]...", "press a key or move a mouse: it names that device"),
+    ("identify", "identify [--seconds N] [--exclude <claim>]... [--held]", "press a key or move a mouse: it names that device (--held: also those of seats, and whose)"),
+    ("notices", "notices", "what you were told in the last ten minutes: drives to unplug, your seat stopping..."),
     ("show", "show <output> [--seconds N]", "the name of its seat on that screen, for a few seconds"),
     ("lend", "lend <output>", "take a screen off your desktop, for the seats"),
     ("reclaim", "reclaim <output>", "put a screen back on your desktop, where it was"),
     ("start", "start <seat> --output <output>... --device <claim>... [--user <user>]", "a seat; without --user it shows the login screen"),
-    ("stop", "stop <seat>", "end a seat: its devices come back to you"),
+    ("stop", "stop [--grace N] <seat>", "end a seat: its devices come back to you (--grace: whoever is there gets N seconds to save)"),
     ("lock", "lock", "at a seat: lock your screen"),
     ("sign-out", "sign-out", "at a seat: end your desktop, back to the login screen"),
     ("assign", "assign <claim> <seat>", "move a device to a seat now, even in use"),
@@ -493,17 +696,19 @@ const HELP: &[(&str, &str, &str)] = &[
     ("share", "share <claim> <seat>[:ro]...", "share a device with the seats named (seat0: you)"),
     ("unshare", "unshare <claim>", "end a share: the device comes back to you"),
     ("media", "media", "the sticks mounted for seats and shares"),
-    ("eject", "eject [--force] <claim>|<path>", "close your side of a stick"),
+    ("eject", "eject [--force] [--user <user> [--wait]] <claim>|<path>", "close your side of a stick (--user: theirs, for admins; --wait: tell them and wait for their files)"),
     ("mount", "mount <claim>", "open again a stick you ejected"),
     ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
     ("setups", "setups", "the saved setups (*: the one running)"),
-    ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself"),
+    ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
+    ("settings", "settings [transition on|off] [notices on|off]", "for the whole computer: the screen between a seat's desktops, the notices at the seats"),
+    ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
     ("watch", "watch", "a line each time something changes"),
     ("provide", "provide", "lend this session's screens to the seats (for the session's whole life)"),
     ("policy", "policy [add|remove <admin|user|greeter|lender> <name>]", "who may do what"),
     ("login-screen", "login-screen [on|off]", "this computer's login screen lending the seats their screens"),
     ("recover", "recover", "give back what no seat holds"),
-    ("doctor", "doctor", "check the system (changes nothing)"),
+    ("doctor", "doctor [--json]", "check the system (changes nothing); --json for programs, with the versions"),
     ("help", "help [<command>]", "this, or one command's"),
 ];
 
@@ -551,13 +756,19 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 println!("no secondary seats");
             }
             for s in seats {
+                let stopping = s
+                    .stopping
+                    .map(|t| format!("\tstops in {} s", t.saturating_sub(now())))
+                    .unwrap_or_default();
                 println!(
-                    "{}\t{}\t{}\tuser {}\t{}",
+                    "{}\t{}\t{}\tuser {}\t{}\t#{} colour {}{stopping}",
                     s.seat,
                     s.state,
                     s.outputs.join(","),
                     s.user,
-                    s.devices.join(" ")
+                    s.devices.join(" "),
+                    s.number,
+                    s.colour
                 );
             }
         }
@@ -703,9 +914,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("seat {seat} started");
         }
         "stop" => {
-            let seat = args.next().ok_or("stop needs a seat name")?;
-            call(&socket, Op::Stop { seat: seat.clone() })?;
-            println!("seat {seat} stopped");
+            let mut grace = None;
+            let mut seat = args.next().ok_or("stop needs a seat name")?;
+            if seat == "--grace" {
+                let v = args.next().ok_or("--grace needs seconds")?;
+                grace = Some(v.parse().map_err(|_| format!("bad --grace {v}"))?);
+                seat = args.next().ok_or("stop needs a seat name")?;
+            }
+            let r = call(
+                &socket,
+                Op::Stop {
+                    seat: seat.clone(),
+                    grace,
+                },
+            )?;
+            match r.until {
+                Some(t) => println!(
+                    "seat {seat} stops in {} s, or when its user signs out",
+                    t.saturating_sub(now())
+                ),
+                None => println!("seat {seat} stopped"),
+            }
         }
         "assign" | "unassign" => {
             let device = args.next().ok_or(format!("{cmd} needs a device"))?;
@@ -767,26 +996,45 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "eject" => {
-            let mut force = false;
+            let (mut force, mut wait, mut user) = (false, false, None);
             let mut device = args.next().ok_or("eject needs a device")?;
-            if device == "--force" {
-                force = true;
+            loop {
+                match device.as_str() {
+                    "--force" => force = true,
+                    "--wait" => wait = true,
+                    "--user" => user = Some(args.next().ok_or("--user needs a name")?),
+                    _ => break,
+                }
                 device = args.next().ok_or("eject needs a device")?;
+            }
+            if wait && user.is_none() {
+                return Err("--wait is for --user: your own files you close yourself".into());
             }
             if device.starts_with('/') {
                 device = device_at(&socket, &device)?;
             }
             // not one of the programs keeping it busy (a file manager runs us in the folder)
             let _ = std::env::set_current_dir("/");
-            let unplug = call(
+            let r = call(
                 &socket,
                 Op::Eject {
                     device: device.clone(),
                     force,
+                    user: user.clone(),
+                    wait,
                 },
-            )?
-            .unplug
-            .unwrap_or_default();
+            )?;
+            if r.waiting == Some(true) {
+                for o in r.open.unwrap_or_default() {
+                    println!("{}\t{} ({})", o.path, o.program, o.pid);
+                }
+                println!(
+                    "{} was told; {device} is ejected once these are closed",
+                    user.unwrap_or_default()
+                );
+                return Ok(());
+            }
+            let unplug = r.unplug.unwrap_or_default();
             if unplug.is_empty() {
                 println!("{device} closed for you; others still use it");
             } else {
@@ -850,7 +1098,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "setup" => {
-            let verb = args.next().ok_or("setup needs save, apply or delete")?;
+            let verb = args
+                .next()
+                .ok_or("setup needs save, edit, apply or delete")?;
             let name = args.next().ok_or(format!("setup {verb} needs a name"))?;
             let op = match verb.as_str() {
                 "apply" => Op::SetupApply { name: name.clone() },
@@ -909,11 +1159,43 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         starts,
                     }
                 }
+                "edit" => {
+                    let (mut rename, mut starts) = (None, None);
+                    let (mut seats, mut shares, mut audio) = (None, None, None);
+                    while let Some(a) = args.next() {
+                        if a == "--no-shares" || a == "--no-audio" {
+                            *if a == "--no-shares" {
+                                &mut shares
+                            } else {
+                                &mut audio
+                            } = Some(Vec::new());
+                            continue;
+                        }
+                        let v = args.next().ok_or(format!("{a} needs a value"))?;
+                        match a.as_str() {
+                            "--rename" => rename = Some(v),
+                            "--starts" => starts = Some(v),
+                            "--seat" => seats.get_or_insert_with(Vec::new).push(v),
+                            "--share" => shares.get_or_insert_with(Vec::new).push(v),
+                            "--audio" => audio.get_or_insert_with(Vec::new).push(v),
+                            _ => return Err(format!("unknown argument {a}")),
+                        }
+                    }
+                    Op::SetupEdit {
+                        name: name.clone(),
+                        rename,
+                        starts,
+                        seats,
+                        shares,
+                        audio,
+                    }
+                }
                 v => return Err(format!("unknown setup command {v}")),
             };
             let r = call(&socket, op)?;
             match verb.as_str() {
                 "save" => println!("setup {name} saved"),
+                "edit" => println!("setup {name} changed"),
                 "delete" => println!("setup {name} deleted"),
                 _ => {
                     let problems = r.problems.unwrap_or_default();
@@ -928,8 +1210,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "identify" => {
-            let (mut exclude, mut seconds) = (Vec::new(), None);
+            let (mut exclude, mut seconds, mut held) = (Vec::new(), None, false);
             while let Some(a) = args.next() {
+                if a == "--held" {
+                    held = true;
+                    continue;
+                }
                 let v = args.next().ok_or(format!("{a} needs a value"))?;
                 match a.as_str() {
                     "--exclude" => exclude.push(v),
@@ -940,9 +1226,77 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 }
             }
             eprintln!("hyprseat: press a key or move the device you mean");
-            match call(&socket, Op::Identify { exclude, seconds })?.identified {
-                Some(i) => println!("{}\t{}\t{}", i.device, i.kind, i.name),
+            let op = Op::Identify {
+                exclude,
+                seconds,
+                held,
+            };
+            match call(&socket, op)?.identified {
+                Some(i) => {
+                    let whose = match (&i.seat, i.shared.is_empty()) {
+                        (Some(s), _) => format!("seat {s}"),
+                        (None, false) => format!("shared {}", i.shared.join(",")),
+                        (None, true) => "-".into(),
+                    };
+                    println!("{}\t{}\t{whose}\t{}", i.device, i.kind, i.name)
+                }
                 None => return Err("nothing was used in time".into()),
+            }
+        }
+        "settings" => {
+            let (mut transition, mut notices) = (None, None);
+            while let Some(k) = args.next() {
+                let v = match args.next().as_deref() {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => return Err(format!("{k} needs on or off")),
+                };
+                match k.as_str() {
+                    "transition" => transition = Some(v),
+                    "notices" => notices = Some(v),
+                    _ => return Err(format!("unknown setting {k} (transition, notices)")),
+                }
+            }
+            let s = call(
+                &socket,
+                Op::Settings {
+                    transition,
+                    notices,
+                },
+            )?
+            .settings
+            .unwrap_or_default();
+            let on = |b: bool| if b { "on" } else { "off" };
+            println!("transition\t{}", on(s.transition));
+            println!("notices\t{}", on(s.notices));
+        }
+        "colour" => {
+            let seat = args.next().ok_or("colour needs a seat")?;
+            let v = args.next().ok_or("colour needs a number, 1 to 16")?;
+            let colour = v.parse().map_err(|_| format!("bad colour {v}"))?;
+            call(
+                &socket,
+                Op::SeatColour {
+                    seat: seat.clone(),
+                    colour,
+                },
+            )?;
+            println!("seat {seat}: colour {colour}");
+        }
+        "notices" => {
+            for n in call(&socket, Op::Notices)?.notices.unwrap_or_default() {
+                let mut what = vec![n.kind.clone()];
+                what.extend(n.seat.map(|s| format!("seat {s}")));
+                if !n.name.is_empty() {
+                    what.push(n.name.clone());
+                }
+                what.extend(n.by.map(|b| format!("by {b}")));
+                what.extend(n.until.map(|t| format!("in {} s", t.saturating_sub(now()))));
+                what.extend(n.readonly.filter(|r| *r).map(|_| "read-only".to_string()));
+                if !n.files.is_empty() {
+                    what.push(n.files.join(", "));
+                }
+                println!("{}\t{}", n.at, what.join("\t"));
             }
         }
         "recover" => {
@@ -955,7 +1309,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "doctor" => {
-            if !doctor(&socket)? {
+            let json = match args.next().as_deref() {
+                None => false,
+                Some("--json") => true,
+                Some(a) => return Err(format!("unknown argument {a}")),
+            };
+            if !doctor(&socket, json)? && !json {
                 return Err("something is missing (FAIL above)".into());
             }
         }

@@ -136,6 +136,11 @@ pub struct Daemon {
     panels: Mutex<BTreeMap<String, (u32, String)>>,
     /// What is remembered between runs (`memory`): written to `cfg.memory` on each change.
     memory: Mutex<crate::memory::Memory>,
+    notices: crate::notices::Notices,
+    /// Seats stopping with grace: by seat id, when.
+    stopping: Mutex<BTreeMap<String, u64>>,
+    /// Ejects waiting for someone to close their files: (device, uid).
+    ejecting: Mutex<BTreeSet<(String, u32)>>,
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -219,6 +224,9 @@ impl Daemon {
             outputs_seen: Mutex::new(BTreeSet::new()),
             panels: Mutex::new(BTreeMap::new()),
             memory: Mutex::new(crate::memory::Memory::default()),
+            notices: crate::notices::Notices::default(),
+            stopping: Mutex::new(BTreeMap::new()),
+            ejecting: Mutex::new(BTreeSet::new()),
         });
         if let Some(path) = &d.cfg.memory {
             match crate::memory::load(path) {
@@ -306,6 +314,7 @@ impl Daemon {
         self.events.update("audio", &self.audio_now());
         self.events.update("policy", &*self.policy.read().unwrap());
         self.events.update("setups", &self.setups_now());
+        self.events.update("notices", &self.notices.last());
     }
 
     /// The doors seats and shares should have now: a seat's devices for its user, a share's for
@@ -832,11 +841,34 @@ impl Daemon {
             } => self.setup_save(peer, &name, &seats, &shares, &audio, &starts),
             Op::SetupApply { name } => self.setup_apply(peer, &name),
             Op::SetupDelete { name } => self.setup_delete(peer, &name),
+            Op::SetupEdit {
+                name,
+                rename,
+                starts,
+                seats,
+                shares,
+                audio,
+            } => self.setup_edit(
+                peer,
+                &name,
+                rename.as_deref(),
+                starts.as_deref(),
+                [seats, shares, audio],
+            ),
+            Op::Settings {
+                transition,
+                notices,
+            } => self.settings(peer, transition, notices),
+            Op::SeatColour { seat, colour } => self.seat_colour(peer, &seat, colour),
             Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
                 Ok(()) => Response::ok(),
                 Err((kind, m)) => Response::err(kind, m),
             },
-            Op::Identify { exclude, seconds } => match self.identify(peer, &exclude, seconds) {
+            Op::Identify {
+                exclude,
+                seconds,
+                held,
+            } => match self.identify(peer, &exclude, seconds, held) {
                 Ok(found) => Response {
                     identified: found,
                     ..Response::ok()
@@ -862,21 +894,39 @@ impl Daemon {
                 outputs,
                 devices,
             } => self.start(peer, &seat, user.as_deref(), &outputs, &devices),
-            Op::Stop { seat } => self.stop(peer, &seat),
-            Op::Assign { device, seat } => match self.assign(peer, &device, seat.as_deref()) {
-                Ok(()) => Response::ok(),
-                Err((kind, m)) => Response::err(kind, m),
-            },
+            Op::Stop { seat, grace } => self.stop_with(peer, &seat, grace),
+            Op::Assign { device, seat } => {
+                let before = parse_device(&device).and_then(|c| self.holder_of(&c));
+                match self.assign(peer, &device, seat.as_deref()) {
+                    Ok(()) => {
+                        self.notify_moved(&device, before, seat.as_deref());
+                        Response::ok()
+                    }
+                    Err((kind, m)) => Response::err(kind, m),
+                }
+            }
             Op::Share { device, with } => match self.share(peer, &device, &with) {
                 Ok(()) => {
-                    let _one = self.assigning.lock().unwrap();
-                    self.sync_storage();
-                    self.sync_shared();
+                    {
+                        let _one = self.assigning.lock().unwrap();
+                        self.sync_storage();
+                        self.sync_shared();
+                    }
+                    self.notify_shared(&device, &with);
                     Response::ok()
                 }
                 Err((kind, m)) => Response::err(kind, m),
             },
-            Op::Eject { device, force } => self.eject(peer, &device, force),
+            Op::Notices => Response {
+                notices: Some(self.notices.of(peer.uid)),
+                ..Response::ok()
+            },
+            Op::Eject {
+                device,
+                force,
+                user,
+                wait,
+            } => self.eject(peer, &device, force, user.as_deref(), wait),
             Op::Mount { device } => self.mount(peer, &device),
             Op::Media => Response {
                 media: Some(self.media(peer)),
@@ -1143,17 +1193,49 @@ impl Daemon {
         r.map_err(|e| e.to_string())
     }
 
-    fn eject(&self, peer: unix::Peer, device: &str, force: bool) -> Response {
+    fn eject(
+        self: &Arc<Self>,
+        peer: unix::Peer,
+        device: &str,
+        force: bool,
+        user: Option<&str>,
+        wait: bool,
+    ) -> Response {
         let Some(st) = &self.cfg.storage else {
             return Response::err(ErrorKind::Refused, "no storage here");
         };
         let Some(id) = parse_device(device) else {
             return Response::err(ErrorKind::Refused, format!("bad device {device:?}"));
         };
-        match st.eject(std::slice::from_ref(&id), peer.uid, force) {
+        let uid = match user {
+            None => peer.uid,
+            Some(name) => {
+                if peer.uid != 0 {
+                    if let Err(e) = self.is_admin(peer) {
+                        return Response::err(ErrorKind::Refused, e);
+                    }
+                }
+                match User::by_name(name) {
+                    Some(u) => u.uid,
+                    None => return Response::err(ErrorKind::Refused, format!("no user {name:?}")),
+                }
+            }
+        };
+        let key = (device_string(&id), uid);
+        if self.ejecting.lock().unwrap().contains(&key) && !force {
+            return Response {
+                waiting: Some(true),
+                open: Some(open_files(st, &id, uid)),
+                ..Response::ok()
+            };
+        }
+        match st.eject(std::slice::from_ref(&id), uid, force) {
             Ok(closed) => {
+                if closed.iter().any(|(_, last)| *last) {
+                    self.notify_unplug(&id, peer.uid, uid);
+                }
                 log(format!(
-                    "eject{} {id} for uid {}: {}",
+                    "eject{} {id} for uid {uid} by uid {}: {}",
                     if force { " (forced)" } else { "" },
                     peer.uid,
                     closed
@@ -1177,18 +1259,75 @@ impl Daemon {
                     ..Response::ok()
                 }
             }
+            Err(storage::EjectError::Busy(_)) if wait => {
+                let open = open_files(st, &id, uid);
+                self.ejecting.lock().unwrap().insert(key.clone());
+                let mut files: Vec<String> = open
+                    .iter()
+                    .filter(|o| !o.path.is_empty())
+                    .map(|o| {
+                        Path::new(&o.path)
+                            .file_name()
+                            .map(|f| f.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                files.sort();
+                files.dedup();
+                self.notify(
+                    uid,
+                    api::Notice {
+                        kind: "eject-request".into(),
+                        device: Some(key.0.clone()),
+                        name: self.device_name(&id),
+                        by: User::name_of(peer.uid),
+                        files,
+                        ..Default::default()
+                    },
+                );
+                log(format!(
+                    "eject {id} for uid {uid} by uid {}: waits for files to close",
+                    peer.uid
+                ));
+                let d = Arc::downgrade(self);
+                let by = peer.uid;
+                thread::spawn(move || {
+                    let end = std::time::Instant::now() + Duration::from_secs(600);
+                    loop {
+                        thread::sleep(Duration::from_secs(2));
+                        let Some(d) = d.upgrade() else { return };
+                        let Some(st) = &d.cfg.storage else { return };
+                        if d.quitting.load(Ordering::SeqCst)
+                            || !d.ejecting.lock().unwrap().contains(&key)
+                        {
+                            return;
+                        }
+                        let done = match st.eject(std::slice::from_ref(&id), uid, false) {
+                            Ok(closed) => {
+                                log(format!("eject {id} for uid {uid}: its files are closed"));
+                                if closed.iter().any(|(_, last)| *last) {
+                                    d.notify_unplug(&id, by, uid);
+                                }
+                                true
+                            }
+                            Err(storage::EjectError::Busy(_)) => std::time::Instant::now() >= end,
+                            Err(storage::EjectError::Other(_)) => true,
+                        };
+                        if done {
+                            d.ejecting.lock().unwrap().remove(&key);
+                            return;
+                        }
+                    }
+                });
+                Response {
+                    waiting: Some(true),
+                    open: Some(open),
+                    ..Response::ok()
+                }
+            }
             Err(storage::EjectError::Busy(who)) => Response {
                 busy: Some(who.clone()),
-                open: Some(
-                    st.open_files(std::slice::from_ref(&id), peer.uid)
-                        .into_iter()
-                        .map(|o| api::OpenFile {
-                            program: o.program,
-                            pid: o.pid,
-                            path: o.path,
-                        })
-                        .collect(),
-                ),
+                open: Some(open_files(st, &id, uid)),
                 ..Response::err(
                     ErrorKind::Refused,
                     if who.is_empty() {
@@ -1332,6 +1471,7 @@ impl Daemon {
         peer: unix::Peer,
         exclude: &[String],
         seconds: Option<u32>,
+        held: bool,
     ) -> Result<Option<api::Identified>, (ErrorKind, String)> {
         let refused = |m: String| (ErrorKind::Refused, m);
         if peer.uid != 0 {
@@ -1345,21 +1485,34 @@ impl Daemon {
             .iter()
             .map(|e| parse_device(e).ok_or_else(|| refused(format!("bad device {e:?}"))))
             .collect::<Result<_, _>>()?;
-        let mut taken: Vec<Claim> = self
+        let host = &self.cfg.host;
+        let by_seat: Vec<(Claim, String)> = self
             .seats
             .lock()
             .unwrap()
             .values()
-            .flat_map(|e| e.spec.devices.clone())
+            .flat_map(|e| {
+                let name = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
+                e.spec
+                    .devices
+                    .iter()
+                    .flat_map(|c| input::with_peer(host, c))
+                    .map(move |c| (c, name.clone()))
+            })
             .collect();
-        taken.extend(self.shares.lock().unwrap().iter().map(|s| s.claim.clone()));
-        let taken = input::with_peers(&self.cfg.host, &taken);
-        let free: Vec<input::UsbDevice> = input::list(&self.cfg.host)
+        let shares = self.shares.lock().unwrap().clone();
+        let mut taken: Vec<Claim> = by_seat.iter().map(|(c, _)| c.clone()).collect();
+        taken.extend(input::with_peers(
+            host,
+            &shares.iter().map(|s| s.claim.clone()).collect::<Vec<_>>(),
+        ));
+        let free: Vec<input::UsbDevice> = input::list(host)
             .map_err(|e| (ErrorKind::Failed, e.to_string()))?
             .into_iter()
             // a hub's own nodes include what is plugged into it: those are listed by themselves
             .filter(|d| !d.hub)
-            .filter(|d| !taken.iter().chain(&exclude).any(|c| holds(c, d)))
+            .filter(|d| !exclude.iter().any(|c| holds(c, d)))
+            .filter(|d| held || !taken.iter().any(|c| holds(c, d)))
             .filter(|d| input::resolve_claim(&self.cfg.host, &Claim::device(&d.id)).is_ok())
             .collect();
         let found =
@@ -1369,6 +1522,19 @@ impl Daemon {
             let device = device_string(&Claim::device(&d.id));
             log(format!("identify for uid {}: {device} ({kind})", peer.uid));
             api::Identified {
+                seat: by_seat
+                    .iter()
+                    .find(|(c, _)| holds(c, &d))
+                    .map(|(_, s)| s.clone()),
+                shared: shares
+                    .iter()
+                    .find(|sh| {
+                        input::with_peer(host, &sh.claim)
+                            .iter()
+                            .any(|c| holds(c, &d))
+                    })
+                    .map(Share::describe)
+                    .unwrap_or_default(),
                 device,
                 name: d.name,
                 kind: kind.into(),
@@ -1429,6 +1595,184 @@ impl Daemon {
             setups: Some(new),
             ..Response::ok()
         }
+    }
+
+    /// `setup-edit` (see `Op::SetupEdit`). `keep`: the seats, shares and audio to keep, if named.
+    fn setup_edit(
+        &self,
+        peer: unix::Peer,
+        name: &str,
+        rename: Option<&str>,
+        starts: Option<&str>,
+        keep: [Option<Vec<String>>; 3],
+    ) -> Response {
+        if let Err(m) = self.is_admin(peer) {
+            return Response::err(ErrorKind::Refused, m);
+        }
+        if let Some(n) = rename {
+            if let Err(m) = setups::check_name(n) {
+                return Response::err(ErrorKind::Refused, m);
+            }
+        }
+        if let Some(s) = starts.filter(|s| !setups::STARTS.contains(s)) {
+            return Response::err(
+                ErrorKind::Refused,
+                format!("starts {s:?}: one of {}", setups::STARTS.join(", ")),
+            );
+        }
+        let [seats, shares, audio] = keep;
+        let r = self.edit_setups(|list| {
+            let i = list
+                .iter()
+                .position(|s| s.name == name)
+                .ok_or_else(|| format!("no setup {name:?}"))?;
+            if let Some(n) = rename.filter(|n| *n != name) {
+                if list.iter().any(|s| s.name == n) {
+                    return Err(format!("a setup {n:?} exists already"));
+                }
+            }
+            let mut s = list[i].clone();
+            // named must be in it: dropping is all an edit does
+            let check = |what: &str, have: Vec<&String>, want: &Option<Vec<String>>| match want
+                .iter()
+                .flatten()
+                .find(|w| !have.contains(w))
+            {
+                Some(w) => Err(format!("{w} is not a {what} of setup {name:?}")),
+                None => Ok(()),
+            };
+            check("seat", s.seats.iter().map(|x| &x.seat).collect(), &seats)?;
+            check(
+                "share",
+                s.shares.iter().map(|x| &x.device).collect(),
+                &shares,
+            )?;
+            check("audio", s.audio.iter().map(|x| &x.output).collect(), &audio)?;
+            if let Some(k) = &seats {
+                s.seats.retain(|x| k.contains(&x.seat));
+                if s.seats.is_empty() {
+                    return Err("a setup needs a seat".into());
+                }
+            }
+            if let Some(k) = &shares {
+                s.shares.retain(|x| k.contains(&x.device));
+            }
+            if let Some(k) = &audio {
+                s.audio.retain(|x| k.contains(&x.output));
+            }
+            if let Some(n) = rename {
+                s.name = n.to_string();
+            }
+            if let Some(st) = starts {
+                if st == "login" && s.starts != "login" {
+                    for o in list
+                        .iter_mut()
+                        .filter(|o| o.owner == s.owner && o.starts == "login")
+                    {
+                        o.starts = "manual".into();
+                    }
+                }
+                s.starts = st.to_string();
+            }
+            list[i] = s;
+            Ok(())
+        });
+        if r.ok {
+            log(format!(
+                "setup {name:?} edited by uid {}{}",
+                peer.uid,
+                rename.map(|n| format!(", now {n:?}")).unwrap_or_default()
+            ));
+            if let Some(n) = rename {
+                let mut seen = self.outputs_seen.lock().unwrap();
+                if seen.remove(name) {
+                    seen.insert(n.to_string());
+                }
+            }
+            if starts == Some("outputs") {
+                // it starts when its outputs are connected next, not because they are now
+                let n = rename.unwrap_or(name);
+                self.outputs_seen.lock().unwrap().insert(n.to_string());
+            }
+        }
+        r
+    }
+
+    /// `settings` (see `Op::Settings`).
+    fn settings(
+        &self,
+        peer: unix::Peer,
+        transition: Option<bool>,
+        notices: Option<bool>,
+    ) -> Response {
+        if transition.is_some() || notices.is_some() {
+            if peer.uid != 0 {
+                if let Err(m) = self.is_admin(peer) {
+                    return Response::err(ErrorKind::Refused, m);
+                }
+            }
+            log(format!(
+                "settings by uid {}:{}{}",
+                peer.uid,
+                transition
+                    .map(|v| format!(" transition {v}"))
+                    .unwrap_or_default(),
+                notices.map(|v| format!(" notices {v}")).unwrap_or_default()
+            ));
+        }
+        let now = self.remember(|m| {
+            let before = m.settings.clone();
+            if let Some(v) = transition {
+                m.settings.transition = v;
+            }
+            if let Some(v) = notices {
+                m.settings.notices = v;
+            }
+            let changed = m.settings != before;
+            (m.settings.clone(), changed)
+        });
+        Response {
+            settings: Some(now),
+            ..Response::ok()
+        }
+    }
+
+    /// `seat-colour` (see `Op::SeatColour`).
+    fn seat_colour(&self, peer: unix::Peer, seat: &str, colour: u32) -> Response {
+        if peer.uid != 0 {
+            if let Err(m) = self.is_admin(peer) {
+                return Response::err(ErrorKind::Refused, m);
+            }
+        }
+        if seat::seat_id(seat).is_none() {
+            return Response::err(ErrorKind::Refused, format!("bad seat name {seat:?}"));
+        }
+        if !(1..=crate::memory::COLOURS).contains(&colour) {
+            return Response::err(ErrorKind::Refused, "colour: 1 to 16");
+        }
+        let running: Vec<String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-").to_string())
+            .collect();
+        let ok = self.remember(
+            |m| match m.look_of(seat, |s| running.iter().any(|r| r == s)) {
+                Some(_) => {
+                    if let Some(l) = m.seats.get_mut(seat) {
+                        l.colour = colour;
+                    }
+                    (true, true)
+                }
+                None => (false, false),
+            },
+        );
+        if !ok {
+            return Response::err(ErrorKind::Refused, "15 seats run already");
+        }
+        log(format!("seat {seat}: colour {colour}, by uid {}", peer.uid));
+        Response::ok()
     }
 
     /// `setup-save` (see `Op::SetupSave`).
@@ -1929,7 +2273,17 @@ impl Daemon {
                 })
                 .map(|(c, seat)| {
                     let id = device_string(c);
-                    let known = m.devices.get(&id);
+                    // a port: what was on it last
+                    let prefix = format!("{}:", c.port);
+                    let known = match c.kind {
+                        Some(_) => m.devices.get(&id),
+                        None => m
+                            .devices
+                            .iter()
+                            .filter(|(k, _)| k.starts_with(&prefix))
+                            .max_by_key(|(_, k)| k.seen)
+                            .map(|(_, k)| k),
+                    };
                     Device {
                         name: known.map(|k| k.name.clone()).unwrap_or_default(),
                         removable: "unknown".into(),
@@ -1942,9 +2296,11 @@ impl Daemon {
                             .map(Share::describe)
                             .unwrap_or_default(),
                         kinds: match (known, &c.kind) {
-                            (Some(k), _) => k.kinds.clone(),
-                            (None, None) => vec!["port".into()],
+                            (Some(k), Some(_)) => k.kinds.clone(),
                             (None, Some(_)) => vec!["other".into()],
+                            (k, None) => std::iter::once("port".to_string())
+                                .chain(k.iter().flat_map(|k| k.kinds.clone()))
+                                .collect(),
                         },
                         present: false,
                         id,
@@ -1962,18 +2318,23 @@ impl Daemon {
 
     fn status(&self) -> Response {
         let seats = self.seats.lock().unwrap();
+        let running: Vec<&str> = seats
+            .values()
+            .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-"))
+            .collect();
         let list = seats
             .values()
             .map(|e| {
                 let name = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
                 let look = self.remember(|m| {
                     let had = m.seats.contains_key(&name);
-                    let l = m.look_of(&name);
+                    let l = m.look_of(&name, |s| running.contains(&s));
                     (l, !had && l.is_some())
                 });
                 (e, name, look)
             })
             .map(|(e, name, look)| SeatStatus {
+                stopping: self.stopping.lock().unwrap().get(&e.spec.name).copied(),
                 number: look.map_or(0, |l| l.number),
                 colour: look.map_or(0, |l| l.colour),
                 seat: name,
@@ -2494,6 +2855,227 @@ impl Daemon {
         }
     }
 
+    /// `stop`, with `grace` or without (see `Op::Stop`).
+    fn stop_with(self: &Arc<Self>, peer: unix::Peer, name: &str, grace: Option<u32>) -> Response {
+        let Some(id) = seat::seat_id(name) else {
+            return Response::err(ErrorKind::Refused, format!("bad seat name {name:?}"));
+        };
+        let Some(grace) = grace else {
+            let r = self.stop(peer, name);
+            if r.ok {
+                self.stopping.lock().unwrap().remove(&id);
+            }
+            return r;
+        };
+        if !(1..=600).contains(&grace) {
+            return Response::err(ErrorKind::Refused, "grace: 1 to 600 seconds");
+        }
+        {
+            let seats = self.seats.lock().unwrap();
+            match seats.get(&id) {
+                None => return Response::err(ErrorKind::Refused, format!("no seat {name}")),
+                Some(e) if peer.uid != 0 && peer.uid != e.spec.owner => {
+                    return Response::err(
+                        ErrorKind::Refused,
+                        format!("seat {name} belongs to someone else"),
+                    )
+                }
+                Some(Entry {
+                    state: State::Starting,
+                    ..
+                }) => {
+                    return Response::err(
+                        ErrorKind::Refused,
+                        format!("seat {name} is still starting"),
+                    )
+                }
+                Some(_) => {}
+            }
+        }
+        // nobody signed in there: nothing to save
+        let Some(uid) = self.seat_user(&id) else {
+            return self.stop(peer, name);
+        };
+        let until = crate::notices::now() + u64::from(grace);
+        {
+            let mut stopping = self.stopping.lock().unwrap();
+            if let Some(u) = stopping.get(&id) {
+                return Response {
+                    until: Some(*u),
+                    ..Response::ok()
+                };
+            }
+            stopping.insert(id.clone(), until);
+        }
+        log(format!("stop {name} by uid {} in {grace} s", peer.uid));
+        self.notify(
+            uid,
+            api::Notice {
+                kind: "stopping".into(),
+                seat: Some(name.to_string()),
+                by: User::name_of(peer.uid),
+                until: Some(until),
+                ..Default::default()
+            },
+        );
+        let d = Arc::downgrade(self);
+        let name = name.to_string();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(500));
+            let Some(d) = d.upgrade() else { return };
+            if d.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            // stopped now by someone meanwhile
+            if !d.stopping.lock().unwrap().contains_key(&id) {
+                return;
+            }
+            let signed_out = d.seat_user(&id) != Some(uid);
+            if signed_out || crate::notices::now() >= until {
+                let root = unix::Peer {
+                    pid: 0,
+                    uid: 0,
+                    gid: 0,
+                };
+                let r = if d.seats.lock().unwrap().contains_key(&id) {
+                    d.stop(root, &name)
+                } else {
+                    Response::ok()
+                };
+                d.stopping.lock().unwrap().remove(&id);
+                log(format!(
+                    "stop {name}: {}{}",
+                    if signed_out {
+                        "signed out"
+                    } else {
+                        "time is up"
+                    },
+                    r.error
+                        .map(|e| format!(" ({})", e.message))
+                        .unwrap_or_default()
+                ));
+                return;
+            }
+        });
+        Response {
+            until: Some(until),
+            ..Response::ok()
+        }
+    }
+
+    /// The uid of whoever is signed in at a seat (by id) now.
+    fn seat_user(&self, id: &str) -> Option<u32> {
+        let name = self.seats.lock().unwrap().get(id)?.user()?;
+        User::by_name(&name).map(|u| u.uid)
+    }
+
+    /// The seat (by id) holding a claim, if any.
+    fn holder_of(&self, c: &Claim) -> Option<String> {
+        self.seats
+            .lock()
+            .unwrap()
+            .values()
+            .find(|e| e.spec.devices.contains(c))
+            .map(|e| e.spec.name.clone())
+    }
+
+    /// What a device is called: as it says now, or as it was last seen.
+    fn device_name(&self, c: &Claim) -> String {
+        input::present(&self.cfg.host, c)
+            .map(|d| d.name)
+            .filter(|n| !n.is_empty())
+            .or_else(|| {
+                self.memory
+                    .lock()
+                    .unwrap()
+                    .devices
+                    .get(&device_string(c))
+                    .map(|k| k.name.clone())
+            })
+            .unwrap_or_else(|| device_string(c))
+    }
+
+    /// Gives `uid` a notice, unless the admins turned notices off.
+    fn notify(&self, uid: u32, n: api::Notice) {
+        if self.memory.lock().unwrap().settings.notices {
+            self.notices.add(uid, n);
+        }
+    }
+
+    /// A drive can be unplugged: to whoever ejected it, and whose door it was.
+    fn notify_unplug(&self, c: &Claim, by: u32, uid: u32) {
+        let n = api::Notice {
+            kind: "unplug".into(),
+            device: Some(device_string(c)),
+            name: self.device_name(c),
+            ..Default::default()
+        };
+        if by != 0 {
+            self.notify(by, n.clone());
+        }
+        if uid != by {
+            self.notify(uid, n);
+        }
+    }
+
+    /// A device moved from seat `before` (an id) to `to` (a name; absent: its owner's own).
+    fn notify_moved(&self, device: &str, before: Option<String>, to: Option<&str>) {
+        let Some(c) = parse_device(device) else {
+            return;
+        };
+        let after = to.and_then(seat::seat_id);
+        if before == after {
+            return;
+        }
+        let name = self.device_name(&c);
+        let short = |id: &str| id.trim_start_matches("seat-hyprseat-").to_string();
+        for (id, kind) in [(before, "device-removed"), (after, "device-added")] {
+            let Some(id) = id else { continue };
+            if let Some(uid) = self.seat_user(&id) {
+                self.notify(
+                    uid,
+                    api::Notice {
+                        kind: kind.into(),
+                        seat: Some(short(&id)),
+                        device: Some(device_string(&c)),
+                        name: name.clone(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+
+    /// A device is shared with seats: to whoever is signed in at each.
+    fn notify_shared(&self, device: &str, with: &[String]) {
+        let Some(c) = parse_device(device) else {
+            return;
+        };
+        let name = self.device_name(&c);
+        for w in with {
+            let (seat, ro) = match w.strip_suffix(":ro") {
+                Some(s) => (s, true),
+                None => (w.as_str(), false),
+            };
+            let Some(id) = seat::seat_id(seat).filter(|_| seat != "seat0") else {
+                continue;
+            };
+            if let Some(uid) = self.seat_user(&id) {
+                self.notify(
+                    uid,
+                    api::Notice {
+                        kind: "shared".into(),
+                        seat: Some(seat.to_string()),
+                        device: Some(device_string(&c)),
+                        name: name.clone(),
+                        readonly: Some(ro),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+
     fn stop(&self, peer: unix::Peer, name: &str) -> Response {
         let Some(id) = seat::seat_id(name) else {
             return Response::err(ErrorKind::Refused, format!("bad seat name {name:?}"));
@@ -2525,6 +3107,18 @@ impl Daemon {
         }
         Response::ok()
     }
+}
+
+/// What `uid` has open on a claim's drives, as the API says it.
+fn open_files(st: &storage::Storage, c: &Claim, uid: u32) -> Vec<api::OpenFile> {
+    st.open_files(std::slice::from_ref(c), uid)
+        .into_iter()
+        .map(|o| api::OpenFile {
+            program: o.program,
+            pid: o.pid,
+            path: o.path,
+        })
+        .collect()
 }
 
 /// Hands a request to a seat's thread and waits for its answer.

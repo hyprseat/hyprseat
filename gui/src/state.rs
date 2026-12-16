@@ -259,6 +259,7 @@ mod tests {
             devices: vec![],
             state: "running".into(),
             pid: None,
+            stopping: None,
             number: 0,
             colour: 0,
         };

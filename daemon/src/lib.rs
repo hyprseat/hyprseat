@@ -11,6 +11,7 @@ pub mod greeter;
 pub mod identify;
 pub mod input;
 pub mod memory;
+pub mod notices;
 pub mod outputs;
 pub mod pam;
 pub mod policy;

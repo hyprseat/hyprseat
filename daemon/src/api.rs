@@ -32,8 +32,13 @@ pub enum Op {
         outputs: Vec<String>,
         devices: Vec<String>,
     },
+    /// Stops a seat. With `grace` (1 to 600 seconds), whoever is signed in there first gets a
+    /// notice and that long to save; the seat stops when they sign out or the time is up. A stop
+    /// without `grace` while one is pending stops it now.
     Stop {
         seat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grace: Option<u32>,
     },
     /// Moves a device (`port:vendor:product`) to `seat`, or back to its owner's own seat (seat0)
     /// when `seat` is absent, at once, whoever uses it; for the seats' owners and root.
@@ -56,6 +61,13 @@ pub enum Op {
         /// Closes the doors even if something is open there: what is not saved yet is lost.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force: bool,
+        /// Someone else's doors instead of the caller's: for admins and root.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        /// If something is open there: tells whoever has it open (a notice with the files) and
+        /// ejects it by itself once they close them (within ten minutes), instead of refusing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
     },
     /// Opens again the caller's doors to the filesystems of a device they ejected, while the
     /// device is still theirs to use.
@@ -100,6 +112,10 @@ pub enum Op {
         exclude: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seconds: Option<u32>,
+        /// Also the devices seats hold or are shared (they keep them: this only says which one
+        /// was used, and whose it is).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
     },
     /// Shows the name of the seat holding `output` on that seat's screens, for `seconds` (5 by
     /// default, 1 to 30): which screen is which. For admins, root and the seat's user. A screen no
@@ -136,13 +152,79 @@ pub enum Op {
     SetupDelete {
         name: String,
     },
+    /// Changes a saved setup without running it: its name (`rename`), when it starts, and which of
+    /// its seats, shares and audio it keeps (those not named are dropped; absent: all kept).
+    /// For admins.
+    #[serde(rename = "setup-edit")]
+    SetupEdit {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rename: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starts: Option<String>,
+        /// Seat names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seats: Option<Vec<String>>,
+        /// Devices.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shares: Option<Vec<String>>,
+        /// Outputs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<Vec<String>>,
+    },
+    /// The settings for the whole computer; with fields, first changes those (admins and root).
+    Settings {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notices: Option<bool>,
+    },
+    /// Gives a seat (running or not yet) one of the 16 seat colours; its number stays. For
+    /// admins and root. `status` says each seat's.
+    #[serde(rename = "seat-colour")]
+    SeatColour {
+        seat: String,
+        colour: u32,
+    },
     /// Releases input that no seat holds (left by a daemon that died) and enables ports a replug
     /// left disabled; what the daemon also does when it starts.
     Recover,
+    /// The caller's notices of the last ten minutes (see `Notice`).
+    Notices,
+}
+
+/// Something a person at a seat should know, from `notices`. Which fields are there depends on
+/// `kind`:
+/// - "unplug": the drive `name` (`device`) can be unplugged;
+/// - "eject-request": `by` (an admin) wants to eject `name`, which has `files` open: once they are
+///   closed it is ejected by itself;
+/// - "stopping": `by` stops `seat` at `until` (seconds since the epoch): save, or sign out now;
+/// - "device-added", "device-removed": `name` (`device`) arrived at or left `seat`;
+/// - "shared": the drive or device `name` is shared with `seat`, `readonly` or not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: u64,
+    pub kind: String,
+    /// When, in seconds since the epoch.
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readonly: Option<bool>,
 }
 
 /// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
-/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`). Events of one kind that come
+/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`). Events of one kind that come
 /// close together may arrive as one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,8 +233,8 @@ pub struct Event {
 }
 
 /// The kinds of `Event`.
-pub const EVENTS: [&str; 7] = [
-    "seats", "devices", "outputs", "media", "audio", "policy", "setups",
+pub const EVENTS: [&str; 8] = [
+    "seats", "devices", "outputs", "media", "audio", "policy", "setups", "notices",
 ];
 
 /// `{"v": 1, "op": ..., <the op's fields>}`. Any other field is refused.
@@ -219,7 +301,8 @@ pub struct Device {
     #[serde(default)]
     pub kinds: Vec<String>,
     /// Plugged in now. A seat's claim on a device that is not (or on an empty port) is listed
-    /// too, unplugged, with the name it had when it was last seen.
+    /// too, unplugged, with the name it had when it was last seen (a port: "port" first, then
+    /// the name and kinds of what was on it last).
     #[serde(default = "plugged")]
     pub present: bool,
 }
@@ -260,6 +343,12 @@ pub struct Identified {
     pub name: String,
     /// "keyboard", "pointer" (a mouse, a touchpad), "controller" or "other".
     pub kind: String,
+    /// With `held`: the seat that holds it (absent: nobody, it is the computer's own); and the
+    /// seats it is shared with, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<String>,
 }
 
 /// What runs, saved under a name to come back to.
@@ -369,6 +458,9 @@ pub struct SeatStatus {
     pub number: u32,
     #[serde(default)]
     pub colour: u32,
+    /// A stop with grace is pending: the seat stops at this time (seconds since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopping: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +536,19 @@ pub struct Response {
     /// `eject` refused because something is open there: what, and in which program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<Vec<OpenFile>>,
+    /// `eject` with `wait`: something is open there; the user was told, and it is ejected by
+    /// itself once they close it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<bool>,
+    /// `stop` with `grace`: when the seat will stop, in seconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+    /// `notices`: the caller's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices: Option<Vec<Notice>>,
+    /// `settings`: the settings for the whole computer now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<crate::memory::Settings>,
 }
 
 impl Response {

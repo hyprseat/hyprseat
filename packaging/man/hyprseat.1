@@ -50,9 +50,16 @@ belongs to.
 .TP
 .BR identify " [" \-\-seconds
 .IR n "] [" \-\-exclude
-.IR claim "]..."
+.IR claim "]... [" \-\-held ]
 Waits for a key, a button or a movement on a device a seat could take and nobody holds, and names
 it with its kind: use the keyboard you mean, and it is named. What you press is not read.
+.B \-\-held
+also listens to the devices of seats and shares (they keep them) and says whose it is.
+.TP
+.B notices
+What you were told in the last ten minutes: a drive you can unplug, an admin who wants to eject
+one of yours, your seat about to stop, a device that came or went, a drive shared with you. The
+seat panel shows them as notifications.
 .TP
 .BI show " output " "\fR[\fB\-\-seconds \fIn\fR]"
 The name of the seat holding
@@ -84,8 +91,15 @@ Starts a seat on those screens and devices. Without
 it shows the login screen. A seat with several screens runs on those connected and takes the
 others as they are connected.
 .TP
-.BI stop " seat"
-Ends a seat: its devices come back to you, its screens stay free for the next seat.
+.BR stop " [" \-\-grace
+.IR n "] " seat
+Ends a seat: its devices come back to you, its screens stay free for the next seat. With
+.BR \-\-grace ,
+whoever is signed in there is told and has
+.I n
+seconds (1 to 600) to save; the seat stops when they sign out or the time is up. A plain
+.B stop
+meanwhile stops it at once.
 .TP
 .B lock
 At a seat: locks your screen (hyprlock, or logind).
@@ -118,13 +132,20 @@ The filesystems mounted for seats and shares (yours only, unless you are an admi
 finds them in
 .IR /run/media/ user / label .
 .TP
-.BR eject " [" \-\-force "] \fIclaim\fR|\fIpath\fR"
+.BR eject " [" \-\-force "] [" \-\-user
+.IR user " [" \-\-wait "]] \fIclaim\fR|\fIpath\fR"
 Closes your side of a stick, and says when nobody uses it any more and it can be unplugged. It
 refuses while a program of yours has something open there, and names it;
 .B \-\-force
 closes it anyway, and what was not saved yet is lost. A path inside the stick works too (a file
 manager's custom action:
 .BR "hyprseat eject %f" ).
+An admin closes someone else's side with
+.BR \-\-user ;
+with
+.B \-\-wait
+they are told which of their files are open, and it is ejected by itself once they close them
+(within ten minutes).
 .TP
 .BI mount " claim"
 Opens again what you ejected, while the device is still yours to use.
@@ -155,6 +176,10 @@ starting by itself never stops anything.
 .BI "setup apply " name
 Makes what runs what the setup says: other seats stop, other shares and detached sound end.
 .TP
+.BI "setup edit " name "\fR [\fB\-\-rename\fR \fIname\fR] [\fB\-\-starts\fR ...] [\fB\-\-seat\fR \fIseat\fR]... [\fB\-\-share\fR \fIclaim\fR]...|\fB\-\-no\-shares\fR [\fB\-\-audio\fR \fIoutput\fR]...|\fB\-\-no\-audio\fR"
+Changes a saved setup without running it: its name, when it starts, and which of its seats, shares
+and detached sound it keeps (those named; the others are dropped).
+.TP
 .BI "setup delete " name
 .SS This computer
 .TP
@@ -179,8 +204,18 @@ gives SDDM its own back. From the next time the login screen starts. Admins and 
 Gives back input no seat holds (left by a service that died) and enables ports a replug left
 disabled.
 .TP
-.B doctor
+.BR settings " [" transition " " on | off "] [" notices " " on | off ]
+What holds for the whole computer: the screen with the seat's name while its desktop starts and
+ends, and the notices at the seats. Anyone reads them; admins change them.
+.TP
+.BI colour " seat n"
+Gives a seat one of the 16 seat colours (1 to 16), wherever it shows; its number stays. For admins.
+.TP
+.BR doctor " [" \-\-json ]
 Reports what a seat needs and what is missing. Changes nothing.
+.B \-\-json
+says it for programs, with the versions of what runs (Hyprseat, its compositor and patches,
+Quickshell).
 .SH POLICY
 Roles, in
 .IR /etc/hyprseat/policy.conf ,

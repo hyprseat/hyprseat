@@ -138,23 +138,27 @@ credentials, the policy.
 | op | from | does |
 |---|---|---|
 | `hello` | anyone | protocol version, daemon version, whether the caller has a display provider |
-| `devices` | anyone | USB devices: port, id, name, removable, seat holding it |
-| `status` | anyone | seats: name, user, outputs, devices, state |
+| `devices` | anyone | USB devices: port, id, name, removable, seat holding it, what each is (`kinds`); a seat's claims with nothing plugged too (`present: false`), named as last seen |
+| `status` | anyone | seats: name, user, outputs, devices, state, number and colour (the same for everyone, kept in `memory.json`), `stopping` when a stop with grace is pending |
 | `provide` | an admin | the connection becomes the caller's display provider (`m3.md`) |
 | `start` | an admin with a provider | `{seat, outputs, devices, user?}`: isolates, leases (the outputs connected now, the others as they are connected), shows the login screen (or starts `user`'s desktop) |
-| `stop` | the user who started it, or root | `{seat}`: stops B, releases input, ends the lease |
+| `stop` | the user who started it, or root | `{seat, grace?}`: stops B, releases input, ends the lease; with `grace`, whoever is signed in gets a notice and that long (or until they sign out) |
 | `recover` | an admin, or root | releases input no seat holds, enables ports a replug left disabled |
 | `assign` | the seats' owner, or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
 | `policy` | anyone | the policy the daemon applies |
 | `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
-| `outputs` | anyone | connectors: monitor plugged, driven, its maker and model, the seat holding it (`m5.md`) |
+| `outputs` | anyone | connectors: monitor plugged, driven, its maker, model and size (`size_mm`), the seat holding it (`m5.md`) |
 | `show` | an admin, root, the seat's user | `{output, seconds?}`: the seat's name on that screen for a few seconds |
 | `watch` | anyone | the connection becomes an event stream: `{"event": kind}` when an op's answer changes |
 | `media`, `share`, `audio` | see `m4.md` | |
-| `eject` | whoever has a door | `{device, force?}` (the CLI also takes a path in the stick): refused, naming the caller's programs, while something is open there, unless `force` |
+| `eject` | whoever has a door; admins for others | `{device, force?, user?, wait?}` (the CLI also takes a path in the stick): refused while something is open there, naming the programs and the files (`open`), unless `force`; with `wait`, the door's user gets a notice and it is ejected once they close them |
 | `mount` | whoever ejected | `{device}`: their doors open again, while the device is still theirs |
-| `identify` | an admin, or root | `{exclude?, seconds?}`: the free device used next, and its kind |
+| `identify` | an admin, or root | `{exclude?, seconds?, held?}`: the free device used next, and its kind; with `held`, devices of seats and shares too, and whose |
+| `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving or leaving, a share |
 | `setups`, `setup-save`, `setup-apply`, `setup-delete` | anyone lists; admins change | setups (`m5.md`) |
+| `setup-edit` | an admin | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named |
+| `settings` | anyone reads; admins and root change | `{transition?, notices?}`: what holds for the whole computer (`memory.json`) |
+| `seat-colour` | an admin, or root | `{seat, colour}`: one of the 16 seat colours, for a seat running or not yet |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves

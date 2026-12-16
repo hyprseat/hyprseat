@@ -112,6 +112,8 @@ fn eject(c: &C, m: &api::Media, force: bool) {
         let r = client::ask_raw(Op::Eject {
             device: m.device.clone(),
             force,
+            user: None,
+            wait: false,
         })
         .await;
         match r {

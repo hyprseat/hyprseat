@@ -241,10 +241,16 @@ fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
             if let Some(d) = close {
                 d.close();
             }
-            c.run(Op::Stop { seat: seat.clone() }, move |c, _| {
-                crate::recent::remember(&st);
-                ui::stopped(c, &seat, st.outputs.clone())
-            });
+            c.run(
+                Op::Stop {
+                    seat: seat.clone(),
+                    grace: None,
+                },
+                move |c, _| {
+                    crate::recent::remember(&st);
+                    ui::stopped(c, &seat, st.outputs.clone())
+                },
+            );
         },
     );
 }
@@ -270,6 +276,7 @@ pub fn restart(c: &C, st: &api::SeatStatus) {
             let c2 = c.clone();
             c.run(
                 Op::Stop {
+                    grace: None,
                     seat: st.seat.clone(),
                 },
                 move |_, _| ui::start_again(&c2, &st),

@@ -30,7 +30,12 @@ fetch() { # <name> <url> <tag> <patch dir>
         git -C "$src" -c user.name=hyprseat -c user.email=hyprseat@localhost am --quiet "$here/patches/$4"/*.patch
     fi
     echo "$1: $3 + $(ls "$here/patches/$4"/*.patch | wc -l) patches ($(git -C "$src" rev-parse --short HEAD))"
+    # what `hyprseat doctor` says it runs: name, release, patches, commit
+    printf '%s %s %s %s\n' "$1" "${3#v}" "$(ls "$here/patches/$4"/*.patch | wc -l)" \
+        "$(git -C "$src" rev-parse --short HEAD)" >>"$work/versions"
 }
+
+rm -f "$work/versions"
 
 fetch aquamarine https://github.com/hyprwm/aquamarine.git "$AQUAMARINE_TAG" aquamarine
 fetch Hyprland https://github.com/hyprwm/Hyprland.git "$HYPRLAND_TAG" hyprland
@@ -49,6 +54,8 @@ PKG_CONFIG_PATH=$work/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH} \
     -DCMAKE_INSTALL_RPATH=$PREFIX/lib -DBUILD_TESTING=OFF >/dev/null
 cmake --build "$work/Hyprland/build" -j "$jobs"
 DESTDIR=$stage cmake --install "$work/Hyprland/build" >/dev/null
+
+install -Dm644 "$work/versions" "$stage$PREFIX/share/hyprseat/versions"
 
 # nothing of the build's paths in what runs
 if readelf -d "$stage$PREFIX/bin/Hyprland" | grep -E 'R(UN)?PATH' | grep -qv "\[$PREFIX/lib\]"; then

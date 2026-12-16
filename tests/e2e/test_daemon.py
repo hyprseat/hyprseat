@@ -272,7 +272,10 @@ class Stick(Token):
     def down(self):
         g = self.dir
         if g.exists():
-            (g / "UDC").write_text("\n")
+            try:
+                (g / "UDC").write_text("\n")
+            except OSError:
+                pass  # unbound already: a test unplugged it
             (g / "configs/c.1/mass_storage.usb0").unlink(missing_ok=True)
             for d in ("configs/c.1/strings/0x409", "configs/c.1", "functions/mass_storage.usb0", "strings/0x409", ""):
                 (g / d).rmdir()
@@ -1180,11 +1183,51 @@ class DaemonSeat(unittest.TestCase):
         self.seats.append("e2e2")
         self.assertRegex(self.cli("status").stdout, r"e2e1\s+running")
 
+        # edited without running: renamed, when it starts, which of its seats it keeps
+        r = self.cli("setup", "edit", "Both", "--rename", "Evening", "--seat", "e2e1", "--starts", "login")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        # one setup starts with the admin's session: One gives it up
+        self.assertEqual(self.setups(), {"Evening": (False, "login", "e2e1"), "One": (False, "manual", "e2e1"),
+                                         "TV": (False, "outputs", "e2e2")})
+        for bad, why in ((["--seat", "nope"], "nope is not a seat"), (["--rename", "TV"], "exists already"),
+                         (["--starts", "never"], "one of manual")):
+            r = self.cli("setup", "edit", "Evening", *bad)
+            self.assertIn(why, r.stderr)
+        self.assertIn("is not an admin", self.cli("setup", "edit", "TV", "--rename", "X", user=ids(u1)).stderr)
+        self.assertNotIn("e2e2", self.cli("status").stdout.split("e2e1")[0], "an edit started something")
+
         # gone
-        for name in ("Both", "One", "TV"):
+        for name in ("Evening", "One", "TV"):
             self.assertEqual(self.cli("setup", "delete", name).returncode, 0)
         self.assertEqual(self.setups(), {})
         self.assertNotEqual(self.cli("setup", "apply", "Both").returncode, 0)
+
+    def test_seats_keep_their_colour_and_admins_set_what_holds_for_everyone(self):
+        self.start_a()
+        self.start_seat(user="mslab14")
+        self.assertRegex(self.cli("status").stdout, r"^e2e\t.*\t#2 colour 2$")
+        self.assertEqual(self.cli("colour", "e2e", "5").returncode, 0)
+        self.assertRegex(self.cli("status").stdout, r"^e2e\t.*\t#2 colour 5$")
+        self.assertIn("is not an admin", self.cli("colour", "e2e", "3", user=ids("mslab15")).stderr)
+        self.assertIn("1 to 16", self.cli("colour", "e2e", "17").stderr)
+        # what holds for the whole computer: anyone reads it, admins change it
+        self.assertEqual(self.cli("settings", user=ids("mslab15")).stdout, "transition\ton\nnotices\ton\n")
+        self.assertIn("is not an admin", self.cli("settings", "notices", "off", user=ids("mslab15")).stderr)
+        r = self.cli("settings", "notices", "off")
+        self.assertEqual(r.stdout, "transition\ton\nnotices\toff\n", r.stderr)
+        # no notices: a stop with grace still waits, and tells nobody
+        self.assertEqual(self.cli("stop", "--grace", "1", "e2e").returncode, 0)
+        wait_for(lambda: "e2e" not in self.cli("status").stdout, 10, "the seat to stop")
+        self.seats.remove("e2e")
+        self.assertEqual(self.cli("notices", user=ids("mslab14")).stdout, "")
+        # all of it kept across a restart
+        self.restart_daemon()
+        self.assertEqual(self.cli("settings").stdout, "transition\ton\nnotices\toff\n")
+        self.provider.stop()
+        self.provider = self.spawn(Provider("provider-again", self.workdir, self.cli_path, self.socket,
+                                            self.a_env(), self.user))
+        self.start_seat(user="mslab14")
+        self.assertRegex(self.cli("status").stdout, r"^e2e\t.*\t#2 colour 5$")
 
     @staticmethod
     def replug(mouse):
@@ -1573,6 +1616,87 @@ class DaemonSeat(unittest.TestCase):
         self.seats.remove("e2e")
         wait_for(lambda: self.udev_seat(st.fs_dev()) == "seat-hyprseat-park", 15, "the stick to leave the seat")
         self.assertEqual(st.mounted(), [])
+
+    def test_an_admin_ejects_a_users_stick_once_they_close_their_files(self):
+        st = self.stick()
+        self.start_a()
+        r = self.cli("start", "e2e", "--user", "mslab14", "--output", "Virtual-2",
+                     "--device", self.mice[0].id, "--device", st.port)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        door = self.door("mslab14")
+        wait_for(lambda: os.path.ismount(door), 15, "mslab14's door to the stick")
+        admin = pwd.getpwuid(self.user[0]).pw_name
+        # what it is, how big, how full
+        self.assertRegex(self.cli("devices").stdout, rf"{re.escape(st.port)}:1209:5ef2\t\S+\t\S+\tstorage\t")
+        self.assertRegex(self.cli("media").stdout, r"\tHSTEST\t[\d.]+ [kM]?B/[\d.]+ MB")
+        w = self.as_user("mslab14", "sh", "-c", f"mkdir '{door}/Documenti' && echo x > '{door}/Documenti/tesi.odt'")
+        self.assertEqual(w.returncode, 0, w.stderr)
+        held = subprocess.Popen(["sh", "-c", f"exec 3<'{door}/Documenti/tesi.odt'; exec sleep 60"],
+                                user=ids("mslab14")[0], group=ids("mslab14")[1], extra_groups=[])
+        self.addCleanup(held.kill)
+        time.sleep(0.5)
+        # not for anyone but admins
+        r = self.cli("eject", "--user", "mslab14", st.port, user=ids("mslab15"))
+        self.assertIn("is not an admin", r.stderr)
+        # refused, it says what is open; with --wait mslab14 is told, and it waits
+        r = self.cli("eject", "--user", "mslab14", st.port)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"open in sleep ({held.pid})", r.stderr)
+        r = self.cli("eject", "--user", "mslab14", "--wait", st.port)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.assertIn(f"Documenti/tesi.odt\tsleep ({held.pid})", r.stdout)
+        self.assertTrue(os.path.ismount(door))
+        n = self.cli("notices", user=ids("mslab14")).stdout
+        self.assertRegex(n, rf"eject-request\tHyprseat test stick\tby {admin}\ttesi.odt")
+        self.assertNotIn("eject-request", self.cli("notices", user=ids("mslab15")).stdout)
+        # they close it: it is ejected by itself, and both are told it can be unplugged
+        held.kill()
+        held.wait()
+        wait_for(lambda: not os.path.ismount(door), 15, "the stick ejected once its file is closed")
+        self.assertEqual(st.mounted(), [])
+        for who in (ids("mslab14"), None):
+            wait_for(lambda: "unplug\tHyprseat test stick" in self.cli("notices", user=who).stdout, 5,
+                     "a notice that it can be unplugged")
+        # still plugged in: ejected, for them and for admins
+        self.assertIn("\tmslab14\tejected", self.cli("media", user=ids("mslab14")).stdout)
+        self.assertIn("\tmslab14\tejected", self.cli("media").stdout)
+        self.assertNotIn("HSTEST", self.cli("media", user=ids("mslab15")).stdout)
+        # unplugged, the seat's port is listed by what was on it
+        (st.dir / "UDC").write_text("\n")
+        empty = rf"^{re.escape(st.port)}\tunplugged\t\S+\tport,storage\tseat e2e\tHyprseat test stick$"
+        try:
+            wait_for(lambda: re.search(empty, self.cli("devices").stdout, re.M), 10, "the empty port, by what was on it")
+        except TimeoutError:
+            self.fail(self.cli("devices").stdout)
+
+    def test_a_seat_stops_after_its_grace_or_at_once(self):
+        self.start_a()
+        self.start_seat(user="mslab14")
+        admin = pwd.getpwuid(self.user[0]).pw_name
+        r = self.cli("stop", "--grace", "3", "e2e")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.assertIn("stops in", r.stdout)
+        self.assertRegex(self.cli("notices", user=ids("mslab14")).stdout, rf"stopping\tseat e2e\tby {admin}\tin [0-3] s")
+        self.assertIn("e2e", self.cli("status").stdout)
+        wait_for(lambda: "e2e" not in self.cli("status").stdout, 15, "the seat to stop when its time is up")
+        self.seats.remove("e2e")
+        self.assert_nothing_left()
+        # signing out ("Esci adesso" on the notice) does not wait for the time
+        self.start_seat(user="mslab14")
+        self.assertEqual(self.cli("stop", "--grace", "600", "e2e").returncode, 0)
+        self.as_seat_user("mslab14", "sign-out")
+        wait_for(lambda: "e2e" not in self.cli("status").stdout, 20, "the seat to stop once its user signs out")
+        self.seats.remove("e2e")
+        self.assert_nothing_left()
+        # without grace while one is pending: now
+        self.start_seat(user="mslab14")
+        self.assertEqual(self.cli("stop", "--grace", "600", "e2e").returncode, 0)
+        r = self.cli("stop", "e2e")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("stopped", r.stdout)
+        self.seats.remove("e2e")
+        self.assertNotIn("e2e", self.cli("status").stdout)
 
     def test_a_shared_stick_is_one_filesystem_with_a_door_per_seat(self):
         st = self.stick()

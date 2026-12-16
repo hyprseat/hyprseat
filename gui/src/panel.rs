@@ -519,6 +519,8 @@ impl Panel {
             match client::ask_raw(Op::Eject {
                 device: dev.clone(),
                 force,
+                user: None,
+                wait: false,
             })
             .await
             {

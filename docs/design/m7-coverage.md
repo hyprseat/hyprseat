@@ -225,18 +225,18 @@ Admin:
 
 ## Lavoro nel daemon e nel bridge (NUOVO)
 
-1. `api::Device.kind`: keyboard, pointer, touchpad, controller, audio, webcam, hub, storage, other.
-2. Dispositivi rivendicati ma scollegati: nome e tipo ricordati dal daemon.
-3. `api::Output.size_mm` dall'EDID.
-4. `api::Media`: `size`, `used`; stato espulsa finché collegata; per porta: file aperti.
-5. `eject` di un admin sulle porte di un altro utente; `eject` con avviso e attesa.
-6. `identify` con `held: true` (dispositivi già di una postazione, senza toglierli).
-7. `stop` con `grace` (secondi): avviso alla postazione, poi stop; `sign-out` lo anticipa.
-8. Eventi per persona (avvisi) e notifiche dal pannello della postazione.
-9. Metadati della postazione: numero stabile e colore (salvati dal daemon, uguali per tutti).
-10. `setup-edit`: salva una definizione completa senza che giri; rinomina.
-11. Impostazioni globali (schermata dei passaggi, avvisi), per gli admin.
-12. `hyprseat doctor --json` con versioni e controllo «input libero».
+1. **Fatto.** `api::Device.kinds` (il primo è quello da mostrare): keyboard, pointer, touchpad, controller, audio, webcam, hub, storage, other.
+2. **Fatto.** Dispositivi rivendicati ma scollegati (`present: false`): nome e tipo ricordati in `/var/lib/hyprseat/memory.json`; una porta vuota, con «port» e ciò che c'era.
+3. **Fatto.** `api::Output.size_mm` dall'EDID.
+4. **Fatto.** `api::Media`: `size`, `used`, `ejected`; `eject` rifiutato risponde `open` (file e programma).
+5. **Fatto.** `eject {user, wait}`: un admin chiude la porta di un altro; con `wait` avvisa e aspetta (10 min al più).
+6. **Fatto.** `identify {held}`: anche i dispositivi di postazioni e condivisioni, con `seat` e `shared`.
+7. **Fatto.** `stop {grace}`: avviso a chi è dentro, poi stop; `sign-out` lo anticipa, `stop` senza `grace` lo fa subito; `status.stopping`.
+8. Daemon **fatto**: op `notices` ed evento `notices` (unplug, eject-request, stopping, device-added/removed, shared). Resta: le notifiche dal pannello della postazione.
+9. **Fatto.** Numero e colore in `status` (in `memory.json`); `seat-colour` per sceglierlo (nella nuova postazione).
+10. **Fatto.** `setup-edit`: rinomina, quando parte, quali postazioni, condivisioni e audio tenere.
+11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
+12. **Fatto.** `hyprseat doctor --json`: controlli con `id`, stato e dettaglio; versioni (Hyprseat, Hyprland e Aquamarine con le patch, Quickshell); «nessuna tastiera o mouse libero».
 13. `hyprseat bridge` (JSON a righe), con logind e sysfs per bloccata/spento/ora d'ingresso.
 14. Pezzi a runtime + `hyprseat pieces`.
 15. Schermata dei passaggi nel compositor della postazione e all'uscita.

@@ -398,6 +398,7 @@ impl Wizard {
                     _ => return,
                 };
                 let r = client::ask(Op::Identify {
+                    held: false,
                     exclude,
                     seconds: Some(15),
                 })

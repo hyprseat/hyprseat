@@ -70,12 +70,26 @@ impl Default for Settings {
 
 impl Memory {
     /// A seat's number and colour; a seat seen for the first time takes the lowest free number
-    /// (and that colour). None when 15 seats are remembered already.
-    pub fn look_of(&mut self, seat: &str) -> Option<SeatLook> {
+    /// (and that colour). When all 15 are taken, one of a seat `busy` does not keep is given up
+    /// (the highest); None if every one is.
+    pub fn look_of(&mut self, seat: &str, busy: impl Fn(&str) -> bool) -> Option<SeatLook> {
         if let Some(l) = self.seats.get(seat) {
             return Some(*l);
         }
-        let number = (2..=COLOURS).find(|n| !self.seats.values().any(|l| l.number == *n))?;
+        let free = (2..=COLOURS).find(|n| !self.seats.values().any(|l| l.number == *n));
+        let number = match free {
+            Some(n) => n,
+            None => {
+                let (gone, l) = self
+                    .seats
+                    .iter()
+                    .filter(|(s, _)| !busy(s))
+                    .max_by_key(|(_, l)| l.number)
+                    .map(|(s, l)| (s.clone(), *l))?;
+                self.seats.remove(&gone);
+                l.number
+            }
+        };
         let look = SeatLook {
             number,
             colour: number,
@@ -86,7 +100,13 @@ impl Memory {
 
     /// Remembers a device as seen now; true if that changed what is remembered.
     pub fn saw(&mut self, claim: &str, name: &str, kinds: &[&str], now: u64) -> bool {
-        let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+        let mut kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+        // seen while it goes (its interfaces gone first): not a reason to forget what it is
+        if kinds == ["other"] {
+            if let Some(k) = self.devices.get(claim).filter(|k| !k.kinds.is_empty()) {
+                kinds = k.kinds.clone();
+            }
+        }
         let same = self
             .devices
             .get(claim)
@@ -178,15 +198,21 @@ mod tests {
     #[test]
     fn seats_take_the_lowest_free_number() {
         let mut m = Memory::default();
-        assert_eq!(m.look_of("tv").unwrap().number, 2);
-        assert_eq!(m.look_of("studio").unwrap().number, 3);
-        assert_eq!(m.look_of("tv").unwrap().number, 2);
+        let none = |_: &str| false;
+        assert_eq!(m.look_of("tv", none).unwrap().number, 2);
+        assert_eq!(m.look_of("studio", none).unwrap().number, 3);
+        assert_eq!(m.look_of("tv", none).unwrap().number, 2);
         m.seats.remove("tv");
-        assert_eq!(m.look_of("bimbi").unwrap().number, 2);
+        assert_eq!(m.look_of("bimbi", none).unwrap().number, 2);
         for i in 0..13 {
-            assert!(m.look_of(&format!("s{i}")).is_some());
+            assert!(m.look_of(&format!("s{i}"), none).is_some());
         }
-        assert_eq!(m.look_of("one-too-many"), None);
+        // all taken: one not running gives its number up
+        let all = |_: &str| true;
+        assert_eq!(m.look_of("one-too-many", all), None);
+        let new = m.look_of("one-too-many", |s| s != "s12").unwrap();
+        assert_eq!(new.number, m.seats.len() as u32 + 1);
+        assert!(!m.seats.contains_key("s12"));
     }
 
     #[test]
@@ -196,6 +222,9 @@ mod tests {
         assert!(!m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 200));
         assert!(m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 5000));
         assert!(m.saw("1-2:045e:0b12", "Xbox", &["controller"], 5001));
+        // half gone: still a controller
+        assert!(!m.saw("1-2:045e:0b12", "Xbox", &["other"], 5002));
+        assert_eq!(m.devices["1-2:045e:0b12"].kinds, ["controller"]);
         for i in 0..MAX_DEVICES {
             m.saw(
                 &format!("3-{i}:0001:0001"),
@@ -213,7 +242,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hyprseat-memory-{}", std::process::id()));
         let path = dir.join("memory.json");
         let mut m = Memory::default();
-        m.look_of("tv");
+        m.look_of("tv", |_| false);
         m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 100);
         m.settings.transition = false;
         save(&path, &m).unwrap();

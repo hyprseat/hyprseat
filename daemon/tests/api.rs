@@ -56,6 +56,49 @@ fn providers_are_asked_in_their_own_message() {
 }
 
 #[test]
+fn m7_ops() {
+    // an admin ejects someone else's door and waits for their files
+    let r = parse(r#"{"v":1,"op":"eject","device":"4-4","user":"giulia","wait":true}"#).unwrap();
+    assert!(
+        matches!(r.op, Op::Eject { ref user, wait: true, force: false, .. } if user.as_deref() == Some("giulia"))
+    );
+    // a stop with a minute to save
+    assert_eq!(
+        parse(r#"{"v":1,"op":"stop","seat":"tv","grace":60}"#)
+            .unwrap()
+            .op,
+        Op::Stop {
+            seat: "tv".into(),
+            grace: Some(60)
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&parse(r#"{"v":1,"op":"stop","seat":"tv"}"#).unwrap()).unwrap(),
+        r#"{"v":1,"op":"stop","seat":"tv"}"#
+    );
+    assert!(matches!(
+        parse(r#"{"v":1,"op":"identify","held":true}"#).unwrap().op,
+        Op::Identify { held: true, .. }
+    ));
+    assert_eq!(parse(r#"{"v":1,"op":"notices"}"#).unwrap().op, Op::Notices);
+    assert!(parse(r#"{"v":1,"op":"notices","all":true}"#).is_err());
+    // what the daemon says: only the fields of the kind
+    let n = Notice {
+        id: 3,
+        kind: "stopping".into(),
+        at: 100,
+        seat: Some("tv".into()),
+        by: Some("admin".into()),
+        until: Some(160),
+        ..Notice::default()
+    };
+    assert_eq!(
+        serde_json::to_string(&n).unwrap(),
+        r#"{"id":3,"kind":"stopping","at":100,"seat":"tv","by":"admin","until":160}"#
+    );
+}
+
+#[test]
 fn m5_ops() {
     // watch is a stream of its own, like provide
     assert_eq!(parse(r#"{"v":1,"op":"watch"}"#).unwrap().op, Op::Watch);
@@ -67,7 +110,9 @@ fn m5_ops() {
         r.op,
         Op::Eject {
             device: "4-4".into(),
-            force: false
+            force: false,
+            user: None,
+            wait: false,
         }
     );
     assert_eq!(
@@ -83,7 +128,7 @@ fn m5_ops() {
     assert!(parse(r#"{"v":1,"op":"mount","device":"4-4"}"#).is_ok());
     assert!(matches!(
         parse(r#"{"v":1,"op":"identify"}"#).unwrap().op,
-        Op::Identify { seconds: None, ref exclude } if exclude.is_empty()
+        Op::Identify { seconds: None, ref exclude, held: false } if exclude.is_empty()
     ));
     assert!(
         parse(r#"{"v":1,"op":"setup-save","name":"Evening","seats":["tv"],"starts":"login"}"#)
