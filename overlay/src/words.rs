@@ -1,13 +1,20 @@
-//! The splash's few words in the system's language, from the app's catalogs (`gui/po/<lang>.po`,
+//! The splash's few words in its person's language, from the app's catalogs (`gui/po/<lang>.po`,
 //! where `scripts/po-update.sh` collects them with the app's own).
 
 use std::sync::OnceLock;
 
 const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../../gui/po/it.po"))];
 
-/// The language: LC_ALL, LC_MESSAGES or LANG, else the system's (`/etc/locale.conf`); "it" of
-/// "it_IT.UTF-8".
+/// The language: the one the person chose in Hyprseat (`language` in their
+/// `~/.config/hyprseat/app.json`: the splash runs as them), else LC_ALL, LC_MESSAGES or LANG,
+/// else the system's (`/etc/locale.conf`); "it" of "it_IT.UTF-8".
 fn language() -> String {
+    if let Some(l) = home()
+        .and_then(|h| std::fs::read_to_string(h.join(".config/hyprseat/app.json")).ok())
+        .and_then(|j| chosen(&j))
+    {
+        return l;
+    }
     let env = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
@@ -22,6 +29,44 @@ fn language() -> String {
         .next()
         .unwrap_or_default()
         .to_string()
+}
+
+/// `"language": "it"` of an app.json; None when it says none (the system's).
+fn chosen(json: &str) -> Option<String> {
+    let at = json.find("\"language\"")?;
+    let rest = json[at + 10..].trim_start().strip_prefix(':')?.trim_start();
+    let v = rest.strip_prefix('"')?;
+    let v = &v[..v.find('"')?];
+    (!v.is_empty() && v.chars().all(|c| c.is_ascii_alphabetic())).then(|| v.to_string())
+}
+
+/// Whose the splash is: $HOME, else the account's home.
+fn home() -> Option<std::path::PathBuf> {
+    if let Some(h) = std::env::var_os("HOME") {
+        return Some(h.into());
+    }
+    // SAFETY: getpwuid_r with buffers that live for the call; the result is copied out.
+    unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut buf = vec![0 as libc::c_char; 4096];
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        if libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut out,
+        ) != 0
+            || out.is_null()
+            || pw.pw_dir.is_null()
+        {
+            return None;
+        }
+        let dir = std::ffi::CStr::from_ptr(pw.pw_dir);
+        Some(std::path::PathBuf::from(
+            std::ffi::OsStr::from_encoded_bytes_unchecked(dir.to_bytes()),
+        ))
+    }
 }
 
 /// A po string: its quoted pieces joined, escapes read.
@@ -108,6 +153,18 @@ mod tests {
                 ("long".to_string(), "one two\"".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn the_language_chosen() {
+        assert_eq!(
+            chosen(r#"{"size": 100, "language": "it"}"#).as_deref(),
+            Some("it")
+        );
+        assert_eq!(chosen(r#"{"language" : "en"}"#).as_deref(), Some("en"));
+        assert_eq!(chosen(r#"{"language": ""}"#), None);
+        assert_eq!(chosen(r#"{"language": null}"#), None);
+        assert_eq!(chosen("{}"), None);
     }
 
     #[test]

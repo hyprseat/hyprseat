@@ -234,6 +234,9 @@ Singleton {
     function deviceIcon(d: var): string {
         if (d && d.hub)
             return "hub";
+        // a USB microphone says so in its name, more or less
+        if (kind(d) === "audio" && /\b(mic|microphone|yeti|snowball|quadcast|seiren|podcast|at2020|nt-usb|wave:?\s?[13])\b/i.test(d.name || ""))
+            return "mic";
         return {
             keyboard: "keyboard",
             pointer: "mouse",

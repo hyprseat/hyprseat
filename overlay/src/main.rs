@@ -18,7 +18,7 @@
 //!
 //! A layer-shell client of the session it runs in: `hyprseatd` runs it in a seat's session, as the
 //! seat's user; the app runs it itself for the screens of its own desktop. Its words come from the
-//! app's catalogs, in the system's language.
+//! app's catalogs, in the language its person chose in Hyprseat, else the system's.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
