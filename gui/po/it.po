@@ -523,22 +523,26 @@ msgid "{maker} projector"
 msgstr "Proiettore {maker}"
 
 #: quickshell/hyprseat/services/Model.qml:227
+msgid "Microphone"
+msgstr "Microfono"
+
+#: quickshell/hyprseat/services/Model.qml:229
 msgid "Keyboard"
 msgstr "Tastiera"
 
-#: quickshell/hyprseat/services/Model.qml:228
+#: quickshell/hyprseat/services/Model.qml:230
 msgid "Mouse"
 msgstr "Mouse"
 
-#: quickshell/hyprseat/services/Model.qml:229 quickshell/hyprseat/services/Model.qml:265
+#: quickshell/hyprseat/services/Model.qml:231 quickshell/hyprseat/services/Model.qml:267
 msgid "Touchpad"
 msgstr "Touchpad"
 
-#: quickshell/hyprseat/services/Model.qml:230
+#: quickshell/hyprseat/services/Model.qml:232
 msgid "Controller"
 msgstr "Controller"
 
-#: quickshell/hyprseat/services/Model.qml:231
+#: quickshell/hyprseat/services/Model.qml:233
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1140
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1152
 #: quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1294
@@ -546,89 +550,89 @@ msgstr "Controller"
 msgid "Audio"
 msgstr "Audio"
 
-#: quickshell/hyprseat/services/Model.qml:232
+#: quickshell/hyprseat/services/Model.qml:234
 msgid "Webcam"
 msgstr "Webcam"
 
-#: quickshell/hyprseat/services/Model.qml:233
+#: quickshell/hyprseat/services/Model.qml:235
 msgid "Hub"
 msgstr "Hub"
 
-#: quickshell/hyprseat/services/Model.qml:234
+#: quickshell/hyprseat/services/Model.qml:236
 msgid "Drive"
 msgstr "Unità"
 
-#: quickshell/hyprseat/services/Model.qml:235
+#: quickshell/hyprseat/services/Model.qml:237
 msgid "Device"
 msgstr "Dispositivo"
 
-#: quickshell/hyprseat/services/Model.qml:264
+#: quickshell/hyprseat/services/Model.qml:266
 msgid "Laptop keyboard"
 msgstr "Tastiera del portatile"
 
-#: quickshell/hyprseat/services/Model.qml:266
+#: quickshell/hyprseat/services/Model.qml:268
 msgid "Built-in pointer"
 msgstr "Puntatore integrato"
 
-#: quickshell/hyprseat/services/Model.qml:267
+#: quickshell/hyprseat/services/Model.qml:269
 msgid "Built-in webcam"
 msgstr "Webcam integrata"
 
-#: quickshell/hyprseat/services/Model.qml:268
+#: quickshell/hyprseat/services/Model.qml:270
 msgid "Built-in audio"
 msgstr "Audio integrato"
 
-#: quickshell/hyprseat/services/Model.qml:273
+#: quickshell/hyprseat/services/Model.qml:275
 #, rust-format
 msgid "Port {port}"
 msgstr "Porta {port}"
 
-#: quickshell/hyprseat/services/Model.qml:289
+#: quickshell/hyprseat/services/Model.qml:291
 msgid "internal"
 msgstr "interno"
 
-#: quickshell/hyprseat/services/Model.qml:340 quickshell/hyprseat/window/pages/PeoplePage.qml:109
+#: quickshell/hyprseat/services/Model.qml:342 quickshell/hyprseat/window/pages/PeoplePage.qml:109
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:163
 msgid "Admin"
 msgstr "Admin"
 
-#: quickshell/hyprseat/services/Model.qml:340
+#: quickshell/hyprseat/services/Model.qml:342
 msgid "Seat user"
 msgstr "Utente delle postazioni"
 
-#: quickshell/hyprseat/services/Model.qml:356
+#: quickshell/hyprseat/services/Model.qml:358
 msgid "just now"
 msgstr "adesso"
 
-#: quickshell/hyprseat/services/Model.qml:358
+#: quickshell/hyprseat/services/Model.qml:360
 #, rust-format
 msgid "{n} minute ago"
 msgid_plural "{n} minutes ago"
 msgstr[0] "un minuto fa"
 msgstr[1] "{n} minuti fa"
 
-#: quickshell/hyprseat/services/Model.qml:361
+#: quickshell/hyprseat/services/Model.qml:363
 #, rust-format
 msgid "{n} hour ago"
 msgid_plural "{n} hours ago"
 msgstr[0] "un’ora fa"
 msgstr[1] "{n} ore fa"
 
-#: quickshell/hyprseat/services/Model.qml:369 quickshell/hyprseat/services/Model.qml:372
+#: quickshell/hyprseat/services/Model.qml:371 quickshell/hyprseat/services/Model.qml:374
 #, rust-format
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "un minuto"
 msgstr[1] "{n} minuti"
 
-#: quickshell/hyprseat/services/Model.qml:371
+#: quickshell/hyprseat/services/Model.qml:373
 #, rust-format
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] "un’ora"
 msgstr[1] "{n} ore"
 
-#: quickshell/hyprseat/services/Model.qml:372
+#: quickshell/hyprseat/services/Model.qml:374
 #, rust-format
 msgid "{hours} and {minutes}"
 msgstr "{hours} e {minutes}"
@@ -3542,7 +3546,7 @@ msgstr "Scollegato: torna qui quando lo ricolleghi"
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:323
 msgid "Shared with you"
-msgstr "Condivisi con te"
+msgstr "Condiviso con te"
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:364
 #, rust-format
@@ -3659,49 +3663,49 @@ msgctxt "service"
 msgid "the agent is gone"
 msgstr "l’agente non c’è più"
 
-#: daemon/src/desktop.rs:77
+#: daemon/src/desktop.rs:165
 #, rust-format
 msgctxt "service"
 msgid "your compositor did not answer (is this a Hyprland session?)"
 msgstr "il tuo compositor non ha risposto (è una sessione Hyprland?)"
 
-#: daemon/src/desktop.rs:89
+#: daemon/src/desktop.rs:177
 #, rust-format
 msgctxt "service"
 msgid "your compositor refused: {}"
 msgstr "il tuo compositor ha rifiutato: {}"
 
-#: daemon/src/desktop.rs:129
+#: daemon/src/desktop.rs:217
 #, rust-format
 msgctxt "service"
 msgid "no home directory"
 msgstr "nessuna cartella home"
 
-#: daemon/src/desktop.rs:151
+#: daemon/src/desktop.rs:239
 #, rust-format
 msgctxt "service"
 msgid "your desktop has no {output}"
 msgstr "il tuo desktop non ha {output}"
 
-#: daemon/src/desktop.rs:155
+#: daemon/src/desktop.rs:243
 #, rust-format
 msgctxt "service"
 msgid "{output} is the only screen of your desktop: it stays"
 msgstr "{output} è l’unico schermo del tuo desktop: resta"
 
-#: daemon/src/desktop.rs:178
+#: daemon/src/desktop.rs:269
 #, rust-format
 msgctxt "service"
 msgid "{output} is the only screen of this session: it stays"
 msgstr "{output} è l’unico schermo di questa sessione: resta"
 
-#: daemon/src/desktop.rs:226
+#: daemon/src/desktop.rs:353
 #, rust-format
 msgctxt "service"
 msgid "your compositor did not exit"
 msgstr "il tuo compositor non si è chiuso"
 
-#: daemon/src/desktop.rs:298
+#: daemon/src/desktop.rs:425
 #, rust-format
 msgctxt "service"
 msgid "nothing here locks the screen (hyprlock is not installed)"

@@ -16,7 +16,8 @@
 #   END
 # SHOT_SIZE (1600x1000), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
-# for (the stand-in answers as them); SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary.
+# for (the stand-in answers as them); SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary;
+# SHOT_PIPEWIRE=1: a PipeWire of its own (tests/ui/pipewire.conf), for the panel's volume.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -87,6 +88,13 @@ export HYPRSEAT_SOCKET=$socket HYPRSEAT_BRIDGE=${HYPRSEAT_BRIDGE:-$root/target/d
 export HYPRSEAT_SETTINGS=$run/app.json HYPRSEAT_AS=${SHOT_AS:-} HYPRSEAT_SEAT=${SHOT_SEAT:+seat-hyprseat-$SHOT_SEAT}
 # past the first start, unless SHOT_SETTINGS says otherwise
 if [[ -n ${SHOT_SETTINGS:-} ]]; then cp "$SHOT_SETTINGS" "$run/app.json"; else echo '{"onboarded": true}' >"$run/app.json"; fi
+# a PipeWire of its own, with two outputs that go nowhere (the panel's volume)
+if [[ -n ${SHOT_PIPEWIRE:-} ]]; then
+    PIPEWIRE_CONFIG_DIR=$here PIPEWIRE_CONFIG_NAME=pipewire.conf pipewire >"$run/pipewire.log" 2>&1 & pids+=($!)
+    for _ in $(seq 30); do [[ -S $run/pipewire-0 ]] && break; sleep 0.1; done
+    sleep 0.3
+    pw-metadata -n default 0 default.audio.sink '{ "name": "hdmi_tv" }' Spa:String:JSON >/dev/null
+fi
 config=$root/quickshell/hyprseat
 qs -p "$config" >"$run/qs.log" 2>&1 & pids+=($!)
 sleep 2

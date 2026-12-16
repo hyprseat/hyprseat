@@ -223,6 +223,8 @@ Singleton {
 
     // what it is, in words: "Audio", "Webcam"
     function kindLabel(d: var): string {
+        if (deviceIcon(d) === "mic")
+            return T.tr("Microphone");
         return {
             keyboard: T.tr("Keyboard"),
             pointer: T.tr("Mouse"),

@@ -188,7 +188,15 @@ ColumnLayout {
         function label(n: var): string {
             const nick = n.nickname || "";
             const o = Service.outputs.find(x => x.connected && x.model && nick.includes(x.model));
-            return o ? Model.outputName(o) : nick || n.description || n.name;
+            if (o)
+                return Model.outputName(o);
+            // at a seat the sound broker shows only the seat's own outputs: its one screen's
+            // speakers are the one HDMI or DisplayPort output there
+            const mine = Service.onMain ? null : Model.seat(Service.mySeat);
+            const screens = mine ? mine.outputs || [] : [];
+            if (screens.length === 1 && icon(n) === "tv" && sinks.filter(x => icon(x) === "tv").length === 1)
+                return Model.outputNameOf(screens[0]);
+            return nick || n.description || n.name;
         }
         function icon(n: var): string {
             const s = (n.name + " " + (n.description || "")).toLowerCase();

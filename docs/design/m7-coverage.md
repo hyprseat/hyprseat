@@ -46,20 +46,20 @@ Superficie layer-shell nostra, non dentro Caelestia (i suoi file non si toccano)
 | Elemento | Fonte |
 |---|---|
 | Icona nella barra (tray), apre/chiude il pannello | ✅ bridge (`tray.rs`), evento `tray`; `tests/ui/tray.sh` |
-| Finestra flottante, centrata, bordo primario | NUOVO: pezzo a runtime `window_rule` |
-| Finestra in sola lettura per chi non è admin (occhio nell'intestazione, azioni nascoste) | API `policy` |
-| Chi sei: avatar, ruolo, postazione | API `status` + `policy` |
+| Finestra flottante, centrata, bordo primario | ✅ NUOVO: pezzo a runtime `window_rule` |
+| Finestra in sola lettura per chi non è admin (occhio nell'intestazione, azioni nascoste) | ✅ API `policy` |
+| Chi sei: avatar, ruolo, postazione | ✅ API `status` + `policy` |
 
 ## Fondamenta
 
 | Elemento | Fonte |
 |---|---|
-| Componenti (pulsanti, chip 1–16, stati, switch, seg, volume, campi, menu, conferme, snackbar, avviso servizio fermo) | UI |
+| Componenti (pulsanti, chip 1–16, stati, switch, seg, volume, campi, menu, conferme, snackbar, avviso servizio fermo) | ✅ UI |
 | Colori: sorgenti in ordine Caelestia → matugen → wallust/pywal → accento GTK → bordo Hyprland → Hyprseat | ✅ UI (file; `gsettings`, `hyprctl getoption` via bridge); per matugen il modello `packaging/matugen/hyprseat.json` (installato in `/opt/hyprseat/share/hyprseat/matugen`, da aggiungere a `config.toml`: README) |
-| Ricavare lo schema M3 da 1–2 colori (accento, bordo) | UI (port in JS delle tonalità M3) |
-| 16 colori delle postazioni (OKLCH, angolo aureo dal primario) | UI |
-| Numero stabile per postazione (il chip) e colore scelto | NUOVO: metadati della postazione |
-| Animazioni ricche/misurate; meno movimento se il sistema lo chiede | UI |
+| Ricavare lo schema M3 da 1–2 colori (accento, bordo) | ✅ UI (port in JS delle tonalità M3) |
+| 16 colori delle postazioni (OKLCH, angolo aureo dal primario) | ✅ UI |
+| Numero stabile per postazione (il chip) e colore scelto | ✅ NUOVO: metadati della postazione |
+| Animazioni ricche/misurate; meno movimento se il sistema lo chiede | ✅ UI |
 
 ## Pannello rapido
 
@@ -67,25 +67,25 @@ Utente a una postazione:
 
 | Elemento | Fonte |
 |---|---|
-| Intestazione: chip, nome postazione, «giulia · Samsung TV», apri finestra | API `status`, `outputs` |
-| Chiavette: nome, dimensione, Apri, Espelli → «Puoi staccarla» → Riapri | API `media`, `eject`, `mount`; NUOVO: dimensione/uso; stato «espulsa» finché è collegata |
-| Chiavetta in uso: nomi dei file aperti, Riprova, Espelli comunque | NUOVO: file aperti; API `eject --force` |
-| Volume e uscita (Samsung TV / DualSense) | UI (Quickshell `Pipewire` nella sessione della postazione) |
-| Su questa postazione: dispositivi, «Controller Xbox, scollegato» | API `status`/`devices`; NUOVO: nome e tipo dei dispositivi rivendicati ma scollegati |
-| Condiviso con te (Blue Yeti, dalla Principale) | API `devices.shared`, `media` |
-| Blocca / Esci | API (`desktop::lock`, `desktop::sign_out`) |
-| Servizio fermo: avviso, Riprova, Cosa fare; Blocca/Esci restano | UI (il bridge segnala il socket assente) |
+| Intestazione: chip, nome postazione, «giulia · Samsung TV», apri finestra | ✅ API `status`, `outputs` |
+| Chiavette: nome, dimensione, Apri, Espelli → «Puoi staccarla» → Riapri | ✅ API `media`, `eject`, `mount`; NUOVO: dimensione/uso; stato «espulsa» finché è collegata |
+| Chiavetta in uso: nomi dei file aperti, Riprova, Espelli comunque | ✅ NUOVO: file aperti; API `eject --force` |
+| Volume e uscita (Samsung TV / DualSense) | ✅ UI (Quickshell `Pipewire` nella sessione della postazione) |
+| Su questa postazione: dispositivi, «Controller Xbox, scollegato» | ✅ API `status`/`devices`; NUOVO: nome e tipo dei dispositivi rivendicati ma scollegati |
+| Condiviso con te (Blue Yeti, dalla Principale) | ✅ API `devices.shared`, `media` |
+| Blocca / Esci | ✅ API (`desktop::lock`, `desktop::sign_out`) |
+| Servizio fermo: avviso, Riprova, Cosa fare; Blocca/Esci restano | ✅ UI (il bridge segnala il socket assente) |
 
 Admin:
 
 | Elemento | Fonte |
 |---|---|
-| Setup: pillole, applica con attesa, quello in uso | API `setups`, `setup-apply` |
-| Postazioni: utente · schermo, icona di stato solo se non attiva, Mostra, Riavvia, Ferma… | API `status`, `show`, `stop`+`start` (Riavvia = stessi parametri) |
-| I tuoi schermi: Presta / Riprendi | API (`desktop::lend`, `reclaim`) |
-| Schermata di accesso presta gli schermi (switch) | API `login-screen` |
-| Nuova postazione | UI (procedura) |
-| Attaccato alla barra di Caelestia / flottante sotto l'icona con altre barre | UI (vedi sopra) |
+| Setup: pillole, applica con attesa, quello in uso | ✅ API `setups`, `setup-apply` |
+| Postazioni: utente · schermo, icona di stato solo se non attiva, Mostra, Riavvia, Ferma… | ✅ API `status`, `show`, `stop`+`start` (Riavvia = stessi parametri) |
+| I tuoi schermi: Presta / Riprendi | ✅ API (`desktop::lend`, `reclaim`) |
+| Schermata di accesso presta gli schermi (switch) | ✅ API `login-screen` |
+| Nuova postazione | ✅ UI (procedura) |
+| Attaccato alla barra di Caelestia / flottante sotto l'icona con altre barre | ✅ UI (vedi sopra) |
 
 ## Finestra: Postazioni
 
@@ -324,7 +324,9 @@ finestra, una volta sola. Differenze:
     l'icona), o nell'angolo più vicino se così dicono le impostazioni o se non c'è barra;
   - «Altro» di una postazione apre Riavvia / Ferma… sotto la riga, non un menu sovrapposto;
   - volume e uscita: i nodi PipeWire della sessione; un'uscita HDMI prende il nome dello schermo
-    quando PipeWire ne dà il modello.
+    quando PipeWire ne dà il modello, o, a una postazione con un solo schermo, quando è la sola
+    uscita HDMI/DisplayPort che il broker le mostra (le sue casse). Nel banco di prova:
+    `SHOT_PIPEWIRE=1` (`tests/ui/pipewire.conf`).
 - Tutti i dialoghi: Tab e Maiusc+Tab girano tra i controlli del dialogo, non escono sulla pagina
   sotto.
 - Splash: in basso a destra il modello dell'EDID dello schermo («QE55Q60…»), non il nome
