@@ -220,12 +220,12 @@ Admin:
 
 | Elemento | Fonte |
 |---|---|
-| Controlli con dettaglio; servizio spento: comando esatto, Copia, Ricontrolla, Avanti spento | NUOVO: `doctor --json` |
-| Colori trovati, Usa quelli di Hyprseat; aggiunte a Hyprland | UI + pezzi |
-| Persone: account del computer da scegliere, ultimo accesso | API `policy-edit`; UI (`lastlog2`) |
-| «Crea un account nuovo…» | **FIX MOCKUP**: su Hyprland non c'è uno strumento comune → il comando (`sudo useradd -m <nome>`, `sudo passwd <nome>`) con Copia |
-| Pronto: schermo, tastiera o mouse, persona; Crea la prima postazione | API |
-| Salta, lo faccio dopo; non si ripresenta | UI (`app.json`) |
+| Controlli con dettaglio; servizio spento: comando esatto, Copia, Ricontrolla, Avanti spento | ✅ NUOVO: `doctor --json` |
+| Colori trovati, Usa quelli di Hyprseat; aggiunte a Hyprland | ✅ UI + pezzi |
+| Persone: account del computer da scegliere, ultimo accesso | ✅ API `policy-edit`; UI (`lastlog2`) |
+| «Crea un account nuovo…» | ✅ **FIX MOCKUP**: su Hyprland non c'è uno strumento comune → il comando (`sudo useradd -m <nome>`, `sudo passwd <nome>`) con Copia |
+| Pronto: schermo, tastiera o mouse, persona; Crea la prima postazione | ✅ API |
+| Salta, lo faccio dopo; non si ripresenta | ✅ UI (`app.json`) |
 
 **Fatto** (`window/pages/WelcomePage.qml`): si apre da sé la prima volta che un admin apre la
 finestra, una volta sola. Differenze:

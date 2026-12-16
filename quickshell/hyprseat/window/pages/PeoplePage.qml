@@ -28,17 +28,6 @@ Page {
     function sessionOf(u: string): var {
         return Service.sessions.find(x => x.user === u && x["class"] === "user") || null;
     }
-    function colourOf(u: string): int {
-        const s = Model.seatOfUser(u);
-        if (s)
-            return s.colour;
-        if (u === Service.me)
-            return 1;
-        let h = 0;
-        for (let i = 0; i < u.length; i++)
-            h = (h * 31 + u.charCodeAt(i)) % 997;
-        return 7 + h % 10;
-    }
     function fullName(u: string): string {
         const a = page.accounts.find(x => x.name === u);
         return a && a.full_name && a.full_name.toLowerCase() !== u.toLowerCase() ? a.full_name : "";
@@ -342,7 +331,7 @@ Page {
                     Avatar {
                         side: 36
                         user: person.u
-                        colour: person.greeter ? 0 : page.colourOf(person.u)
+                        colour: person.greeter ? 0 : Model.personColour(person.u)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

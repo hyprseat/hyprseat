@@ -361,7 +361,28 @@ Singleton {
         const h = Math.round(m / 60);
         if (h < 24)
             return T.n("{n} hour ago", "{n} hours ago", h);
-        return Qt.formatDate(new Date(t * 1000), "d MMM");
+        // by the calendar: yesterday, some days ago, else the date in the interface's language
+        const then = new Date(t * 1000), today = new Date();
+        const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(then.getFullYear(), then.getMonth(), then.getDate())) / 86400000);
+        if (days <= 1)
+            return T.f("yesterday, {time}", { time: then.toLocaleTimeString(Qt.locale(T.lang), "HH:mm") });
+        if (days < 7)
+            return T.n("{n} day ago", "{n} days ago", days);
+        return then.toLocaleDateString(Qt.locale(T.lang), then.getFullYear() === today.getFullYear() ? "d MMM" : "d MMM yyyy");
+    }
+
+    // a person's colour: their seat's, the main seat's for you, else one of the free ones by
+    // their name, the same each time
+    function personColour(u: string): int {
+        const s = seatOfUser(u);
+        if (s)
+            return s.colour;
+        if (u === Service.me)
+            return 1;
+        let h = 0;
+        for (let i = 0; i < u.length; i++)
+            h = (h * 31 + u.charCodeAt(i)) % 997;
+        return 7 + h % 10;
     }
 
     // how long since: "12 minutes", "1 hour and 12 minutes"

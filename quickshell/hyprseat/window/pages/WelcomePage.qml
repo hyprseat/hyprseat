@@ -159,12 +159,13 @@ Item {
                             id: checkCol
 
                             // what is worth seeing here: the ones that matter for a first seat, and any
-                            // other that is not right
+                            // other that is not right; the service first, not running when it does not
+                            // answer (the rest is checked without it)
                             readonly property var rows: {
-                                if (!Service.up)
-                                    return [{ id: "service", status: "fail" }].concat(Doctor.checks.filter(c => c.id !== "service" && c.status !== "ok"));
                                 const main = ["service", "admin", "greeter", "compositor", "outputs", "free-input"];
-                                return Doctor.checks.filter(c => main.includes(c.id) || c.status !== "ok").sort((a, b) => {
+                                const rest = Doctor.checks.filter(c => c.id !== "service" && (main.includes(c.id) || c.status !== "ok"));
+                                const service = Service.up ? Doctor.checks.filter(c => c.id === "service") : [{ id: "service", status: "fail" }];
+                                return service.concat(rest).sort((a, b) => {
                                     const i = x => main.includes(x.id) ? main.indexOf(x.id) : 50;
                                     return i(a) - i(b);
                                 });
@@ -382,6 +383,7 @@ Item {
                                     Avatar {
                                         user: acc.modelData.name
                                         name: acc.modelData.full_name || ""
+                                        colour: Model.personColour(acc.modelData.name)
                                     }
                                 }
                             }
