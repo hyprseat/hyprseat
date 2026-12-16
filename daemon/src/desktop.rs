@@ -314,7 +314,10 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         let focused = monitors()
             .ok()
             .and_then(|m| m.into_iter().find(|m| m.focused).map(|m| m.name));
-        dispatch(&format!("hl.dsp.focus({{ workspace = {} }})", lua_str(shown)));
+        dispatch(&format!(
+            "hl.dsp.focus({{ workspace = {} }})",
+            lua_str(shown)
+        ));
         if let Some(f) = focused.filter(|f| f != output) {
             dispatch(&format!("hl.dsp.focus({{ monitor = {} }})", lua_str(&f)));
         }
