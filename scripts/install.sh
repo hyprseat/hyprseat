@@ -22,6 +22,7 @@
 #   /usr/local/bin/{hyprseat,hyprseat-app} -> /opt/hyprseat/bin/
 #   /etc/xdg/quickshell/hyprseat         the interface (Quickshell: `qs -c hyprseat`; it needs the
 #                                        packages quickshell and ttf-material-symbols-variable)
+#   /opt/hyprseat/share/hyprseat/matugen/hyprseat.json  a matugen template for its colours
 #   /etc/systemd/system/hyprseatd.service (enabled)
 #   /etc/systemd/user/hyprseat-{provide,panel}.service (enabled for every user: they start with a
 #                                        graphical session, i.e. with Hyprland under uwsm)
@@ -121,6 +122,7 @@ install)
     cp -r --no-preserve=ownership,mode "$HERE/quickshell/hyprseat" "$SHELL_DIR"
     chown -R root:root "$SHELL_DIR"
     find "$SHELL_DIR" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
+    install -Dm644 "$HERE/packaging/matugen/hyprseat.json" "$PREFIX/share/hyprseat/matugen/hyprseat.json"
     command -v qs >/dev/null || echo "warning: no Quickshell (qs): the interface needs it (pacman -S quickshell)" >&2
     fc-list -q "Material Symbols Rounded" ||
         echo "warning: no Material Symbols Rounded font: the interface's icons need it (pacman -S ttf-material-symbols-variable)" >&2
@@ -180,7 +182,7 @@ uninstall)
         read -r _ to <<<"$d"
         rm -f "$SHARE/$to"
     done
-    rm -rf --one-file-system "$SHELL_DIR"
+    rm -rf --one-file-system "$SHELL_DIR" "$PREFIX/share/hyprseat/matugen"
     for l in "${LINKS[@]}"; do
         [[ $(readlink "/usr/local/bin/$l" 2>/dev/null) != "$PREFIX/bin/$l" ]] || rm -f "/usr/local/bin/$l"
     done

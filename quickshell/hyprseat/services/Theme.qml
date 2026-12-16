@@ -236,7 +236,8 @@ Singleton {
         }
     }
 
-    // matugen: the template Hyprseat ships (share/hyprseat/matugen) writes the same shape
+    // matugen: the template Hyprseat ships (/opt/hyprseat/share/hyprseat/matugen/hyprseat.json)
+    // writes the same shape, without the mode: dark or light by its background
     FileView {
         id: matugen
 
@@ -250,7 +251,8 @@ Singleton {
         onLoaded: {
             try {
                 const s = JSON.parse(text());
-                roles = root.fromM3(s.colours, s.mode !== "light");
+                const dark = s.mode ? s.mode !== "light" : C.lightness("#" + String(s.colours.background).replace(/^#/, "")) < 0.5;
+                roles = root.fromM3(s.colours, dark);
             } catch (e) {
                 roles = null;
             }

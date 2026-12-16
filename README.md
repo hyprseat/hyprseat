@@ -167,6 +167,16 @@ desktop: their sticks, sound, Eject, Lock and Sign out. On yours, the user servi
 uwsm. Its shortcuts (Super+Alt+P the panel, Super+Alt+H the window) and window rules are added to
 Hyprland while it runs, never written into your configuration: `hyprseat pieces` prints them.
 
+Its colours come from the first it finds of Caelestia's scheme, matugen, wallust or pywal, your
+GTK accent and Hyprland's border colour. For matugen, add its template to
+`~/.config/matugen/config.toml`:
+
+```toml
+[templates.hyprseat]
+input_path = "/opt/hyprseat/share/hyprseat/matugen/hyprseat.json"
+output_path = "~/.local/state/hyprseat/matugen.json"
+```
+
 The app's Settings are each person's own (`~/.config/hyprseat/app.json`): language, size (the text,
 icons and controls together, 90% to 200%), colours, the tray icon, whether the panel shows itself
 for a USB stick. Admins also find this computer's there: **the login screen lends screens** puts

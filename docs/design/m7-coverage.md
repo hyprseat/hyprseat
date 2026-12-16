@@ -55,7 +55,7 @@ Superficie layer-shell nostra, non dentro Caelestia (i suoi file non si toccano)
 | Elemento | Fonte |
 |---|---|
 | Componenti (pulsanti, chip 1–16, stati, switch, seg, volume, campi, menu, conferme, snackbar, avviso servizio fermo) | UI |
-| Colori: sorgenti in ordine Caelestia → matugen → wallust/pywal → accento GTK → bordo Hyprland → Hyprseat | UI (file; `gsettings`, `hyprctl getoption` via bridge) |
+| Colori: sorgenti in ordine Caelestia → matugen → wallust/pywal → accento GTK → bordo Hyprland → Hyprseat | ✅ UI (file; `gsettings`, `hyprctl getoption` via bridge); per matugen il modello `packaging/matugen/hyprseat.json` (installato in `/opt/hyprseat/share/hyprseat/matugen`, da aggiungere a `config.toml`: README) |
 | Ricavare lo schema M3 da 1–2 colori (accento, bordo) | UI (port in JS delle tonalità M3) |
 | 16 colori delle postazioni (OKLCH, angolo aureo dal primario) | UI |
 | Numero stabile per postazione (il chip) e colore scelto | NUOVO: metadati della postazione |
