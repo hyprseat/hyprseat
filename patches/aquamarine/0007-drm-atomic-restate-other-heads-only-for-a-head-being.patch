@@ -1,0 +1,37 @@
+From e17c82b7cd55aec7bde4d445f1c21746a239f0ca Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:15:39 +0100
+Subject: [PATCH 7/8] drm/atomic: restate other heads only for a head being lit
+
+A failed modeset is retried once with every other head restated, for drivers
+that only re-allocate display resources that way. That can only help a head
+being turned on. For a disable it is pointless, and on teardown it crashed:
+~CDRMBackend disconnects each connector with a disable commit, and when that
+commit failed (a head the driver would no longer touch after a resume) the
+retry walked the connectors of the backend being destroyed (SIGSEGV in
+restateConnectors on logout).
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/backend/drm/impl/Atomic.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/backend/drm/impl/Atomic.cpp b/src/backend/drm/impl/Atomic.cpp
+index 8523b7d..e21507d 100644
+--- a/src/backend/drm/impl/Atomic.cpp
++++ b/src/backend/drm/impl/Atomic.cpp
+@@ -689,7 +689,9 @@ bool Aquamarine::CDRMAtomicImpl::commit(Hyprutils::Memory::CSharedPointer<SDRMCo
+     // once that way before letting the caller fall back to a lesser mode.
+     // See CDRMAtomicRequest::restateConnectors.
+     std::optional<CDRMAtomicRequest> retry;
+-    if (!ok && data.modeset) {
++    // Only a head being lit can need the others restated: a disable frees resources,
++    // and on teardown (a disconnect from ~CDRMBackend) the backend is already going.
++    if (!ok && data.modeset && data.enabled) {
+         retry.emplace(backend);
+         retry->addConnector(connector, data);
+         if (retry->restateConnectors(connector)) {
+-- 
+2.56.1
+

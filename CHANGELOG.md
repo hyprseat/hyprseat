@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+**Fixed**
+- After a resume from suspend the laptop panel could stay black (input and the lock screen still
+  working) until logging out: when the driver refuses to restore a screen, the compositor now turns
+  it off and lights it again. Logging out of that state no longer crashes the compositor.
+
 ## 0.2.0-alpha — 2026-12-16
 
 **Devices of every kind, given or shared**

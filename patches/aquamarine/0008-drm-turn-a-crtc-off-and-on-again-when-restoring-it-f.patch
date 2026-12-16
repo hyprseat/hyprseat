@@ -1,0 +1,49 @@
+From 930c42c37955e01c63d762cf696d42deb7d82203 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:15:46 +0100
+Subject: [PATCH 8/8] drm: turn a crtc off and on again when restoring it fails
+
+After a resume from S3 on an RTX laptop, the restore of the panel was refused
+with EINVAL, and so was every modeset after it, test commits and a lower
+refresh rate included: the panel stayed black (input and the lock screen kept
+working) until the compositor was restarted, which modeset it from scratch.
+
+When a restore is refused, commit the crtc off and then restore it again. It
+costs nothing when the restore works, and a failed restore is already a black
+output.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/backend/drm/DRM.cpp | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 0e4ea2f..245bece 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -697,7 +697,20 @@ void Aquamarine::CDRMBackend::restoreAfterVT() {
+                      std::format("drm: Restoring crtc {} with clock {} hdisplay {} vdisplay {} vrefresh {}", c->crtc->id, data.modeInfo.clock, data.modeInfo.hdisplay,
+                                  data.modeInfo.vdisplay, data.modeInfo.vrefresh));
+ 
+-        if (!impl->commit(c, data))
++        if (impl->commit(c, data))
++            continue;
++
++        // After a resume from S3, nvidia has been seen to refuse every modeset of a head it brought
++        // back itself (EINVAL, test commits and lower modes included) until the compositor restarts,
++        // which leaves the panel black. Turn the crtc off and light it again from scratch.
++        backend->log(AQ_LOG_WARNING, std::format("drm: crtc {} refused its restore, turning it off and on again", c->crtc->id));
++
++        SDRMConnectorCommitData off = {};
++        off.modeset                 = true;
++        off.blocking                = true;
++        off.committed               = COutputState::AQ_OUTPUT_STATE_ENABLED;
++
++        if (!impl->commit(c, off) || !impl->commit(c, data))
+             backend->log(AQ_LOG_ERROR, std::format("drm: crtc {} failed restore", c->crtc->id));
+     }
+ 
+-- 
+2.56.1
+
