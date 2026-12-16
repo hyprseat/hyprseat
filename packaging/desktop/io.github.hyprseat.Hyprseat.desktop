@@ -2,10 +2,13 @@
 Type=Application
 Name=Hyprseat
 GenericName=Seats
+GenericName[it]=Postazioni
 Comment=Seats, screens and devices: several people on one computer
+Comment[it]=Postazioni, schermi e dispositivi: più persone su un solo computer
 Exec=hyprseat-app
 Icon=io.github.hyprseat.Hyprseat
 Terminal=false
 Categories=Settings;
 Keywords=multiseat;seat;screen;monitor;keyboard;mouse;share;
+Keywords[it]=multiseat;postazione;schermo;monitor;tastiera;mouse;condividi;
 StartupNotify=true

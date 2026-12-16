@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream description of Hyprseat's app, for software centres and packages. -->
+<component type="desktop-application">
+  <id>io.github.hyprseat.Hyprseat</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>BSD-3-Clause</project_license>
+  <name>Hyprseat</name>
+  <summary>Several people on one computer, each at a seat of their own</summary>
+  <summary xml:lang="it">Più persone su un solo computer, ognuna alla sua postazione</summary>
+  <developer id="io.github.hyprseat">
+    <name>Hyprseat’s authors</name>
+  </developer>
+  <description>
+    <p>
+      Hyprseat turns the monitors and USB devices of a running Hyprland desktop into seats: each
+      one a login screen, then the desktop of another user, on the same graphics card, at full
+      speed. No virtual machines, no streaming, no logout.
+    </p>
+    <p xml:lang="it">
+      Hyprseat trasforma i monitor e i dispositivi USB di un desktop Hyprland in postazioni: ognuna
+      una schermata di accesso, poi il desktop di un altro utente, sulla stessa scheda video, a piena
+      velocità. Niente macchine virtuali, niente streaming, nessun logout.
+    </p>
+    <p>The app shows and changes:</p>
+    <p xml:lang="it">L’app mostra e cambia:</p>
+    <ul>
+      <li>seats, with the screens they take from your desktop and the devices picked by using them</li>
+      <li xml:lang="it">le postazioni, con gli schermi presi dal tuo desktop e i dispositivi scelti usandoli</li>
+      <li>devices given to a seat or shared between seats: headsets, webcams, USB sticks</li>
+      <li xml:lang="it">i dispositivi dati a una postazione o condivisi tra postazioni: cuffie, webcam, chiavette USB</li>
+      <li>where each screen’s sound goes</li>
+      <li xml:lang="it">dove va l’audio di ogni schermo</li>
+      <li>saved setups that start by themselves when their screens are on</li>
+      <li xml:lang="it">configurazioni salvate che partono da sole quando i loro schermi si accendono</li>
+    </ul>
+    <p>
+      Whoever sits at a seat gets a small panel with their sticks, Eject, Lock and Sign out. It
+      needs the Hyprseat service (hyprseatd) and Hyprland with Hyprseat’s patches.
+    </p>
+    <p xml:lang="it">
+      Chi siede a una postazione ha un piccolo pannello con le sue chiavette, Espelli, Blocca ed Esci.
+      Serve il servizio di Hyprseat (hyprseatd) e Hyprland con le patch di Hyprseat.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.hyprseat.Hyprseat.desktop</launchable>
+  <url type="homepage">https://github.com/hyprseat/hyprseat</url>
+  <url type="bugtracker">https://github.com/hyprseat/hyprseat/issues</url>
+  <url type="vcs-browser">https://github.com/hyprseat/hyprseat</url>
+  <categories>
+    <category>Settings</category>
+  </categories>
+  <keywords>
+    <keyword>multiseat</keyword>
+    <keyword>seat</keyword>
+    <keyword>monitor</keyword>
+    <keyword>Hyprland</keyword>
+  </keywords>
+  <provides>
+    <binary>hyprseat-app</binary>
+    <binary>hyprseat</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-12-16" type="development">
+      <description>
+        <p>The app, the seat user’s panel and saved setups; devices of every kind, given or shared; a
+        system sound broker and USB storage for seats; the login screen lending the seats their
+        screens; a tray icon, settings, Italian.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-15" type="development">
+      <description>
+        <p>First alpha: screens lent to seats without logout, login screens, input isolated per
+        seat, the command line.</p>
+      </description>
+    </release>
+  </releases>
+</component>

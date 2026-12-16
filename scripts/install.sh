@@ -26,7 +26,8 @@
 #   /opt/hyprseat/bin/hyprseat-login-compositor (SDDM's compositor after `login-screen on` only)
 #   /usr/local/share/man/man1/hyprseat.1, /usr/local/share/man/man8/hyprseatd.8
 #   /usr/local/share/{zsh/site-functions/_hyprseat,bash-completion/completions/hyprseat,
-#                     fish/vendor_completions.d/hyprseat.fish}
+#                     fish/vendor_completions.d/hyprseat.fish,
+#                     metainfo/io.github.hyprseat.Hyprseat.metainfo.xml}
 # Rollback: sudo scripts/install.sh uninstall.
 set -euo pipefail
 
@@ -46,6 +47,7 @@ DOCS=(
     "packaging/completions/_hyprseat zsh/site-functions/_hyprseat"
     "packaging/completions/hyprseat.bash bash-completion/completions/hyprseat"
     "packaging/completions/hyprseat.fish fish/vendor_completions.d/hyprseat.fish"
+    "packaging/metainfo/io.github.hyprseat.Hyprseat.metainfo.xml metainfo/io.github.hyprseat.Hyprseat.metainfo.xml"
 )
 PAM_SERVICES=(hyprseat hyprseat-login)
 POLICY_DIR=/etc/hyprseat

@@ -1,8 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Hyprseat panel
+Name[it]=Pannello di Hyprseat
 GenericName=Your seat
+GenericName[it]=La tua postazione
 Comment=Your sticks and what is shared with your seat
+Comment[it]=Le tue chiavette e ciò che è condiviso con la tua postazione
 Exec=hyprseat-app --panel
 Icon=io.github.hyprseat.Hyprseat
 Terminal=false
