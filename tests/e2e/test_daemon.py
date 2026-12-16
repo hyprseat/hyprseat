@@ -57,12 +57,15 @@ LAB_USERS = ["mslab14", "mslab15", "mslab16"]
 
 
 def greeter_account():
-    """The test greeter account (a system account: nologin, no home), else a test account."""
-    try:
-        pwd.getpwnam("mslabgreeter")
-        return "mslabgreeter"
-    except KeyError:
-        return "mslab16"
+    """The greeter account: the one the install makes (hyprseat-greeter), or the older test one (a
+    system account: nologin, no home), else a test account."""
+    for name in ("hyprseat-greeter", "mslabgreeter"):
+        try:
+            pwd.getpwnam(name)
+            return name
+        except KeyError:
+            pass
+    return "mslab16"
 
 
 GREETER = greeter_account()

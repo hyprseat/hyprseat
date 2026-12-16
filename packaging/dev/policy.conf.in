@@ -8,6 +8,6 @@ admin = @ADMIN@
 #user = bob
 # the account seats' login screens run as (a system account: no password, no groups, no other
 # role); without it a seat starts only with a user named on the command line
-#greeter = hyprseat-greeter
+greeter = hyprseat-greeter
 # ports allowed although the firmware does not report them removable (never fixed ones)
 #allow-port = 5-1

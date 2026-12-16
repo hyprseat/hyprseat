@@ -2,7 +2,9 @@
 # Builds Hyprseat from this tree and installs it next to the patched compositor in /opt/hyprseat.
 #
 #   sudo scripts/install.sh              builds (as you), installs, enables hyprseatd.service and
-#                                        (re)starts it, enables the user services for everyone
+#                                        (re)starts it, enables the user services for everyone; the
+#                                        system accounts (hyprseat-audio, hyprseat-greeter: the
+#                                        seats' login screens, in the policy unless it has one)
 #   sudo scripts/install.sh system-files PAM services, the policy (admin = you, if none), the audio
 #                                        broker's configuration and account (dev-install.sh too)
 #   sudo scripts/install.sh uninstall    removes what `install` put; the compositor and the system
@@ -110,11 +112,23 @@ install)
         read -r from to <<<"$d"
         install -Dm644 "$HERE/$from" "$SHARE/$to"
     done
-    [[ -e /etc/pam.d/hyprseat ]] || system_files
+    if [[ -e /etc/pam.d/hyprseat ]]; then
+        # the system accounts, those a newer Hyprseat adds (hyprseat-greeter) too
+        install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
+        systemd-sysusers "$SYSUSERS"
+    else
+        system_files
+    fi
     systemctl daemon-reload
     systemctl enable --quiet hyprseatd.service
     systemctl --global enable --quiet "${USER_UNITS[@]}"
     systemctl restart hyprseatd.service
+    # the seats' login screens: their own account, unless the policy names one already
+    for _ in $(seq 50); do "$PREFIX/bin/hyprseat" policy >/dev/null 2>&1 && break; sleep 0.1; done
+    if ! "$PREFIX/bin/hyprseat" policy 2>/dev/null | grep -q '^greeter = '; then
+        "$PREFIX/bin/hyprseat" policy add greeter hyprseat-greeter >/dev/null &&
+            echo "the seats' login screens run as hyprseat-greeter"
+    fi
     # your desktop now: its user services, if a graphical session runs (uwsm told systemd about it)
     if systemctl --user -M "$SUDO_USER@" --quiet is-active graphical-session.target 2>/dev/null; then
         systemctl --user -M "$SUDO_USER@" daemon-reload
