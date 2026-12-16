@@ -8,11 +8,16 @@ use hyprseatd::api::SeatStatus;
 
 const KEEP: usize = 8;
 
-fn file() -> Option<PathBuf> {
+/// The app's own state, `$XDG_STATE_HOME/hyprseat`.
+pub fn state_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("hyprseat/stopped.json"))
+    Some(base.join("hyprseat"))
+}
+
+fn file() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("stopped.json"))
 }
 
 /// The seats stopped lately, the last first.

@@ -5,7 +5,9 @@
 //!   hyprseat-app [--page seats|devices|drives|audio|people|system|settings] [--new-seat] [--seat <seat>]
 //!   hyprseat-app --panel [--background]
 //!
-//! `--page` opens that page; `--new-seat` opens the new seat's steps, `--seat` a seat's own.
+//! `--page` opens that page; `--new-seat` opens the new seat's steps, `--seat` a seat's own; in the
+//! window already open, if there is one (the app runs once per user: a second start hands its
+//! arguments to the first). The window keeps its size in `$XDG_STATE_HOME/hyprseat/window.json`.
 //! `--panel` is the small panel of whoever sits at a seat: their sticks, what is shared with them.
 //! Started with the session as `--panel --background`, it shows itself when a stick of theirs comes
 //! in; started again (from the launcher), it shows itself. $HYPRSEAT_SOCKET is the
@@ -21,10 +23,11 @@ mod state;
 mod tray;
 mod ui;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::i18n::{n_, tr};
 use crate::ui::{Ctx, Page};
@@ -60,25 +63,49 @@ struct Start {
     seat: Option<String>,
 }
 
-fn main() -> glib::ExitCode {
+const USAGE: &str = "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel [--background] | --version";
+
+/// What the command line asks to open; None: it is not one this program takes.
+fn parse(args: impl IntoIterator<Item = String>) -> Option<Start> {
     let mut start = Start::default();
-    let mut args = std::env::args().skip(1);
+    let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--page" => start.page = args.next(),
+            "--page" => start.page = Some(args.next()?),
             "--new-seat" => start.new_seat = true,
-            "--seat" => start.seat = args.next(),
-            "--panel" => return panel::run(args.next().as_deref() == Some("--background")),
-            _ => {
-                eprintln!(
-                    "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel [--background]"
-                );
-                return glib::ExitCode::FAILURE;
-            }
+            "--seat" => start.seat = Some(args.next()?),
+            _ => return None,
         }
     }
+    Some(start)
+}
+
+fn main() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--panel") => {
+            return panel::run(args.get(1).map(String::as_str) == Some("--background"))
+        }
+        Some("--version") => {
+            println!("hyprseat-app {}", env!("CARGO_PKG_VERSION"));
+            return glib::ExitCode::SUCCESS;
+        }
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            return glib::ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+    if parse(args.clone()).is_none() {
+        eprintln!("{USAGE}");
+        return glib::ExitCode::FAILURE;
+    }
     i18n::choose(settings::Settings::load().language.as_deref());
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    // the arguments of a second start come to the first: it opens what they ask in its window
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
     app.connect_startup(|_| {
         ui::apply_look(&settings::Settings::load());
         let css = gtk::CssProvider::new();
@@ -91,8 +118,106 @@ fn main() -> glib::ExitCode {
             );
         }
     });
-    app.connect_activate(move |app| build(app, &start));
-    app.run_with_args::<&str>(&[])
+    app.connect_command_line(|app, line| {
+        let args = line
+            .arguments()
+            .into_iter()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned());
+        match parse(args) {
+            Some(start) => {
+                open(app, &start);
+                glib::ExitCode::SUCCESS
+            }
+            None => {
+                // checked before: a start of another version of the app
+                eprintln!("{USAGE}");
+                glib::ExitCode::FAILURE
+            }
+        }
+    });
+    let quit = gio::ActionEntry::builder("quit")
+        // through each window's close: it keeps its size
+        .activate(|app: &adw::Application, _, _| app.windows().iter().for_each(|w| w.close()))
+        .build();
+    app.add_action_entries([quit]);
+    app.set_accels_for_action("app.quit", &["<Control>q"]);
+    app.set_accels_for_action("window.close", &["<Control>w"]);
+    app.set_accels_for_action("win.page::settings", &["<Control>comma"]);
+    app.set_accels_for_action("win.new-seat", &["<Control>n"]);
+    app.set_accels_for_action("win.refresh", &["F5", "<Control>r"]);
+    let mut argv = vec![std::env::args().next().unwrap_or_default()];
+    argv.extend(args);
+    app.run_with_args(&argv)
+}
+
+/// The window's navigation, for a second start to use.
+struct Nav {
+    window: adw::ApplicationWindow,
+    list: gtk::ListBox,
+    c: Rc<Ctx>,
+}
+
+thread_local! {
+    static NAV: RefCell<Option<Nav>> = const { RefCell::new(None) };
+}
+
+/// Opens what `start` asks: in the window if there is one, else in a new one.
+fn open(app: &adw::Application, start: &Start) {
+    let open = NAV.with_borrow(|nav| {
+        let Some(nav) = nav else { return false };
+        if let Some(i) = start
+            .page
+            .as_deref()
+            .and_then(|p| ENTRIES.iter().position(|e| e.id == p))
+        {
+            nav.list
+                .select_row(nav.list.row_at_index(i as i32).as_ref());
+        }
+        if let Some(seat) = &start.seat {
+            pages::seat::open(&nav.c, seat);
+        } else if start.new_seat {
+            pages::newseat::open(&nav.c, None);
+        }
+        nav.window.present();
+        true
+    });
+    if !open {
+        build(app, start);
+    }
+}
+
+/// The window's size, as it was left.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Size {
+    width: i32,
+    height: i32,
+    maximized: bool,
+}
+
+fn size_file() -> Option<std::path::PathBuf> {
+    recent::state_dir().map(|d| d.join("window.json"))
+}
+
+fn last_size() -> Option<Size> {
+    let s: Size = serde_json::from_slice(&std::fs::read(size_file()?).ok()?).ok()?;
+    (s.width >= 360 && s.height >= 400 && s.width <= 16384 && s.height <= 16384).then_some(s)
+}
+
+fn keep_size(w: &adw::ApplicationWindow) {
+    let (width, height) = w.default_size();
+    let s = Size {
+        width,
+        height,
+        maximized: w.is_maximized(),
+    };
+    let Some(f) = size_file() else { return };
+    if let Some(dir) = f.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(d) = serde_json::to_vec(&s) {
+        let _ = std::fs::write(f, d);
+    }
 }
 
 struct Entry {
@@ -140,18 +265,21 @@ const ENTRIES: [Entry; 7] = [
 ];
 
 fn build(app: &adw::Application, start: &Start) {
-    if let Some(w) = app.active_window() {
-        w.present();
-        return;
-    }
+    let size = last_size();
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title(tr("Hyprseat"))
-        .default_width(1100)
-        .default_height(760)
+        .default_width(size.as_ref().map_or(1100, |s| s.width))
+        .default_height(size.as_ref().map_or(760, |s| s.height))
+        .maximized(size.as_ref().is_some_and(|s| s.maximized))
         .width_request(360)
         .height_request(400)
         .build();
+    window.connect_close_request(|w| {
+        keep_size(w);
+        NAV.with_borrow_mut(|n| *n = None);
+        glib::Propagation::Proceed
+    });
     let toasts = adw::ToastOverlay::new();
     let c = Ctx::new(window.clone(), toasts.clone());
 
@@ -262,6 +390,40 @@ fn build(app: &adw::Application, start: &Start) {
 
     toasts.set_child(Some(&split));
     window.set_content(Some(&toasts));
+
+    // the window's actions, for the shortcuts
+    {
+        let list = list.clone();
+        let page = gio::ActionEntry::builder("page")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .activate(move |_: &adw::ApplicationWindow, _, p| {
+                let id = p.and_then(|p| p.str()).unwrap_or_default();
+                if let Some(i) = ENTRIES.iter().position(|e| e.id == id) {
+                    list.select_row(list.row_at_index(i as i32).as_ref());
+                }
+            })
+            .build();
+        let c1 = c.clone();
+        let new_seat = gio::ActionEntry::builder("new-seat")
+            .activate(move |_: &adw::ApplicationWindow, _, _| {
+                if c1.snapshot().admin {
+                    pages::newseat::open(&c1, None);
+                }
+            })
+            .build();
+        let c2 = c.clone();
+        let refresh = gio::ActionEntry::builder("refresh")
+            .activate(move |_: &adw::ApplicationWindow, _, _| c2.refresh())
+            .build();
+        window.add_action_entries([page, new_seat, refresh]);
+    }
+    NAV.with_borrow_mut(|n| {
+        *n = Some(Nav {
+            window: window.clone(),
+            list: list.clone(),
+            c: c.clone(),
+        })
+    });
 
     *c.after.borrow_mut() = Some(Box::new(move |s| {
         let n = |v: usize| if v == 0 { String::new() } else { v.to_string() };
