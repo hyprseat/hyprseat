@@ -28,6 +28,7 @@
 //!   hyprseat [--socket PATH] doctor
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter|lender> <name>]
 //!   hyprseat [--socket PATH] login-screen [on|off]
+//!   hyprseat help [<command>] | --version
 //!
 //! `lend` takes a screen off your desktop for the seats, and `reclaim` puts it back where it was
 //! (through your compositor, as you: see daemon/src/desktop.rs); a screen a seat uses is not
@@ -458,6 +459,62 @@ fn doctor(socket: &std::path::Path) -> Result<bool, String> {
     Ok(!r.failed)
 }
 
+/// Each command: its words, and what it does in a line (`hyprseat help`; man 1 hyprseat says more).
+const HELP: &[(&str, &str, &str)] = &[
+    ("status", "status", "the seats: state, screens, user, devices"),
+    ("devices", "devices", "USB devices, hubs and ports, and who holds them"),
+    ("outputs", "outputs", "the screens, and the seat holding each"),
+    ("identify", "identify [--seconds N] [--exclude <claim>]...", "press a key or move a mouse: it names that device"),
+    ("show", "show <output> [--seconds N]", "the name of its seat on that screen, for a few seconds"),
+    ("lend", "lend <output>", "take a screen off your desktop, for the seats"),
+    ("reclaim", "reclaim <output>", "put a screen back on your desktop, where it was"),
+    ("start", "start <seat> --output <output>... --device <claim>... [--user <user>]", "a seat; without --user it shows the login screen"),
+    ("stop", "stop <seat>", "end a seat: its devices come back to you"),
+    ("lock", "lock", "at a seat: lock your screen"),
+    ("sign-out", "sign-out", "at a seat: end your desktop, back to the login screen"),
+    ("assign", "assign <claim> <seat>", "move a device to a seat now, even in use"),
+    ("unassign", "unassign <claim>", "give a device back to you"),
+    ("share", "share <claim> <seat>[:ro]...", "share a device with the seats named (seat0: you)"),
+    ("unshare", "unshare <claim>", "end a share: the device comes back to you"),
+    ("media", "media", "the sticks mounted for seats and shares"),
+    ("eject", "eject [--force] <claim>|<path>", "close your side of a stick"),
+    ("mount", "mount <claim>", "open again a stick you ejected"),
+    ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
+    ("setups", "setups", "the saved setups (*: the one running)"),
+    ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself"),
+    ("watch", "watch", "a line each time something changes"),
+    ("provide", "provide", "lend this session's screens to the seats (for the session's whole life)"),
+    ("policy", "policy [add|remove <admin|user|greeter|lender> <name>]", "who may do what"),
+    ("login-screen", "login-screen [on|off]", "this computer's login screen lending the seats their screens"),
+    ("recover", "recover", "give back what no seat holds"),
+    ("doctor", "doctor", "check the system (changes nothing)"),
+    ("help", "help [<command>]", "this, or one command's"),
+];
+
+/// `hyprseat help [<command>]`.
+fn help(command: Option<&str>) -> Result<(), String> {
+    match command {
+        None => {
+            println!("usage: hyprseat [--socket PATH] <command> [<args>]\n");
+            for (_, words, what) in HELP {
+                println!("  {words}\n      {what}");
+            }
+            println!(
+                "\nA claim is <port>:<vendor>:<product> for one device (a hub with everything on it), or\n\
+                 <port> for whatever is plugged in there. More: man hyprseat."
+            );
+        }
+        Some(c) => {
+            let (_, words, what) = HELP
+                .iter()
+                .find(|(name, _, _)| *name == c)
+                .ok_or(format!("unknown command {c}"))?;
+            println!("hyprseat {words}\n    {what}");
+        }
+    }
+    Ok(())
+}
+
 fn run(args: Vec<String>) -> Result<(), String> {
     let mut args = args.into_iter().peekable();
     let mut socket = PathBuf::from(api::SOCKET);
@@ -465,12 +522,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         args.next();
         socket = args.next().ok_or("--socket needs a path")?.into();
     }
-    let cmd = args
-        .next()
-        .ok_or(
-            "usage: hyprseat status | devices | outputs | show <output> [--seconds N] | lend <output> | reclaim <output> | lock | sign-out | watch | start <seat> ... | stop <seat> | assign <device> <seat> | unassign <device> | share <device> <seat>[:ro]... | unshare <device> | media | eject [--force] <device>|<path> | mount <device> | audio [<output> <seat>|seat0|follow] | provide | setups | setup save|apply|delete <name> | identify [--seconds N] [--exclude <device>]... | recover | doctor | policy [add|remove <role> <name>] | login-screen [on|off]",
-        )?;
+    let Some(cmd) = args.next() else {
+        help(None)?;
+        return Err("which command?".into());
+    };
     match cmd.as_str() {
+        "help" | "--help" | "-h" => help(args.next().as_deref())?,
+        "version" | "--version" | "-V" => println!("hyprseat {}", env!("CARGO_PKG_VERSION")),
         "status" => {
             let seats = call(&socket, Op::Status)?.seats.unwrap_or_default();
             if seats.is_empty() {
@@ -904,12 +962,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     .collect::<String>()
             );
         }
-        _ => return Err(format!("unknown command {cmd}")),
+        _ => return Err(format!("unknown command {cmd} (hyprseat help)")),
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
+    // `hyprseat devices | head` ends quietly, as a command line program does (Rust ignores
+    // SIGPIPE, and printing to a closed pipe panics); the sockets send with MSG_NOSIGNAL
+    // SAFETY: restoring a signal's default disposition, before any other thread exists.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     match run(std::env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

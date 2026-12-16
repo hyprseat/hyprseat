@@ -24,6 +24,9 @@
 #   /usr/local/share/applications/io.github.hyprseat.Hyprseat{,.Panel}.desktop
 #   /usr/local/share/icons/hicolor/scalable/apps/io.github.hyprseat.Hyprseat.svg
 #   /opt/hyprseat/bin/hyprseat-login-compositor (SDDM's compositor after `login-screen on` only)
+#   /usr/local/share/man/man1/hyprseat.1, /usr/local/share/man/man8/hyprseatd.8
+#   /usr/local/share/{zsh/site-functions/_hyprseat,bash-completion/completions/hyprseat,
+#                     fish/vendor_completions.d/hyprseat.fish}
 # Rollback: sudo scripts/install.sh uninstall.
 set -euo pipefail
 
@@ -35,6 +38,15 @@ USER_UNITS=(hyprseat-provide.service hyprseat-panel.service)
 APPS=/usr/local/share/applications
 ICON=/usr/local/share/icons/hicolor/scalable/apps/io.github.hyprseat.Hyprseat.svg
 DESKTOP=(io.github.hyprseat.Hyprseat.desktop io.github.hyprseat.Hyprseat.Panel.desktop)
+SHARE=/usr/local/share
+# what goes where in $SHARE: source in this tree, destination
+DOCS=(
+    "packaging/man/hyprseat.1 man/man1/hyprseat.1"
+    "packaging/man/hyprseatd.8 man/man8/hyprseatd.8"
+    "packaging/completions/_hyprseat zsh/site-functions/_hyprseat"
+    "packaging/completions/hyprseat.bash bash-completion/completions/hyprseat"
+    "packaging/completions/hyprseat.fish fish/vendor_completions.d/hyprseat.fish"
+)
 PAM_SERVICES=(hyprseat hyprseat-login)
 POLICY_DIR=/etc/hyprseat
 SYSUSERS=/etc/sysusers.d/hyprseat.conf
@@ -92,6 +104,10 @@ install)
         install -Dm644 "$HERE/packaging/desktop/$d" "$APPS/$d"
     done
     install -Dm644 "$HERE/packaging/icons/io.github.hyprseat.Hyprseat.svg" "$ICON"
+    for d in "${DOCS[@]}"; do
+        read -r from to <<<"$d"
+        install -Dm644 "$HERE/$from" "$SHARE/$to"
+    done
     [[ -e /etc/pam.d/hyprseat ]] || system_files
     systemctl daemon-reload
     systemctl enable --quiet hyprseatd.service
@@ -132,6 +148,10 @@ uninstall)
     systemctl daemon-reload
     for d in "${DESKTOP[@]}"; do rm -f "$APPS/$d"; done
     rm -f "$ICON"
+    for d in "${DOCS[@]}"; do
+        read -r _ to <<<"$d"
+        rm -f "$SHARE/$to"
+    done
     for l in "${LINKS[@]}"; do
         [[ $(readlink "/usr/local/bin/$l" 2>/dev/null) != "$PREFIX/bin/$l" ]] || rm -f "/usr/local/bin/$l"
     done

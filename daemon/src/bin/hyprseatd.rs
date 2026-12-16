@@ -59,6 +59,14 @@ fn run() -> Result<(), String> {
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
+            "--version" | "-V" => {
+                println!("hyprseatd {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--help" | "-h" => {
+                println!("usage: hyprseatd [--socket PATH] [--policy PATH] ... (man 8 hyprseatd)");
+                return Ok(());
+            }
             "--socket" => socket = value()?.into(),
             "--policy" => policy_path = value()?.into(),
             "--run-dir" => cfg.run_dir = value()?.into(),

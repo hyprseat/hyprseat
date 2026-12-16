@@ -1,0 +1,103 @@
+.TH HYPRSEATD 8 2026-12-16 "Hyprseat 0.2.0" "System Administration"
+.SH NAME
+hyprseatd \- the Hyprseat service: seats on one computer
+.SH SYNOPSIS
+.B hyprseatd
+.RI [ options ]
+.SH DESCRIPTION
+.B hyprseatd
+runs as root, from
+.BR hyprseatd.service .
+It is the only privileged part of Hyprseat: it isolates the USB devices a seat takes (udev rules
+and a software replug of their port), runs each seat's compositor under supervision with the
+screens lent to it as DRM leases and its input as file descriptors, starts the login screen and
+the logind session of whoever signs in (PAM service
+.BR hyprseat\-login ),
+mounts the seats' storage, and gives each seat its own sound through a system PipeWire (account
+.BR hyprseat\-audio ).
+.PP
+Clients
+.RB ( hyprseat (1),
+.BR hyprseat\-app )
+talk to it on
+.IR /run/hyprseat/api.sock ;
+it knows who they are from the socket
+.RB ( SO_PEERCRED )
+and applies the policy. When it starts it gives back whatever no seat holds, from the real state
+of the system; seats it ran come back with the setups that start by themselves.
+.SH OPTIONS
+The defaults are those of an install; the options are for tests and for a different layout.
+.TP
+.BI \-\-socket " path"
+The API socket (\fI/run/hyprseat/api.sock\fR).
+.TP
+.BI \-\-policy " path"
+The policy (\fI/etc/hyprseat/policy.conf\fR): root's, writable by root only, or refused.
+.TP
+.BI \-\-run\-dir " dir"
+Runtime state (\fI/run/hyprseat\fR); the seats' and shares' filesystems are mounted in
+.IR dir /media,
+root's only.
+.TP
+.BI \-\-user\-media " dir"
+Where their users find them (\fI/run/media\fR).
+.TP
+.BI \-\-hyprland " path"
+The seats' compositor (\fI/opt/hyprseat/bin/Hyprland\fR).
+.TP
+.BI \-\-session\-helper " path" "\fR, " \-\-pam\-confdir " dir" "\fR, " \-\-greeter " path"
+The program that opens a user's PAM session, the PAM configuration, the login screen
+(\fBsddm\-greeter\-qt6\fR).
+.TP
+.BR \-\-polkit\-rules " \fIpath\fR|" none
+The polkit rule the service writes from the policy, that keeps seat users from suspending or
+powering off the computer (\fI/etc/polkit\-1/rules.d/50\-hyprseat.rules\fR).
+.TP
+.BR \-\-audio " \fIuser\fR|" none
+The sound broker's account (\fBhyprseat\-audio\fR, when it exists).
+.TP
+.BR \-\-setups " \fIpath\fR|" none
+The saved setups (\fI/var/lib/hyprseat/setups.json\fR).
+.TP
+.BI \-\-overlay " path" "\fR, " \-\-panel " path\fR|" none
+The program that shows a seat's name on its screens, and the panel started in the desktop of
+whoever signs in at a seat (next to the service).
+.TP
+.BR \-\-login\-screen " \fIpath\fR|" none ", " \-\-login\-screen\-user " \fIname\fR, " \-\-login\-screen\-compositor " \fIpath"
+The SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
+asks (\fI/etc/sddm.conf.d/hyprseat.conf\fR;
+.BR none :
+never), for SDDM's account (\fBsddm\fR), running
+.BR hyprseat\-login\-compositor .
+.TP
+.BR \-\-version ", " \-\-help
+.SH FILES
+.TP
+.I /etc/hyprseat/policy.conf
+Roles: admin, user, greeter, lender; and
+.B allow\-port
+for ports the firmware does not report removable. Edited with
+.BR "hyprseat policy add" | remove .
+.TP
+.I /run/udev/rules.d/72\-seat\-hyprseat\-*.rules
+The isolation of each seat's devices, while it runs.
+.TP
+.I /etc/pam.d/hyprseat, /etc/pam.d/hyprseat\-login
+PAM services of the seats' sessions and logins.
+.TP
+.I /etc/sysusers.d/hyprseat.conf
+The accounts
+.B hyprseat\-audio
+and
+.BR hyprseat\-greeter .
+.SH SAFETY
+Built\-in keyboards and touchpads, power buttons and internal devices are never taken; ports the
+firmware calls fixed are refused. Seat users are never root and get no extra groups.
+.B hyprseat recover
+gives back whatever no seat holds.
+.SH SEE ALSO
+.BR hyprseat (1),
+.BR systemd\-logind (8),
+.BR udev (7)
+.PP
+Design notes: https://github.com/hyprseat/hyprseat/tree/main/docs/design

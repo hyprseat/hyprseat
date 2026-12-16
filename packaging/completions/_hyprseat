@@ -1,0 +1,91 @@
+#compdef hyprseat
+# zsh completion of hyprseat(1): commands, and the seats, screens, devices and setups the service
+# reports now.
+
+_hyprseat_seat_names() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}' }
+_hyprseat_seats()   { local -a s; s=(${(f)"$(_hyprseat_seat_names)"}); _describe seat s }
+_hyprseat_outputs() { local -a o; o=(${(f)"$(hyprseat outputs 2>/dev/null | awk -F'\t' '{print $1}')"}); _describe screen o }
+_hyprseat_claims()  { local -a d; d=(${(f)"$(hyprseat devices 2>/dev/null | awk -F'\t' '$3=="selectable"{print $1; sub(/:.*/,"",$1); print $1}' | sort -u)"}); _describe device d }
+_hyprseat_setups()  { local -a s; s=(${(f)"$(hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}')"}); _describe setup s }
+
+_hyprseat() {
+    local -a commands
+    commands=(
+        'status:the seats'
+        'devices:USB devices, hubs and ports'
+        'outputs:the screens'
+        'identify:press a key or move a mouse: it names that device'
+        'show:the name of its seat on a screen'
+        'lend:take a screen off your desktop, for the seats'
+        'reclaim:put a screen back on your desktop'
+        'start:start a seat'
+        'stop:end a seat'
+        'lock:at a seat: lock your screen'
+        'sign-out:at a seat: end your desktop'
+        'assign:move a device to a seat'
+        'unassign:give a device back to you'
+        'share:share a device with seats'
+        'unshare:end a share'
+        'media:the sticks mounted for seats and shares'
+        'eject:close your side of a stick'
+        'mount:open again a stick you ejected'
+        "audio:where each screen's sound goes"
+        'setups:the saved setups'
+        'setup:save, apply or delete a setup'
+        'watch:a line each time something changes'
+        "provide:lend this session's screens"
+        'policy:who may do what'
+        "login-screen:this computer's login screen lending screens"
+        'recover:give back what no seat holds'
+        'doctor:check the system'
+        'help:the commands'
+    )
+    if (( CURRENT == 2 )); then
+        _describe command commands
+        return
+    fi
+    local -a s
+    case $words[2] in
+        stop) _hyprseat_seats ;;
+        show|lend|reclaim) _hyprseat_outputs ;;
+        unassign|unshare|mount) _hyprseat_claims ;;
+        eject) _alternative 'devices:device:_hyprseat_claims' 'files:path:_files' ;;
+        assign) if (( CURRENT == 3 )); then _hyprseat_claims; else _hyprseat_seats; fi ;;
+        share)
+            if (( CURRENT == 3 )); then _hyprseat_claims
+            else s=(seat0 ${(f)"$(_hyprseat_seat_names)"}); _describe seat s; fi ;;
+        audio)
+            if (( CURRENT == 3 )); then _hyprseat_outputs
+            else s=(seat0 follow ${(f)"$(_hyprseat_seat_names)"}); _describe seat s; fi ;;
+        start)
+            case $words[CURRENT-1] in
+                --output) _hyprseat_outputs ;;
+                --device) _hyprseat_claims ;;
+                --user) _users ;;
+                *) (( CURRENT > 3 )) && compadd -- --output --device --user ;;
+            esac ;;
+        setup)
+            if (( CURRENT == 3 )); then compadd save apply delete
+            elif [[ $words[3] == (apply|delete) ]]; then _hyprseat_setups
+            else
+                case $words[CURRENT-1] in
+                    --seat) _hyprseat_seats ;;
+                    --share) _hyprseat_claims ;;
+                    --audio) _hyprseat_outputs ;;
+                    --starts) compadd manual login outputs ;;
+                    *) (( CURRENT > 4 )) && compadd -- --seat --share --audio --starts ;;
+                esac
+            fi ;;
+        policy)
+            case $CURRENT in
+                3) compadd add remove ;;
+                4) compadd admin user greeter lender ;;
+                5) _users ;;
+            esac ;;
+        login-screen) compadd on off ;;
+        identify) compadd -- --seconds --exclude ;;
+        help) (( CURRENT == 3 )) && _describe command commands ;;
+    esac
+}
+
+_hyprseat "$@"

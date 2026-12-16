@@ -1,0 +1,236 @@
+.TH HYPRSEAT 1 2026-12-16 "Hyprseat 0.2.0" "User Commands"
+.SH NAME
+hyprseat \- seats, screens and devices: several people on one computer
+.SH SYNOPSIS
+.B hyprseat
+.RB [ \-\-socket
+.IR path ]
+.I command
+.RI [ args ]
+.br
+.B hyprseat help
+.RI [ command ]
+.br
+.B hyprseat \-\-version
+.SH DESCRIPTION
+.B hyprseat
+is the command line client of
+.BR hyprseatd (8),
+the service that turns the monitors and USB devices of a running Hyprland desktop into
+.IR seats :
+each one a login screen, then the desktop of another user, on the same graphics card.
+It runs as any user; the service decides what each may do (see
+.BR POLICY ).
+.BR hyprseat\-app ,
+the app, does the same with a few clicks.
+.PP
+A
+.I claim
+is what a seat holds of the USB tree:
+.IB port : vendor : product
+is that device (a hub: with everything plugged into it),
+.I port
+whatever is plugged into that port (\fB3\-7\fR, \fB3\-10.2\fR).
+.B devices
+lists ports with what is on them.
+.SH COMMANDS
+.SS Looking
+.TP
+.B status
+The seats: name, state, screens, user, devices.
+.TP
+.B devices
+USB devices, hubs and ports, and who holds them.
+.TP
+.B outputs
+The graphics cards' connectors: whether a monitor is plugged in, which one, and the seat it
+belongs to.
+.TP
+.BR identify " [" \-\-seconds
+.IR n "] [" \-\-exclude
+.IR claim "]..."
+Waits for a key, a button or a movement on a device a seat could take and nobody holds, and names
+it with its kind: use the keyboard you mean, and it is named. What you press is not read.
+.TP
+.BI show " output " "\fR[\fB\-\-seconds \fIn\fR]"
+The name of the seat holding
+.I output
+on that screen, for a few seconds (5 by default): which screen is which.
+.TP
+.B watch
+A line each time what the other commands report changes, until interrupted.
+.SS Screens
+.TP
+.BI lend " output"
+Takes a screen off your desktop, for the seats (through your compositor, as you). The last screen
+of your desktop stays.
+.TP
+.BI reclaim " output"
+Puts it back on your desktop, where it was. A screen a seat uses is not reclaimed: stop the seat
+first.
+.TP
+.B provide
+Lends this session's screens to the seats, for the session's whole life: the service asks it for
+the screens its seats need. The user service
+.B hyprseat\-provide
+runs it with a Hyprland session under uwsm.
+.SS Seats
+.TP
+.BI start " seat " \-\-output " output" "\fR... " \-\-device " claim" "\fR... [" \-\-user " user\fR]"
+Starts a seat on those screens and devices. Without
+.B \-\-user
+it shows the login screen. A seat with several screens runs on those connected and takes the
+others as they are connected.
+.TP
+.BI stop " seat"
+Ends a seat: its devices come back to you, its screens stay free for the next seat.
+.TP
+.B lock
+At a seat: locks your screen (hyprlock, or logind).
+.TP
+.B sign\-out
+At a seat: ends your desktop; the seat shows its login screen again.
+.SS Devices
+.TP
+.BI assign " claim seat"
+Moves a device to a running seat now, even while someone uses it. A device of a seat replugged on
+the same port stays the seat's.
+.TP
+.BI unassign " claim"
+Gives it back to you.
+.TP
+.BI share " claim seat" "\fR[\fB:ro\fR]..."
+Shares a device with the seats named, together, and nobody else
+.RB ( seat0 :
+your own session;
+.BR :ro :
+they may only read its storage): its storage mounted for each, its sound card in each one's own
+audio, its webcam open to each. Never its input.
+.TP
+.BI unshare " claim"
+Ends the share: the device comes back to you.
+.SS Storage
+.TP
+.B media
+The filesystems mounted for seats and shares (yours only, unless you are an admin). A seat user
+finds them in
+.IR /run/media/ user / label .
+.TP
+.BR eject " [" \-\-force "] \fIclaim\fR|\fIpath\fR"
+Closes your side of a stick, and says when nobody uses it any more and it can be unplugged. It
+refuses while a program of yours has something open there, and names it;
+.B \-\-force
+closes it anyway, and what was not saved yet is lost. A path inside the stick works too (a file
+manager's custom action:
+.BR "hyprseat eject %f" ).
+.TP
+.BI mount " claim"
+Opens again what you ejected, while the device is still yours to use.
+.SS Sound
+.TP
+.BR audio " [\fIoutput\fR \fIseat\fR|" seat0 | follow ]
+Where each screen's sound goes. By default it follows its monitor: the seat holding it, else the
+admins. With
+.I output
+and a seat, its sound goes there until the seat ends;
+.B follow
+lets it follow its monitor again.
+.SS Setups
+.TP
+.B setups
+The saved setups;
+.B *
+marks the one running now.
+.TP
+.BI "setup save " name "\fR [\fB\-\-seat\fR \fIseat\fR]... [\fB\-\-share\fR \fIclaim\fR]... [\fB\-\-audio\fR \fIoutput\fR]... [\fB\-\-starts manual\fR|\fBlogin\fR|\fBoutputs\fR]"
+Saves what runs now (every seat, share and detached sound, or only those named). It starts by
+hand, with your session
+.RB ( login ,
+one setup at most) or when all its screens are connected
+.RB ( outputs );
+starting by itself never stops anything.
+.TP
+.BI "setup apply " name
+Makes what runs what the setup says: other seats stop, other shares and detached sound end.
+.TP
+.BI "setup delete " name
+.SS This computer
+.TP
+.BR policy " [" add | remove
+.BR admin | user | greeter | lender
+.IR name ]
+Shows the policy the service applies;
+.B add
+and
+.B remove
+edit it (admins and root), and the service writes
+.IR /etc/hyprseat/policy.conf .
+.TP
+.BR login\-screen " [" on | off ]
+.B on
+puts this computer's login screen (SDDM's) on Hyprseat's compositor, so that the seats keep their
+screens while nobody is signed in;
+.B off
+gives SDDM its own back. From the next time the login screen starts. Admins and root.
+.TP
+.B recover
+Gives back input no seat holds (left by a service that died) and enables ports a replug left
+disabled.
+.TP
+.B doctor
+Reports what a seat needs and what is missing. Changes nothing.
+.SH POLICY
+Roles, in
+.IR /etc/hyprseat/policy.conf ,
+root's:
+.B admin
+makes and changes seats, lends screens and gives devices, edits the policy, may suspend and power
+off the computer;
+.B user
+may sit at a seat (never root, never an admin);
+.B greeter
+is the system account the seats' login screens run as
+.RB ( hyprseat\-greeter ,
+created by the install);
+.B lender
+is the account whose session may lend screens without being an admin (SDDM's, with
+.BR "login\-screen on" ).
+Seat users never suspend, power off or reboot the computer.
+.SH EXAMPLES
+.nf
+hyprseat doctor
+hyprseat devices
+hyprseat lend HDMI\-A\-1
+hyprseat start tv \-\-output HDMI\-A\-1 \-\-device 3\-7:1532:0098 \-\-device 3\-10
+hyprseat share 3\-8:046d:0aaf tv seat0
+hyprseat setup save evening \-\-starts outputs
+hyprseat stop tv
+.fi
+.SH ENVIRONMENT
+.TP
+.B HYPRSEAT_AGENT
+The lease agent
+.B provide
+starts (\fI/opt/hyprseat/bin/hyprseat\-lease\-agent\fR).
+.TP
+.B HYPRSEAT_OVERLAY
+What
+.B show
+runs for a screen of your own (\fBhyprseat\-overlay\fR next to this program).
+.SH FILES
+.TP
+.I /run/hyprseat/api.sock
+The service's socket.
+.TP
+.I /etc/hyprseat/policy.conf
+The policy.
+.TP
+.I /var/lib/hyprseat/setups.json
+The saved setups.
+.SH EXIT STATUS
+0 on success; 1 with the service's reason on standard error.
+.SH SEE ALSO
+.BR hyprseatd (8),
+.BR hyprseat\-app (1)
+.PP
+https://github.com/hyprseat/hyprseat
