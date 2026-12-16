@@ -204,7 +204,7 @@ Admin:
 | Espelli con file aperti: elenco, Avvisa giulia (aspetta che chiuda), Espelli comunque | NUOVO: file aperti + `eject` con avviso e attesa |
 | Trova premendo un tasto: dispositivo, porta, di chi è, Sposta, Vai al dispositivo | NUOVO: `identify` con `held: true` |
 | Ferma: Chiedi a giulia di uscire (un minuto) / Ferma subito; cosa succede dopo | NUOVO: `stop` con `grace`; API `stop` |
-| Presta: finestre e workspace che si spostano, «tornano dov'erano» | UI (`hyprctl workspaces`); verificare che `reclaim` riporti i workspace, altrimenti NUOVO |
+| Presta: finestre e workspace che si spostano, «tornano dov'erano» | ✅ UI (`hyprctl workspaces`); `lend` li ricorda in `lent.json`, `reclaim` li riporta |
 | Cerca (Ctrl K): postazioni, schermi, dispositivi, persone, azioni | UI |
 
 ## Sullo schermo delle postazioni
@@ -274,7 +274,12 @@ finestra, una volta sola. Differenze:
     Colori uguali ovunque: `settings.hue`, la tinta della palette della Principale, che
     l'interfaccia di un admin sulla Principale scrive; le altre la usano (`Theme.seatColours`), il
     daemon ne calcola i colori dello splash (`show::seat_colour`, come `colour.js`).
-16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
+16. **Fatto.** `reclaim` non li riportava: Hyprland lascia i workspace dove sono andati e dà allo
+    schermo un workspace nuovo e vuoto (provato nel Hyprland di prova). Ora `lend` ricorda in
+    `lent.json` i workspace dello schermo (quello mostrato per ultimo) e `reclaim` li sposta di
+    nuovo lì (`hl.dsp.workspace.move`), rimostra quello che mostrava e lascia il fuoco dov'era.
+    L'ultimo admin: il daemon lo rifiuta («that would leave the policy without an admin», test
+    e2e), e Persone lo dice sulla riga senza offrire di toglierlo.
 17. **Fatto.** `media.doors[].open`: i file che i programmi di quell'utente hanno aperti lì ora (Unità: «2 file aperti: …», «Nessun file aperto»).
 
 ## Dove l'interfaccia vera si scosta dal mockup, e perché

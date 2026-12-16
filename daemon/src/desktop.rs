@@ -3,8 +3,10 @@
 //!
 //! Lending makes the output *leasable* (`hl.monitor({ output = …, leasable = true })`): it leaves
 //! your desktop and seats can lease it. Where it was (mode, position, scale, transform) is kept in
-//! `$XDG_STATE_HOME/hyprseat/lent.json`, so that taking it back puts it where it was. Your
-//! configuration file is not touched: reloading it applies what it says again.
+//! `$XDG_STATE_HOME/hyprseat/lent.json` with the workspaces it had, so that taking it back puts it
+//! where it was and moves them back to it (Hyprland itself leaves them where they went, and gives
+//! the screen a new empty one). Your configuration file is not touched: reloading it applies what
+//! it says again.
 //!
 //! And for whoever sits at a seat: locking their screen, signing out (their compositor exits, and
 //! the seat shows the login screen again).
@@ -37,6 +39,44 @@ pub struct Monitor {
     /// Not on the desktop: disabled, or leasable.
     #[serde(default)]
     pub disabled: bool,
+    /// The workspace it shows.
+    #[serde(default)]
+    pub active_workspace: Option<WorkspaceRef>,
+    /// The one with the keyboard's focus.
+    #[serde(default)]
+    pub focused: bool,
+}
+
+/// A workspace as `hyprctl -j` names it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct WorkspaceRef {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A workspace as `hyprctl -j workspaces` describes it (the fields we use).
+#[derive(Clone, Debug, Deserialize)]
+struct Workspace {
+    id: i64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    monitor: String,
+}
+
+/// How a dispatcher names a workspace: its number, or `name:` and its name; None for a special
+/// one (it is not on a screen of its own).
+fn selector(id: i64, name: &str) -> Option<String> {
+    if name.starts_with("special") {
+        None
+    } else if id > 0 {
+        Some(id.to_string())
+    } else if !name.is_empty() {
+        Some(format!("name:{name}"))
+    } else {
+        None
+    }
 }
 
 fn one() -> f64 {
@@ -50,6 +90,9 @@ pub struct Placement {
     pub position: String,
     pub scale: String,
     pub transform: u8,
+    /// The workspaces it had (as a dispatcher names them), the one it showed last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<String>,
 }
 
 impl Placement {
@@ -59,8 +102,53 @@ impl Placement {
             position: format!("{}x{}", m.x, m.y),
             scale: format!("{}", m.scale),
             transform: m.transform,
+            workspaces: Vec::new(),
         }
     }
+
+    /// The same, with the workspaces `m` has now (`all`, as `hyprctl -j workspaces` lists them).
+    fn with_workspaces(m: &Monitor, all: &[Workspace]) -> Placement {
+        let shown = m.active_workspace.as_ref().map(|w| w.id);
+        let mut on: Vec<&Workspace> = all.iter().filter(|w| w.monitor == m.name).collect();
+        // by number, the one shown last: moved back last, it is the one shown again
+        on.sort_by_key(|w| (Some(w.id) == shown, w.id));
+        Placement {
+            workspaces: on.iter().filter_map(|w| selector(w.id, &w.name)).collect(),
+            ..Placement::of(m)
+        }
+    }
+}
+
+fn workspaces() -> Vec<Workspace> {
+    hyprctl()
+        .args(["-j", "workspaces"])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default()
+}
+
+/// A dispatcher, in Lua: true if the compositor did it.
+fn dispatch(lua: &str) -> bool {
+    hyprctl().args(["dispatch", lua]).output().is_ok_and(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .trim_start()
+            .starts_with("ok")
+    })
+}
+
+/// A Lua string, quoted.
+fn lua_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The dispatcher that moves a workspace to `output`.
+pub fn move_rule(workspace: &str, output: &str) -> String {
+    format!(
+        "hl.dsp.workspace.move({{ workspace = {}, monitor = {} }})",
+        lua_str(workspace),
+        lua_str(output)
+    )
 }
 
 fn hyprctl() -> Command {
@@ -156,7 +244,10 @@ pub fn lend(output: &str) -> Result<(), String> {
             ));
         }
         let mut all = placements();
-        all.insert(output.to_string(), Placement::of(m));
+        all.insert(
+            output.to_string(),
+            Placement::with_workspaces(m, &workspaces()),
+        );
         keep(&all)?;
     }
     eval(&lend_rule(output))
@@ -179,14 +270,17 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
             ));
         }
         let mut all = placements();
-        all.insert(output.to_string(), Placement::of(m));
+        all.insert(
+            output.to_string(),
+            Placement::with_workspaces(m, &workspaces()),
+        );
         let _ = keep(&all);
     }
     eval(&lend_rule(output))
 }
 
-/// Puts `output` back on your desktop, where it was before it was lent. A seat on it loses it
-/// (the caller checks that none is).
+/// Puts `output` back on your desktop, where it was before it was lent, with the workspaces it
+/// had that are still there. A seat on it loses it (the caller checks that none is).
 pub fn reclaim(output: &str) -> Result<(), String> {
     valid(output)?;
     let mut all = placements();
@@ -194,6 +288,36 @@ pub fn reclaim(output: &str) -> Result<(), String> {
     eval(&back_rule(output, at.as_ref()))?;
     if all.remove(output).is_some() {
         keep(&all)?;
+    }
+    let spaces = at.map(|p| p.workspaces).unwrap_or_default();
+    if spaces.is_empty() {
+        return Ok(());
+    }
+    // the screen comes back on its own time: its workspaces once it is there
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !monitors().is_ok_and(|m| m.iter().any(|m| m.name == output && !m.disabled)) {
+        if std::time::Instant::now() > until {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let now: Vec<String> = workspaces()
+        .iter()
+        .filter_map(|w| selector(w.id, &w.name))
+        .collect();
+    let back: Vec<&String> = spaces.iter().filter(|w| now.contains(w)).collect();
+    for w in &back {
+        dispatch(&move_rule(w, output));
+    }
+    // moved there, a workspace is not shown: the one it showed is, and the focus stays where it was
+    if let Some(shown) = back.last() {
+        let focused = monitors()
+            .ok()
+            .and_then(|m| m.into_iter().find(|m| m.focused).map(|m| m.name));
+        dispatch(&format!("hl.dsp.focus({{ workspace = {} }})", lua_str(shown)));
+        if let Some(f) = focused.filter(|f| f != output) {
+            dispatch(&format!("hl.dsp.focus({{ monitor = {} }})", lua_str(&f)));
+        }
     }
     Ok(())
 }
@@ -330,6 +454,34 @@ mod tests {
         let bare = mon(r#"{"name":"DP-2","disabled":true}"#);
         assert!(bare.disabled);
         assert_eq!(bare.scale, 1.0);
+    }
+
+    #[test]
+    fn a_lent_screen_keeps_its_workspaces() {
+        let m = mon(
+            r#"{"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60.0,"activeWorkspace":{"id":3,"name":"3"}}"#,
+        );
+        let all: Vec<Workspace> = serde_json::from_str(
+            r#"[{"id":1,"name":"1","monitor":"eDP-1"},{"id":4,"name":"4","monitor":"HDMI-A-1"},
+                {"id":3,"name":"3","monitor":"HDMI-A-1"},{"id":-98,"name":"special:magic","monitor":"HDMI-A-1"},
+                {"id":-1337,"name":"music","monitor":"HDMI-A-1"},{"id":2,"name":"2","monitor":"HDMI-A-1"}]"#,
+        )
+        .unwrap();
+        let p = Placement::with_workspaces(&m, &all);
+        // the one shown last; the special one stays where it is
+        assert_eq!(p.workspaces, ["name:music", "2", "4", "3"]);
+        // kept in lent.json, and read back by an older file without them
+        let again: Placement = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(again, p);
+        let old: Placement = serde_json::from_str(
+            r#"{"mode":"1920x1080@60.00","position":"0x0","scale":"1","transform":0}"#,
+        )
+        .unwrap();
+        assert!(old.workspaces.is_empty());
+        assert_eq!(
+            move_rule("name:my \"desk\"", "HDMI-A-1"),
+            r#"hl.dsp.workspace.move({ workspace = "name:my \"desk\"", monitor = "HDMI-A-1" })"#
+        );
     }
 
     #[test]
