@@ -438,7 +438,7 @@ Page {
                             kind: "out"
                             size: "sm"
                             text: T.tr("Eject…")
-                            onClicked: Nav.ask("eject", { device: drive.modelData.device })
+                            onClicked: Nav.ask("eject", { device: drive.modelData.device, user: drive.users.includes(Service.me) ? null : drive.users[0] })
                         }
                     }
                 }
@@ -597,7 +597,7 @@ Page {
                             Txt {
                                 Layout.fillWidth: true
                                 style: "sub"
-                                text: page.main ? T.f("With {seats}", { seats: T.list((sh.d.shared || []).map(w => w.endsWith(":ro") ? T.f("{seat} (read only)", { seat: w.slice(0, -3) }) : w)) }) : (sh.modelData.ro ? T.tr("From the main seat · read only") : T.tr("From the main seat · both use it"))
+                                text: page.main ? T.f("With {seats}", { seats: T.list((sh.d.shared || []).filter(w => !w.startsWith("seat0")).map(w => w.endsWith(":ro") ? T.f("{seat} (read only)", { seat: w.slice(0, -3) }) : w)) }) : (sh.modelData.ro ? T.tr("From the main seat · read only") : T.tr("From the main seat · both use it"))
                             }
                         }
                         Btn {
