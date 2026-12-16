@@ -24,7 +24,7 @@ ShellRoot {
     }
 
     LazyLoader {
-        active: Nav.panelOpen
+        active: Nav.panelAlive
         Panel {}
     }
 

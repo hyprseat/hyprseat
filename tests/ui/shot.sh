@@ -40,7 +40,7 @@ unset WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE DISPLAY
 mkdir -p "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 
 case ${SHOT_PALETTE:-caelestia} in
-caelestia) mkdir -p "$XDG_STATE_HOME/caelestia" && cp "${SHOT_SCHEME:-$HOME/.local/state/caelestia/scheme.json}" "$XDG_STATE_HOME/caelestia/" ;;
+caelestia) mkdir -p "$XDG_STATE_HOME/caelestia" && cp "${SHOT_SCHEME:-$HOME/.local/state/caelestia/scheme.json}" "$XDG_STATE_HOME/caelestia/scheme.json" ;;
 light) mkdir -p "$XDG_STATE_HOME/hyprseat" && python3 - "$XDG_STATE_HOME/hyprseat/matugen.json" <<'PY'
 import json, sys
 c = {"background": "f5fbf7", "surfaceContainerLow": "eff5f1", "surfaceContainer": "e9efeb", "surfaceContainerHigh": "e3eae5",

@@ -55,7 +55,8 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "hyprseat-panel"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-    implicitWidth: w
+    // attached: room for the overshoot of Caelestia's curve, past its width
+    implicitWidth: attached ? w + Theme.px(48) : w
     implicitHeight: h
 
     anchors {
@@ -65,7 +66,8 @@ PanelWindow {
         bottom: where === "bottom" || (where === "corner" && !nearTop)
     }
     margins {
-        left: where === "left" ? res[0] + gap : where === "top" || where === "bottom" ? clamp(px - w / 2, res[0] + Theme.px(8), sw - res[2] - w - Theme.px(8)) : res[0] + Theme.px(8)
+        // attached: one pixel over the bar, on its soft edge, so that no seam shows between them
+        left: where === "left" ? res[0] + (attached ? -1 : gap) : where === "top" || where === "bottom" ? clamp(px - w / 2, res[0] + Theme.px(8), sw - res[2] - w - Theme.px(8)) : res[0] + Theme.px(8)
         right: res[2] + Theme.px(8)
         top: where === "top" ? res[1] + gap : where === "left" || where === "right" ? clamp(py - h / 2, res[1] + (attached ? 0 : Theme.px(8)), sh - res[3] - h - (attached ? 0 : Theme.px(8))) : res[1] + Theme.px(8)
         bottom: res[3] + Theme.px(8)
@@ -97,28 +99,53 @@ PanelWindow {
     }
 
     HyprlandFocusGrab {
-        active: win.visible
+        active: win.visible && Nav.panelOpen
         windows: [win]
         onCleared: Nav.panelOpen = false
+    }
+
+    // only the panel itself takes clicks, not the room its motion needs
+    mask: Region {
+        item: body
     }
 
     Item {
         id: frame
 
+        // how far out it is: 1 put away, 0 out. Attached to Caelestia's bar it moves as
+        // Caelestia's own panels do (its bar's popouts): the surface grows out of the bar, the
+        // rows slide in with it, cut at its edge, on Caelestia's curve and time, the same way
+        // back when it closes. Otherwise it comes from its side, a little smaller, and fades.
+        // It starts once the window shows (before, it does not know its screen) and the window
+        // stays until it is put away.
+        property real out: 1
+        readonly property bool across: win.where === "top" || win.where === "bottom"
+        readonly property real sign: win.where === "left" || win.where === "top" ? -1 : 1
+        // the surface's width now (attached: grown out of the bar, past its width as the curve
+        // overshoots)
+        readonly property real bw: win.attached ? Math.max(0, win.w * (1 - out)) : win.w
+
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: Nav.panelOpen = false
-        // out of the bar: from its side, a little smaller (the same with measured motion, sooner);
-        // attached to Caelestia's bar, out from under it, its whole width, as Caelestia's own
-        // panels (its surface ends at the bar's edge, so what is still behind it does not show).
-        // It starts once the window shows: before, it does not know its screen yet.
-        readonly property real away: Theme.still ? 0 : win.attached ? win.w : Theme.px(24)
-        readonly property bool across: win.where === "top" || win.where === "bottom"
-        readonly property real sign: win.where === "left" || win.where === "top" ? -1 : 1
-        opacity: 0
+        opacity: win.attached ? 1 : Math.max(0, Math.min(1, 1 - out))
+        scale: win.attached ? 1 : 1 - 0.06 * Math.max(0, out)
         transformOrigin: win.where === "left" ? Item.Left : win.where === "right" ? Item.Right : win.where === "bottom" ? Item.Bottom : Item.Top
         transform: Translate {
-            id: shift
+            x: win.attached || frame.across ? 0 : frame.sign * Theme.px(24) * frame.out
+            y: !win.attached && frame.across ? frame.sign * Theme.px(24) * frame.out : 0
+        }
+
+        function go(to: real): void {
+            if (Theme.still) {
+                motion.stop();
+                frame.out = to;
+                if (to === 1)
+                    Nav.panelAlive = false;
+                return;
+            }
+            motion.to = to;
+            motion.restart();
         }
 
         Connections {
@@ -127,56 +154,55 @@ PanelWindow {
             function onVisibleChanged(): void {
                 if (!win.visible)
                     return;
-                arrive.restart();
+                frame.go(0);
                 panel.play(win.attached);
             }
         }
-        ParallelAnimation {
-            id: arrive
+        Connections {
+            target: Nav
 
-            NumberAnimation {
-                target: shift
-                property: frame.across ? "y" : "x"
-                from: frame.sign * frame.away
-                to: 0
-                duration: Theme.d3
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.emph
+            function onPanelOpenChanged(): void {
+                if (win.visible)
+                    frame.go(Nav.panelOpen ? 0 : 1);
+                else if (!Nav.panelOpen)
+                    Nav.panelAlive = false;
             }
-            NumberAnimation {
-                target: frame
-                property: "opacity"
-                from: win.attached || Theme.still ? 1 : 0
-                to: 1
-                duration: Theme.d3
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.emph
+        }
+        NumberAnimation {
+            id: motion
+
+            target: frame
+            property: "out"
+            duration: win.attached ? Theme.caeSpatial : to === 1 ? Theme.d2 : Theme.d3
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.attached ? [0.38, 1.21, 0.22, 1, 1, 1] : Theme.emph
+            onFinished: {
+                if (frame.out === 1 && !Nav.panelOpen)
+                    Nav.panelAlive = false;
             }
-            NumberAnimation {
-                target: frame
-                property: "scale"
-                from: win.attached || Theme.still ? 1 : 0.94
-                to: 1
-                duration: Theme.d3
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.emph
-            }
+        }
+
+        // where it takes clicks
+        Item {
+            id: body
+
+            width: frame.bw
+            height: win.h
         }
 
         // attached: out of the bar, with its concave corners above and below
         Shape {
             anchors.fill: parent
-            visible: win.attached
+            visible: win.attached && frame.bw > 0
             preferredRendererType: Shape.CurveRenderer
 
             ShapePath {
                 id: outline
 
-                readonly property real r: win.r
-                readonly property real c: Math.min(Theme.caeRounding, win.bodyH / 2)
+                readonly property real c: Math.min(Theme.caeRounding, win.bodyH / 2, frame.bw / 2)
 
                 strokeWidth: -1
-                fillColor: Theme.alpha(Theme.caeSurface, Theme.caeTransparency.enabled ? Theme.caeTransparency.base : 1)
+                fillColor: Theme.alpha(Theme.caeSurface, Theme.caeAlpha)
                 startX: 0
                 startY: 0
 
@@ -188,21 +214,21 @@ PanelWindow {
                     direction: PathArc.Counterclockwise
                 }
                 PathLine {
-                    x: win.w - outline.c
+                    x: Math.max(win.r, frame.bw - outline.c)
                     y: win.r
                 }
                 PathArc {
-                    x: win.w
+                    x: Math.max(win.r, frame.bw)
                     y: win.r + outline.c
                     radiusX: outline.c
                     radiusY: outline.c
                 }
                 PathLine {
-                    x: win.w
+                    x: Math.max(win.r, frame.bw)
                     y: win.r + win.bodyH - outline.c
                 }
                 PathArc {
-                    x: win.w - outline.c
+                    x: Math.max(win.r, frame.bw - outline.c)
                     y: win.r + win.bodyH
                     radiusX: outline.c
                     radiusY: outline.c
@@ -227,7 +253,8 @@ PanelWindow {
 
         // with another bar, or in a corner: on its own
         Rectangle {
-            anchors.fill: parent
+            width: win.w
+            height: win.h
             visible: !win.attached
             radius: Theme.px(28)
             color: Theme.alpha(Theme.bg, Theme.dark ? 0.88 : 0.92)
@@ -235,25 +262,32 @@ PanelWindow {
             border.color: Theme.alpha(Theme.olv, 0.6)
         }
 
-        Flickable {
-            id: flick
+        // the rows, cut at the surface's edge (attached: they slide in with it, as Caelestia's)
+        Item {
+            width: win.attached ? frame.bw : win.w
+            height: win.h
+            clip: win.attached
 
-            x: 0
-            y: win.r
-            width: win.w
-            height: win.bodyH
-            contentWidth: width
-            contentHeight: panel.implicitHeight + Theme.px(32)
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
+            Flickable {
+                id: flick
 
-            QuickPanel {
-                id: panel
+                x: win.attached ? (-win.w - 5) * frame.out : 0
+                y: win.r
+                width: win.w
+                height: win.bodyH
+                contentWidth: width
+                contentHeight: panel.implicitHeight + Theme.px(32)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
 
-                x: Theme.px(16)
-                y: Theme.px(16)
-                width: flick.width - Theme.px(32)
+                QuickPanel {
+                    id: panel
+
+                    x: Theme.px(16)
+                    y: Theme.px(16)
+                    width: flick.width - Theme.px(32)
+                }
             }
         }
     }

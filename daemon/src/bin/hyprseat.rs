@@ -449,13 +449,14 @@ fn pieces_on(app: &serde_json::Value) -> Pieces {
 
 /// The pieces as lines of a configuration: Lua (Hyprland 0.57 on) or hyprland.conf.
 fn pieces_text(p: &Pieces, lua: bool, ipc: &str) -> Vec<String> {
-    // always: the panel and Show move by themselves, out from under the bar; Hyprland's own
-    // animation of layers would slide them in across it
+    // always: the panel and Show move by themselves, out from under the bar (Hyprland's own
+    // animation of layers would slide them in across it), and blur what is under every layer, as
+    // the bar does (else the panel blurs the bar into its edge)
     let mut out = vec![if lua {
-        r#"hl.layer_rule({ match = { namespace = "^hyprseat-(panel|show)$" }, no_anim = true })"#
+        r#"hl.layer_rule({ match = { namespace = "^hyprseat-(panel|show)$" }, no_anim = true, xray = true })"#
             .to_string()
     } else {
-        "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on".to_string()
+        "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on, xray on".to_string()
     }];
     if p.window {
         out.push(if lua {

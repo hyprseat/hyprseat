@@ -9,6 +9,10 @@ Singleton {
 
     property bool windowOpen: false
     property bool panelOpen: false
+    // the panel's window: there while it is open and while it goes away
+    property bool panelAlive: false
+    onPanelOpenChanged: if (panelOpen)
+        panelAlive = true
     // "Bye, giulia" on the seat's screens, while it signs out
     property bool bye: false
     // seats, seat, screens, devices, drives, setups, people, system, settings, welcome

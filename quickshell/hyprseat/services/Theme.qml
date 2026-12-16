@@ -200,6 +200,13 @@ Singleton {
     readonly property var caeTransparency: caelestiaShell && caelestiaShell.appearance && caelestiaShell.appearance.transparency ? caelestiaShell.appearance.transparency : ({ enabled: false, base: 0.85, layers: 0.4 })
     readonly property color caeSurface: caelestiaRaw && caelestiaRaw.surface ? "#" + caelestiaRaw.surface : bg
     property var caelestiaRaw: null
+    property bool caeLight: false
+    // Caelestia's time for its panels' motion (expressive default spatial, 500 ms) with its own
+    // scale of times
+    readonly property int caeSpatial: Math.round(500 * (caelestiaShell && caelestiaShell.appearance && caelestiaShell.appearance.anim && caelestiaShell.appearance.anim.durations && caelestiaShell.appearance.anim.durations.scale !== undefined ? caelestiaShell.appearance.anim.durations.scale : 1))
+    // how opaque Caelestia draws its bar and panels: its transparency's base, 0.1 less with a
+    // light scheme (as its Colours.qml does), or opaque without transparency
+    readonly property real caeAlpha: caeTransparency.enabled ? Math.max(0, Math.min(1, (caeTransparency.base !== undefined ? caeTransparency.base : 0.85) - (caeLight ? 0.1 : 0))) : 1
 
     FontLoader {
         id: rubik
@@ -229,6 +236,7 @@ Singleton {
             try {
                 const s = JSON.parse(text());
                 root.caelestiaRaw = s.colours;
+                root.caeLight = s.mode === "light";
                 roles = root.fromM3(s.colours, s.mode !== "light");
             } catch (e) {
                 roles = null;

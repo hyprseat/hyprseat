@@ -31,11 +31,18 @@ Superficie layer-shell nostra, non dentro Caelestia (i suoi file non si toccano)
 - bordo della barra da `hyprctl monitors -j` → `reserved[0]` (oggi 60 px su eDP-1), lato dal
   lato riservato più largo;
 - altezza dal cursore al momento di `Activate` (Caelestia chiama `activate()` senza coordinate);
-- angoli concavi disegnati da noi fuori dal rettangolo, senza sovrapporsi alla barra;
+- angoli concavi disegnati da noi fuori dal rettangolo; un pixel sopra il bordo sfumato della
+  barra, così tra le due non si vede una riga;
 - colori da `~/.local/state/caelestia/scheme.json`, arrotondamento/spessore/trasparenza da
   `~/.config/caelestia/shell.json` (`border.rounding`, `border.thickness`,
-  `appearance.transparency`), ricaricati quando cambiano;
-- blur con `layer_rule` a runtime sul namespace `hyprseat`;
+  `appearance.transparency`), ricaricati quando cambiano; opaco quanto la barra: `base`, 0,1 in
+  meno con lo schema chiaro (come il `Colours.qml` di Caelestia);
+- blur con `layer_rule` a runtime sul namespace `hyprseat`, sempre `xray` (sfoca ciò che sta
+  sotto i layer, come la barra: senza, la barra sfocata nel pannello faceva una fascia sul bordo)
+  e `no_anim` (l'animazione dei layer di Hyprland lo trascinava sopra la barra);
+- movimento di Caelestia (i popout della sua barra): la superficie cresce dalla barra e il
+  contenuto scorre dentro, tagliato al bordo, 500 ms × la sua scala dei tempi sulla curva
+  espressiva `(0.38, 1.21, 0.22, 1)`, uguale all'indietro quando si chiude;
 - chiusura con `HyprlandFocusGrab` (clic fuori) ed Esc;
 - con Caelestia l'icona non espone il menu dbusmenu (Caelestia lo mostrerebbe come suo popout
   al passaggio del mouse, sopra al pannello): clic sinistro pannello, destro finestra.

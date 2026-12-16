@@ -55,8 +55,10 @@ Singleton {
     }
 
     // not a piece of choice: the panel and Show move by themselves (the panel out from under the
-    // bar), so Hyprland's own animation of layers (sliding them in across the bar) is kept off them
-    readonly property string stillRule: "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, no_anim = true })"
+    // bar), so Hyprland's own animation of layers (sliding them in across the bar) is kept off
+    // them; and their blur is of what is under every layer (xray), as the bar's own, so that next
+    // to Caelestia's bar the panel is the same surface, not the bar blurred into it
+    readonly property string stillRule: "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, no_anim = true, xray = true })"
 
     // what each piece adds, as it is sent: Lua, or the keyword lines
     function code(id: string): string {
@@ -66,7 +68,7 @@ Singleton {
         else if (id === "blur")
             out.push(root.lua ? "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, blur = true, ignore_alpha = 0.3 })" : "layerrule = match:namespace ^(hyprseat-(panel|show))$, blur on, ignore_alpha 0.3");
         else if (id === "still")
-            out.push(root.lua ? root.stillRule : "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on");
+            out.push(root.lua ? root.stillRule : "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on, xray on");
         else if (id === "keys")
             for (const k of root.keys)
                 out.push(root.lua ? "hl.bind(\"" + root.luaCombo(k.combo) + "\", hl.dsp.exec_cmd(\"" + root.ipc + " " + k.call + "\"), { description = \"" + k.what + "\" })" : "bindd = " + k.combo + ", " + k.what + ", exec, " + root.ipc + " " + k.call);
