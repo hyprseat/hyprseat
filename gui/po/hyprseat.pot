@@ -270,7 +270,7 @@ msgstr ""
 msgid "{user} (you)"
 msgstr ""
 
-#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375 quickshell/hyprseat/window/Sidebar.qml:84 quickshell/hyprseat/window/dialogs/ShareDialog.qml:110 quickshell/hyprseat/window/pages/DrivesPage.qml:240
+#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375 quickshell/hyprseat/services/Notices.qml:42 quickshell/hyprseat/window/Sidebar.qml:84 quickshell/hyprseat/window/dialogs/ShareDialog.qml:110 quickshell/hyprseat/window/pages/DrivesPage.qml:240
 msgid "Read only"
 msgstr ""
 
@@ -1565,6 +1565,60 @@ msgstr ""
 msgid "The service did not say why"
 msgstr ""
 
+#: quickshell/hyprseat/services/Notices.qml:32
+#, rust-format
+msgid "You can unplug {drive}"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:32
+msgid "Nothing has it open any more: it is ejected."
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:34
+#, rust-format
+msgid "{admin} wants to eject {drive}"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:34
+#, rust-format
+msgid "You have {files} open. Save it and close it: then it ejects by itself."
+msgid_plural "You have {files} open. Save them and close them: then it ejects by itself."
+msgstr[0] ""
+msgstr[1] ""
+
+#: quickshell/hyprseat/services/Notices.qml:36
+#, rust-format
+msgid "{seat} stops in {time}"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:36
+#, rust-format
+msgid "{admin} stopped the seat. Save what you are doing."
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:36 quickshell/hyprseat/window/panel/QuickPanel.qml:372
+msgid "Sign out now"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:38
+#, rust-format
+msgid "{device} is now at this seat"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:40
+#, rust-format
+msgid "{device} has left this seat"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:42
+#, rust-format
+msgid "{device} is shared with you"
+msgstr ""
+
+#: quickshell/hyprseat/services/Notices.qml:42 quickshell/hyprseat/window/dialogs/ShareDialog.qml:111 quickshell/hyprseat/window/pages/DrivesPage.qml:240
+msgid "Read and write"
+msgstr ""
+
 #: quickshell/hyprseat/services/T.qml:10
 #, rust-format
 msgid "{n} screen"
@@ -2362,10 +2416,6 @@ msgstr ""
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:107
 #, rust-format
 msgid "Permission for {seat}"
-msgstr ""
-
-#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:111 quickshell/hyprseat/window/pages/DrivesPage.qml:240
-msgid "Read and write"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:124
@@ -3847,10 +3897,6 @@ msgstr ""
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:338
 #, rust-format
 msgid "{kind}, also of {seats}"
-msgstr ""
-
-#: quickshell/hyprseat/window/panel/QuickPanel.qml:372
-msgid "Sign out now"
 msgstr ""
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:373

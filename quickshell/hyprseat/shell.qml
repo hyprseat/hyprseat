@@ -15,6 +15,8 @@ ShellRoot {
 
     // what Hyprseat adds to Hyprland (the window's rule, blur, shortcuts): from the start
     readonly property bool piecesKnown: Pieces.known
+    // the service's notices to whoever sits here, as the desktop's notifications
+    readonly property bool noticesOn: Notices.on
 
     LazyLoader {
         active: Nav.windowOpen

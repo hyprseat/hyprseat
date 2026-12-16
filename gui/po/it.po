@@ -339,8 +339,8 @@ msgstr "Espelli per me"
 msgid "{user} (you)"
 msgstr "{user} (tu)"
 
-#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375 quickshell/hyprseat/window/Sidebar.qml:84
-#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:110
+#: gui/src/pages/drives.rs:83 gui/src/panel.rs:375 quickshell/hyprseat/services/Notices.qml:42
+#: quickshell/hyprseat/window/Sidebar.qml:84 quickshell/hyprseat/window/dialogs/ShareDialog.qml:110
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:240
 msgid "Read only"
 msgstr "Sola lettura"
@@ -1764,6 +1764,62 @@ msgstr "{hours} e {minutes}"
 msgid "The service did not say why"
 msgstr "Il servizio non ha detto perché"
 
+#: quickshell/hyprseat/services/Notices.qml:32
+#, rust-format
+msgid "You can unplug {drive}"
+msgstr "Puoi staccare {drive}"
+
+#: quickshell/hyprseat/services/Notices.qml:32
+msgid "Nothing has it open any more: it is ejected."
+msgstr "Nessun programma la tiene più aperta: è espulsa."
+
+#: quickshell/hyprseat/services/Notices.qml:34
+#, rust-format
+msgid "{admin} wants to eject {drive}"
+msgstr "{admin} vuole espellere {drive}"
+
+#: quickshell/hyprseat/services/Notices.qml:34
+#, rust-format
+msgid "You have {files} open. Save it and close it: then it ejects by itself."
+msgid_plural "You have {files} open. Save them and close them: then it ejects by itself."
+msgstr[0] "Hai aperto {files}. Salvalo e chiudilo: poi si espelle da sola."
+msgstr[1] "Hai aperti {files}. Salvali e chiudili: poi si espelle da sola."
+
+#: quickshell/hyprseat/services/Notices.qml:36
+#, rust-format
+msgid "{seat} stops in {time}"
+msgstr "{seat} si ferma tra {time}"
+
+#: quickshell/hyprseat/services/Notices.qml:36
+#, rust-format
+msgid "{admin} stopped the seat. Save what you are doing."
+msgstr "{admin} ha fermato la postazione. Salva quello che stai facendo."
+
+#: quickshell/hyprseat/services/Notices.qml:36 quickshell/hyprseat/window/panel/QuickPanel.qml:372
+msgid "Sign out now"
+msgstr "Esci davvero"
+
+#: quickshell/hyprseat/services/Notices.qml:38
+#, rust-format
+msgid "{device} is now at this seat"
+msgstr "{device} ora è a questa postazione"
+
+#: quickshell/hyprseat/services/Notices.qml:40
+#, rust-format
+msgid "{device} has left this seat"
+msgstr "{device} non è più a questa postazione"
+
+#: quickshell/hyprseat/services/Notices.qml:42
+#, rust-format
+msgid "{device} is shared with you"
+msgstr "{device} è condiviso con te"
+
+#: quickshell/hyprseat/services/Notices.qml:42
+#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:111
+#: quickshell/hyprseat/window/pages/DrivesPage.qml:240
+msgid "Read and write"
+msgstr "Lettura e scrittura"
+
 #: quickshell/hyprseat/services/T.qml:10
 #, rust-format
 msgid "{n} screen"
@@ -2610,11 +2666,6 @@ msgstr "Con quali postazioni?"
 #, rust-format
 msgid "Permission for {seat}"
 msgstr "Permesso per {seat}"
-
-#: quickshell/hyprseat/window/dialogs/ShareDialog.qml:111
-#: quickshell/hyprseat/window/pages/DrivesPage.qml:240
-msgid "Read and write"
-msgstr "Lettura e scrittura"
 
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:124
 msgid "Each sees it mounted on its own. If more seats write, do not open the same file together."
@@ -4183,10 +4234,6 @@ msgstr "Scollegato: torna qui quando lo ricolleghi"
 #, rust-format
 msgid "{kind}, also of {seats}"
 msgstr "{kind}, anche della {seats}"
-
-#: quickshell/hyprseat/window/panel/QuickPanel.qml:372
-msgid "Sign out now"
-msgstr "Esci davvero"
 
 #: quickshell/hyprseat/window/panel/QuickPanel.qml:373
 msgid "Open windows are closed"

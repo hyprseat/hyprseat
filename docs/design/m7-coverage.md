@@ -232,7 +232,7 @@ Admin:
 5. **Fatto.** `eject {user, wait}`: un admin chiude la porta di un altro; con `wait` avvisa e aspetta (10 min al più).
 6. **Fatto.** `identify {held}`: anche i dispositivi di postazioni e condivisioni, con `seat` e `shared`.
 7. **Fatto.** `stop {grace}`: avviso a chi è dentro, poi stop; `sign-out` lo anticipa, `stop` senza `grace` lo fa subito; `status.stopping`.
-8. Daemon **fatto**: op `notices` ed evento `notices` (unplug, eject-request, stopping, device-added/removed, shared). Resta: le notifiche dal pannello della postazione.
+8. **Fatto.** Daemon: op `notices` ed evento `notices` (unplug, eject-request, stopping, device-added/removed, shared). Interfaccia: `services/Notices.qml` le manda come notifiche del desktop della postazione (`notify-send`); lo stop ha «Esci adesso»; spente da Impostazioni → Avvisi alle postazioni.
 9. **Fatto.** Numero e colore in `status` (in `memory.json`); `seat-colour` per sceglierlo (nella nuova postazione).
 10. **Fatto.** `setup-edit`: rinomina, quando parte, quali postazioni, condivisioni e audio tenere.
 11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
