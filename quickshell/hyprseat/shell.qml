@@ -13,6 +13,9 @@ import qs.window
 ShellRoot {
     id: shell
 
+    // what Hyprseat adds to Hyprland (the window's rule, blur, shortcuts): from the start
+    readonly property bool piecesKnown: Pieces.known
+
     LazyLoader {
         active: Nav.windowOpen
         MainWindow {}

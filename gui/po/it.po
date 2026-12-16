@@ -69,6 +69,7 @@ msgstr "Sistema"
 
 #: gui/src/main.rs:277 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
 #: quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:37
 #: quickshell/hyprseat/window/pages/SystemPage.qml:77
 msgid "Settings"
 msgstr "Impostazioni"
@@ -284,6 +285,7 @@ msgstr "Condividi {name}"
 #: gui/src/pages/devices.rs:308 gui/src/pages/setups.rs:262 gui/src/panel.rs:150 gui/src/ui.rs:115
 #: quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:26
 #: quickshell/hyprseat/window/dialogs/EjectDialog.qml:175
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:108
 #: quickshell/hyprseat/window/dialogs/LendDialog.qml:95
 #: quickshell/hyprseat/window/dialogs/PickDialog.qml:91
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:133
@@ -749,7 +751,9 @@ msgstr "{n} schermi · {f} liberi"
 msgid "All"
 msgstr "Tutte"
 
-#: gui/src/pages/seats.rs:191 gui/src/ui.rs:458 quickshell/hyprseat/window/pages/SetupsPage.qml:186
+#: gui/src/pages/seats.rs:191 gui/src/ui.rs:458
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:171
+#: quickshell/hyprseat/window/pages/SetupsPage.qml:186
 msgid "In use"
 msgstr "In uso"
 
@@ -828,7 +832,7 @@ msgstr "Ferma…"
 msgid "More for {seat}"
 msgstr "Altro per {seat}"
 
-#: gui/src/pages/settings.rs:47
+#: gui/src/pages/settings.rs:47 quickshell/hyprseat/window/pages/SettingsPage.qml:42
 msgid "Appearance"
 msgstr "Aspetto"
 
@@ -836,16 +840,20 @@ msgstr "Aspetto"
 msgid "Yours only: each person who uses Hyprseat has their own."
 msgstr "Solo tue: ognuno che usa Hyprseat ha le sue."
 
-#: gui/src/pages/settings.rs:57
+#: gui/src/pages/settings.rs:57 quickshell/hyprseat/window/pages/SettingsPage.qml:25
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:244
 #, rust-format
 msgid "As the system ({language})"
 msgstr "Come il sistema ({language})"
 
-#: gui/src/pages/settings.rs:64
+#: gui/src/pages/settings.rs:64 quickshell/hyprseat/window/pages/SettingsPage.qml:22
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:217
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:234
 msgid "Language"
 msgstr "Lingua"
 
-#: gui/src/pages/settings.rs:85
+#: gui/src/pages/settings.rs:85 quickshell/hyprseat/window/pages/SettingsPage.qml:201
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:206
 msgid "Size"
 msgstr "Dimensione"
 
@@ -865,11 +873,12 @@ msgstr "Chiaro"
 msgid "Dark"
 msgstr "Scuro"
 
-#: gui/src/pages/settings.rs:102
+#: gui/src/pages/settings.rs:102 quickshell/hyprseat/window/pages/SettingsPage.qml:45
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:50
 msgid "Colours"
 msgstr "Colori"
 
-#: gui/src/pages/settings.rs:118
+#: gui/src/pages/settings.rs:118 quickshell/hyprseat/window/pages/SettingsPage.qml:262
 msgid "Panel"
 msgstr "Pannello"
 
@@ -1371,7 +1380,8 @@ msgstr "{names} e altri {n}"
 msgid "Your panel"
 msgstr "Il tuo pannello"
 
-#: gui/src/tray.rs:127
+#: gui/src/tray.rs:127 quickshell/hyprseat/window/pages/SettingsPage.qml:387
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:411
 msgid "Open Hyprseat"
 msgstr "Apri Hyprseat"
 
@@ -1732,11 +1742,11 @@ msgstr "Il bordo attivo"
 
 #: quickshell/hyprseat/services/Theme.qml:60
 msgid "Hyprseat’s palette"
-msgstr "La tavolozza di Hyprseat"
+msgstr "Palette di Hyprseat"
 
 #: quickshell/hyprseat/services/Theme.qml:61
 msgid "always there"
-msgstr "sempre presente"
+msgstr "sempre disponibile"
 
 #: quickshell/hyprseat/services/Theme.qml:62
 msgid "Always there"
@@ -1761,7 +1771,7 @@ msgstr "Cerca"
 msgid "Setups"
 msgstr "Setup"
 
-#: quickshell/hyprseat/window/Sidebar.qml:158
+#: quickshell/hyprseat/window/Sidebar.qml:158 quickshell/hyprseat/window/pages/SettingsPage.qml:514
 msgid "Guide"
 msgstr "Guida"
 
@@ -1861,6 +1871,33 @@ msgstr "o il pulsante per finire"
 #: quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:170
 msgid "Done"
 msgstr "Fine"
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:16
+#, rust-format
+msgid "A new shortcut: {what}"
+msgstr "Una nuova scorciatoia: {what}"
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:17
+msgid "Press the combination, with at least one of Super, Ctrl and Alt."
+msgstr "Premi la combinazione, con almeno uno tra Super, Ctrl e Alt."
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:87
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:405
+msgid "Not taken"
+msgstr "Libera"
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:87
+msgid "Taken: Hyprland already does something with it"
+msgstr "Occupata: Hyprland ci fa già qualcosa"
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:100
+msgid "Default"
+msgstr "Predefinita"
+
+#: quickshell/hyprseat/window/dialogs/KeysDialog.qml:113
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:27
+msgid "Use it"
+msgstr "Usala"
 
 #: quickshell/hyprseat/window/dialogs/LendDialog.qml:27
 #, rust-format
@@ -3013,6 +3050,249 @@ msgstr "Mostra il nome sui suoi schermi"
 msgid "Open {seat}"
 msgstr "Apri {seat}"
 
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:23
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:218
+msgid "Hyprseat and its screens on the seats"
+msgstr "Hyprseat e le sue schermate sulle postazioni"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:38
+msgid ""
+"They hold for your account. Those marked with the shield hold for the whole computer and an admin "
+"changes them."
+msgstr "Valgono per il tuo account. Quelle con lo scudo valgono per tutto il computer e le cambia un admin."
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:46
+msgid "The first source found; they change when you change wallpaper"
+msgstr "La prima fonte che trova; cambiano quando cambi sfondo"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:46
+msgid "The one you pick below, as long as it is there"
+msgstr "Quella che scegli qui sotto, finché c’è"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:53
+msgid "Automatic"
+msgstr "Automatici"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:54
+msgid "Picked by me"
+msgstr "Scelti da me"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:171
+msgid "Available"
+msgstr "Disponibile"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:171
+msgid "Not found"
+msgstr "Non trovata"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:186
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:191
+msgid "Animations"
+msgstr "Animazioni"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:187
+msgid "If the system asks for less motion, they stop anyway"
+msgstr "Se il sistema chiede meno movimento, si fermano comunque"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:194
+msgid "Rich"
+msgstr "Ricche"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:195
+msgid "Measured"
+msgstr "Misurate"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:202
+msgid "Text and controls, in the window and in the panel"
+msgstr "Testo e controlli, nella finestra e nel pannello"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:209
+msgid "Small"
+msgstr "Piccola"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:210
+msgid "Normal"
+msgstr "Normale"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:211
+msgid "Large"
+msgstr "Grande"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:265
+msgid "Where it opens"
+msgstr "Dove si apre"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:266
+msgid "By the icon: on the side where your bar is"
+msgstr "Vicino all’icona: dal lato dove sta la tua barra"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:266
+msgid "In the corner the pointer is nearest to"
+msgstr "Nell’angolo più vicino al puntatore"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:270
+msgid "Where the panel opens"
+msgstr "Dove si apre il pannello"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:273
+msgid "By the icon"
+msgstr "Vicino all’icona"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:274
+msgid "In a corner"
+msgstr "In un angolo"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:281
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:285
+msgid "Attached to Caelestia’s bar"
+msgstr "Attaccato alla barra di Caelestia"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:282
+msgid "It comes out of the bar in its colours, as Caelestia’s panels do"
+msgstr "Esce dalla barra con i suoi colori, come i pannelli di Caelestia"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:291
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:295
+msgid "Volume and audio output"
+msgstr "Volume e uscita audio"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:292
+msgid "In the panel, at a seat"
+msgstr "Nel pannello, a una postazione"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:301
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:305
+msgid "The seat’s devices"
+msgstr "Dispositivi della postazione"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:302
+msgid "Keyboard, mouse and controllers that are yours now"
+msgstr "Tastiera, mouse e controller che sono tuoi ora"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:325
+msgid "Integration with Hyprland"
+msgstr "Integrazione con Hyprland"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:333
+#, rust-format
+msgid ""
+"Hyprseat adds these pieces at every start with {cmd}, without touching your files. Turn one off "
+"and it goes away at once."
+msgstr "Hyprseat aggiunge questi pezzi a ogni avvio con {cmd}, senza toccare i tuoi file. Spegnine uno e sparisce subito."
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:341
+msgid "Hide the commands"
+msgstr "Nascondi i comandi"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:341
+msgid "Show the commands"
+msgstr "Mostra i comandi"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:349
+msgid "Floating, centred window"
+msgstr "Finestra flottante e centrata"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:350
+msgid "It opens over the others, not in the tiling"
+msgstr "Si apre sopra le altre, non nel tiling"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:357
+msgid "Blur behind the panel"
+msgstr "Sfocatura dietro al pannello"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:358
+msgid "As your bar’s panels"
+msgstr "Come i pannelli della tua barra"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:365
+msgid "Shortcuts"
+msgstr "Scorciatoie"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:366
+msgid "Only combinations you do not use already"
+msgstr "Solo combinazioni che non usi già"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:387
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:411
+msgid "Open the panel"
+msgstr "Apri il pannello"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:405
+msgid "Taken"
+msgstr "Occupata"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:410
+msgid "Change"
+msgstr "Cambia"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:419
+msgid "Icon and panel at sign-in"
+msgstr "Icona e pannello all’accesso"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:420
+msgid "They start with your session (the unit hyprseat-panel.service is not installed)"
+msgstr "Partono con la tua sessione (l’unità hyprseat-panel.service non è installata)"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:420
+msgid "They start with your session"
+msgstr "Partono con la tua sessione"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:431
+#, rust-format
+msgid ""
+"Your configuration is in Lua: Hyprseat knows it. With {conf} it uses {keyword}. Each case is "
+"explained in the guide."
+msgstr "La tua configurazione è in Lua: Hyprseat la riconosce. Con {conf} usa {keyword}. Ogni caso è spiegato nella guida."
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:431
+#, rust-format
+msgid ""
+"Your configuration is hyprland.conf: Hyprseat uses {keyword}. Each case is explained in the guide."
+msgstr "La tua configurazione è hyprland.conf: Hyprseat usa {keyword}. Ogni caso è spiegato nella guida."
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:438
+msgid "For the whole computer"
+msgstr "Per tutto il computer"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:442
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:446
+msgid "A screen with the name during the passages"
+msgstr "Schermata con il nome nei passaggi"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:443
+msgid "On the seat, instead of black, while it starts or closes"
+msgstr "Sulla postazione, al posto del nero, mentre parte o si chiude"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:453
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:457
+msgid "The login screen lends the screens"
+msgstr "La schermata di accesso presta gli schermi"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:454
+msgid "The seats start even before someone signs in on the main seat"
+msgstr "Le postazioni partono anche prima che qualcuno entri nella Principale"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:463
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:467
+msgid "Notices to the seats"
+msgstr "Avvisi alle postazioni"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:464
+msgid "For example when a stick can be unplugged"
+msgstr "Per esempio quando una chiavetta si può staccare"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:507
+msgid "BSD 3-clause licence"
+msgstr "Licenza BSD a 3 clausole"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:521
+msgid "Source"
+msgstr "Sorgente"
+
+#: quickshell/hyprseat/window/pages/SettingsPage.qml:528
+msgid "Report a problem"
+msgstr "Segnala un problema"
+
 #: quickshell/hyprseat/window/pages/SetupsPage.qml:31
 msgid "By hand"
 msgstr "A mano"
@@ -3239,7 +3519,9 @@ msgstr "{n} su {all} uscite"
 msgid ""
 "For another seat plug in a USB keyboard and mouse, or move them from a seat that does not use "
 "them."
-msgstr "Per un’altra postazione collega una tastiera e un mouse USB, o spostali da una postazione che non li usa."
+msgstr ""
+"Per un’altra postazione collega una tastiera e un mouse USB, o spostali da una postazione che non "
+"li usa."
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:69
 msgid "Go to the devices"
@@ -3247,7 +3529,9 @@ msgstr "Vai ai dispositivi"
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:71
 msgid "A seat needs a screen more than your desktop keeps: plug one in, or lend one of yours."
-msgstr "Una postazione ha bisogno di uno schermo in più di quelli del tuo desktop: collegane uno, o prestane uno dei tuoi."
+msgstr ""
+"Una postazione ha bisogno di uno schermo in più di quelli del tuo desktop: collegane uno, o "
+"prestane uno dei tuoi."
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:71
 msgid "Go to the screens"
@@ -3257,7 +3541,9 @@ msgstr "Vai agli schermi"
 msgid ""
 "Add exec-once = hyprseat provide to your Hyprland configuration and sign in again: seats can then "
 "use your screens."
-msgstr "Aggiungi exec-once = hyprseat provide alla configurazione di Hyprland e rientra: così le postazioni possono usare i tuoi schermi."
+msgstr ""
+"Aggiungi exec-once = hyprseat provide alla configurazione di Hyprland e rientra: così le "
+"postazioni possono usare i tuoi schermi."
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:75
 msgid "Without it, seats start only with a person chosen. Installing Hyprseat again makes it."
@@ -3352,7 +3638,9 @@ msgstr "Dopo un problema"
 msgid ""
 "Brings back to the main seat the screens and devices no seat holds any more. The seats that are "
 "on stay as they are."
-msgstr "Riporta alla Principale gli schermi e i dispositivi che nessuna postazione tiene più. Quelle accese restano come sono."
+msgstr ""
+"Riporta alla Principale gli schermi e i dispositivi che nessuna postazione tiene più. Quelle "
+"accese restano come sono."
 
 #: quickshell/hyprseat/window/pages/SystemPage.qml:369
 msgid "Put back in place"

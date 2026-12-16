@@ -238,7 +238,11 @@ Admin:
 11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
 12. **Fatto.** `hyprseat doctor --json`: controlli con `id`, stato e dettaglio; versioni (Hyprseat, Hyprland e Aquamarine con le patch, Quickshell); «nessuna tastiera o mouse libero».
 13. **Fatto.** `hyprseat-app --bridge` (JSON a righe; nell'app, che ha le traduzioni dei messaggi del servizio): op dell'API e proprie (doctor, sessions, accounts, recent, forget, lend, reclaim, lock, sign-out); eventi di `watch` con i dati, `sessions` (logind: bloccata, ora d'ingresso), `dpms`, `service`. Evento `settings` nel daemon.
-14. Pezzi a runtime + `hyprseat pieces`.
+14. Pezzi a runtime + `hyprseat pieces`. **In parte:** li mette la shell (`services/Pieces.qml`):
+    `hyprctl eval` (Hyprland 0.57 usa sempre il gestore Lua, anche con un `.conf` esplicito) o
+    `hyprctl keyword` sugli Hyprland che non hanno `eval`; di nuovo a ogni `configreloaded`; uno
+    spento sparisce subito (`set_enabled(false)`, `remove()`). Scorciatoie libere da `hyprctl binds -j`.
+    Resta: `hyprseat pieces`, i controlli nel doctor, l'unità `hyprseat-panel.service`.
 15. Schermata dei passaggi nel compositor della postazione e all'uscita.
 16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
 17. **Fatto.** `media.doors[].open`: i file che i programmi di quell'utente hanno aperti lì ora (Unità: «2 file aperti: …», «Nessun file aperto»).

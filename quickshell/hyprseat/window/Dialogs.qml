@@ -41,7 +41,8 @@ Item {
                 lend: "dialogs/LendDialog.qml",
                 search: "dialogs/SearchDialog.qml",
                 confirm: "dialogs/ConfirmDialog.qml",
-                pick: "dialogs/PickDialog.qml"
+                pick: "dialogs/PickDialog.qml",
+                keys: "dialogs/KeysDialog.qml"
             }[Nav.dialog];
             return d || "";
         }
