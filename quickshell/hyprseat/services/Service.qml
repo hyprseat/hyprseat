@@ -61,9 +61,10 @@ Singleton {
         const req = Object.assign({ id: id, op: op }, args || {});
         // the service refuses fields it would not write itself: what is absent, the flags it
         // leaves out when off (`on` and `add` are always written), the lists it leaves out when
-        // empty (`with` is always written: empty, it ends a share)
+        // empty (`with` is always written: empty, it ends a share; so are setup-edit's lists:
+        // empty, they drop all)
         for (const k of Object.keys(req))
-            if (req[k] === undefined || req[k] === null || (req[k] === false && ["force", "wait", "held"].includes(k)) || (Array.isArray(req[k]) && !req[k].length && ["exclude", "shares", "audio"].includes(k)))
+            if (req[k] === undefined || req[k] === null || (req[k] === false && ["force", "wait", "held"].includes(k)) || (Array.isArray(req[k]) && !req[k].length && ["exclude", "shares", "audio"].includes(k) && op !== "setup-edit"))
                 delete req[k];
         if (done)
             root._waiting[id] = done;

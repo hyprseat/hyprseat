@@ -66,6 +66,13 @@ Singleton {
         return root.seats.find(s => s.seat === name) || null;
     }
 
+    // a seat's number and colour, running or not: a running one's, a stopped one's as
+    // remembered, else none known (number 0)
+    function look(name: string): var {
+        const s = root.seat(name) || (Service.recent || []).find(r => r.seat === name);
+        return s ? { number: s.number, colour: s.colour } : { number: 0, colour: 1 };
+    }
+
     // the state as a tag: label, icon, colour kind
     function stateTag(view: string, s: var): var {
         switch (view) {
@@ -358,6 +365,8 @@ Singleton {
             n /= 1000;
             i++;
         }
-        return (n >= 100 || i === 0 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString(Qt.locale(T.lang)) + " " + u[i];
+        // 12 GB, 1,5 TB: a decimal only under ten, and only when it is not zero
+        const r = n >= 10 || i === 0 ? Math.round(n) : Math.round(n * 10) / 10;
+        return r.toLocaleString(Qt.locale(T.lang), "f", Number.isInteger(r) ? 0 : 1) + " " + u[i];
     }
 }

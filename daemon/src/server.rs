@@ -2144,6 +2144,14 @@ impl Daemon {
                         user: User::name_of(*uid).unwrap_or_else(|| uid.to_string()),
                         path: p.display().to_string(),
                         readonly: *ro,
+                        open: storage::open_under(&self.cfg.host, std::slice::from_ref(p), *uid)
+                            .into_iter()
+                            .map(|o| api::OpenFile {
+                                program: o.program,
+                                pid: o.pid,
+                                path: o.path,
+                            })
+                            .collect(),
                     })
                     .collect();
                 if !all && doors.is_empty() && !m.ejected.contains(&peer.uid) {

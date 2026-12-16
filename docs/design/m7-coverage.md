@@ -241,6 +241,24 @@ Admin:
 14. Pezzi a runtime + `hyprseat pieces`.
 15. Schermata dei passaggi nel compositor della postazione e all'uscita.
 16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
+17. **Fatto.** `media.doors[].open`: i file che i programmi di quell'utente hanno aperti lì ora (Unità: «2 file aperti: …», «Nessun file aperto»).
+
+## Dove l'interfaccia vera si scosta dal mockup, e perché
+
+- Ferma, «Dopo»: i dispositivi della postazione tornano alla Principale (il daemon li rilascia allo
+  stop), non restano a lei: l'hub «che resta a tv» del mockup era falso.
+- Condividi: c'è anche la riga Principale (`seat0`), perché la condivisione dà il dispositivo solo
+  a chi è in `with`.
+- Scheda della postazione, unità: dimensione e spazio usato al posto di «2 file in uso» (i file
+  aperti sono nella pagina Unità e nell'espulsione).
+- Postazioni fermate di recente: «Fermata … da X» solo quando l'ha fermata chi guarda (il bridge
+  sa solo le proprie).
+- Unità espulsa: «espulsa da nico», senza l'ora (il daemon non la tiene).
+- Dispositivi: le azioni stanno in una colonna di larghezza fissa nella vista per porta, così i
+  proprietari sono allineati.
+- Setup: il pannello «Modifica» offre le postazioni, condivisioni e audio del setup stesso (l'API
+  ne tiene o ne toglie, non ne aggiunge); «Salva ciò che gira ora» offre quelli che girano ora.
+- Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».
 
 ## Correzioni da riportare nel mockup stesso
 

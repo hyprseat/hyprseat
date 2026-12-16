@@ -18,14 +18,18 @@ ShellRoot {
         MainWindow {}
     }
 
+    ShowOverlay {}
+
     // qs -c hyprseat ipc call hyprseat <function> [args]
     IpcHandler {
         target: "hyprseat"
 
         // the window, at a page: seats, screens, devices, drives, setups, people, system,
         // settings, new-seat
+        // (`page:what` opens it at something: `setups:Evening`, `screens:HDMI-A-1`)
         function window(page: string): void {
-            Nav.open(page || "seats", "");
+            const at = page.indexOf(":");
+            Nav.open((at < 0 ? page : page.slice(0, at)) || "seats", at < 0 ? "" : page.slice(at + 1));
         }
         // the window, at a seat's page
         function seat(name: string): void {
@@ -34,6 +38,10 @@ ShellRoot {
         // the window, at the main seat's page: this computer's own desktop
         function main(): void {
             Nav.openSeat("");
+        }
+        // the main seat's name over its screens, five seconds
+        function flash(): void {
+            Overlay.flash();
         }
         // the panel by the bar: opens it, or closes it if open
         function panel(): void {

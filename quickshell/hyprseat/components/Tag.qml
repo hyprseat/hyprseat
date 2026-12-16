@@ -11,6 +11,7 @@ Rectangle {
     property string icon
     property bool spin: false
     property string kind: ""
+    property bool mono: false   // a connector, a port
     readonly property color fg: kind === "p" ? Theme.p : kind === "ok" ? Theme.onokc : kind === "warn" ? Theme.onwarnc : kind === "err" ? Theme.onerrc : kind === "ter" ? Theme.ter : Theme.onv
 
     implicitHeight: Theme.px(24)
@@ -43,7 +44,7 @@ Rectangle {
         Text {
             text: root.text
             color: root.fg
-            font.family: Theme.font
+            font.family: root.mono ? Theme.mono : Theme.font
             font.weight: Font.Medium
             font.pixelSize: Theme.px(12)
             renderType: Text.NativeRendering

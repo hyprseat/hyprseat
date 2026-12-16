@@ -554,7 +554,7 @@ Page {
                             size: "sm"
                             icon: "add"
                             text: T.tr("Add…")
-                            onClicked: Nav.open("devices", "free")
+                            onClicked: Actions.askAdd(page.s)
                         }
                         Btn {
                             kind: "ghost"

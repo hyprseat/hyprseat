@@ -67,6 +67,7 @@ S = {
         dev("3-2:1997:2433", "Rii mini K12", ["keyboard", "touchpad"], seat="ospite"),
         dev("1-2:045e:0b12", "Controller Xbox", ["controller"], seat="tv", present=False),
         dev("3-4:0b0e:24b4", "Jabra Evolve2 30", ["audio"]),
+        dev("2-2", "Logitech Unifying", ["port", "keyboard"], seat="bimbi", present=False),
         dev("3-5:1058:25a2", "WD Elements", ["storage"], shared=["seat0", "studio:ro"]),
         dev("3-6:0951:1666", "Kingston DataTraveler", ["storage"]),
         dev("4-1:1a2c:4c5e", "USB Keyboard", ["keyboard"]),
@@ -75,7 +76,7 @@ S = {
     "seats": [
         seat("tv", "giulia", ["HDMI-A-1"], ["1-4", "1-2:045e:0b12"], 2),
         seat("studio", "marco", ["DP-2"], ["2-3:05ac:024f", "2-4:046d:c53f"], 3),
-        seat("bimbi", None, ["DP-3"], ["2-1:046d:c534"], 4, state="greeter"),
+        seat("bimbi", None, ["DP-3"], ["2-1:046d:c534", "2-2"], 4, state="greeter"),
         seat("ospite", "sara", ["HDMI-A-2"], ["3-2:1997:2433"], 5),
     ],
     "media": [
@@ -90,9 +91,9 @@ S = {
          "used": 1_920_000_000, "ejected": [ADMIN], "doors": []},
     ],
     # files open on a drive, by whose door: what a refused eject answers
-    "open": {("1-4.4:0781:5581", "giulia"): [{"program": "libreoffice", "pid": 4711, "path": "/run/media/giulia/SANDISK/tesi.odt"},
-                                             {"program": "gimp", "pid": 4712, "path": "/run/media/giulia/SANDISK/foto-23.jpg"}],
-             ("3-5:1058:25a2", "marco"): [{"program": "vlc", "pid": 5100, "path": "/run/media/marco/WD/film/serata.mkv"}]},
+    "open": {("1-4.4:0781:5581", "giulia"): [{"program": "libreoffice", "pid": 4711, "path": "tesi.odt"},
+                                             {"program": "gimp", "pid": 4712, "path": "foto-23.jpg"}],
+             ("3-5:1058:25a2", "marco"): [{"program": "vlc", "pid": 5100, "path": "film/serata.mkv"}]},
     "audio": [
         {"output": "HDMI-A-1", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo", "to": "tv", "detached": False},
         {"output": "DP-3", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra1", "to": "seat0", "detached": True},
@@ -238,8 +239,10 @@ def answer(req):
     if op == "devices":
         return {**ok, "devices": S["devices"]}
     if op == "media":
-        media = S["media"] if is_admin() else [
-            {**m, "doors": [d for d in m["doors"] if d["user"] == ME]} for m in S["media"]
+        media = [{**m, "doors": [{**d, **({"open": S["open"][(m["device"], d["user"])]} if (m["device"], d["user"]) in S["open"] else {})}
+                                 for d in m["doors"]]} for m in S["media"]]
+        media = media if is_admin() else [
+            {**m, "doors": [d for d in m["doors"] if d["user"] == ME]} for m in media
             if any(d["user"] == ME for d in m["doors"]) or ME in m["ejected"]]
         return {**ok, "media": media}
     if op == "audio":
@@ -406,8 +409,10 @@ def answer(req):
         seats = [{"seat": s["seat"], "outputs": s["outputs"], "devices": s["devices"],
                   "user": None if s["user"] == "-" else s["user"]} for s in S["seats"] if s["seat"] in req["seats"]]
         S["setups"] = [u for u in S["setups"] if u["name"] != req["name"]]
-        S["setups"].append({"name": req["name"], "owner": ME, "starts": req["starts"], "seats": seats, "shares": [],
-                            "audio": []})
+        shares = [{"device": d["id"], "with": d["shared"]} for d in S["devices"] if d["id"] in req.get("shares", [])]
+        audio = [{"output": a["output"], "to": a["to"]} for a in S["audio"] if a["output"] in req.get("audio", [])]
+        S["setups"].append({"name": req["name"], "owner": ME, "starts": req["starts"], "seats": seats, "shares": shares,
+                            "audio": audio})
         changed("setups")
         return {**ok, "setups": S["setups"]}
     if op == "setup-edit":

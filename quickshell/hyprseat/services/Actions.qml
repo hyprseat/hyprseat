@@ -173,4 +173,29 @@ Singleton {
         const keep = (device.shared || []).filter(w => w !== seat && w !== seat + ":ro");
         Service.act("share", { device: device.id, with: keep }, () => Notify.show(T.f("{device} no longer shared with {seat}", { device: Model.name(device), seat: seat })));
     }
+
+    // a device of the main seat for a seat: those it could take
+    function askAdd(seat: var): void {
+        const free = Service.devices.filter(d => !d.seat && d.present && d.selectable && d.removable !== "fixed" && !(d.kinds || []).includes("storage") && !(d.shared || []).length);
+        Nav.ask("pick", {
+            title: T.f("A device for {seat}", { seat: seat.seat }),
+            sub: T.tr("From the main seat: it moves at once, whoever uses it"),
+            icon: "add",
+            options: free.map(d => ({
+                        value: d.id,
+                        label: Model.name(d),
+                        sub: Model.port(d),
+                        icon: Model.deviceIcon(d)
+                    })),
+            value: null,
+            note: free.length ? "" : T.tr("Nothing free: plug one in, or find it by pressing a key."),
+            action: T.tr("Move"),
+            run: v => root.move(Model.device(v), seat.seat)
+        });
+    }
+
+    // a seat stops waiting for a device that is not plugged in, or a port it holds
+    function forget(device: var): void {
+        Service.act("assign", { device: device.id, seat: null }, () => Notify.show(T.f("{device} forgotten", { device: Model.name(device) })));
+    }
 }

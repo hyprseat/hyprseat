@@ -11,6 +11,7 @@ Item {
     property string label
     property string hint
     property bool boxed: false   // on its own little surface, as the choices of a dialog
+    property color surface: Theme.c2
     default property alias extra: extraRow.data
 
     signal toggled
@@ -29,7 +30,7 @@ Item {
         anchors.fill: parent
         visible: root.boxed
         radius: Theme.px(16)
-        color: Theme.c2
+        color: root.surface
         border.width: root.activeFocus ? 2 : 0
         border.color: Theme.p
     }
@@ -50,13 +51,22 @@ Item {
             implicitWidth: Theme.px(20)
             implicitHeight: Theme.px(20)
             radius: root.radio ? width / 2 : Theme.px(6)
-            color: root.checked ? Theme.p : "transparent"
-            border.width: root.checked ? 0 : Theme.px(2)
-            border.color: Theme.ol
+            color: root.checked && !root.radio ? Theme.p : "transparent"
+            border.width: root.checked && !root.radio ? 0 : Theme.px(2)
+            border.color: root.checked ? Theme.p : Theme.ol
 
+            // a radio: a dot in the ring
+            Rectangle {
+                anchors.centerIn: parent
+                visible: root.radio && root.checked
+                width: Theme.px(10)
+                height: width
+                radius: width / 2
+                color: Theme.p
+            }
             Icon {
                 anchors.centerIn: parent
-                visible: root.checked
+                visible: root.checked && !root.radio
                 name: "check"
                 size: 16
                 color: Theme.onp

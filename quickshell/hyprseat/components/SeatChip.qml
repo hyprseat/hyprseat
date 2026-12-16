@@ -23,7 +23,7 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
-        text: root.number
+        text: root.number > 0 ? root.number : "·"
         color: root.k
         font.family: Theme.font
         font.weight: Font.DemiBold

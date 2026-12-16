@@ -9,6 +9,8 @@
 #   shot seats                # <out dir>/seats.png
 #   caelestia                 # also run Caelestia's shell (its bar, for the attached panel)
 #   hypr dispatch ...         # hyprctl in that Hyprland
+#   keys -k Tab -k space      # wtype into that Hyprland (a virtual keyboard of its own)
+#   hlog virtual|permission   # the lines of Hyprland's log that match
 #   END
 # SHOT_SIZE (1600x1000), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
@@ -88,12 +90,14 @@ while read -r cmd rest; do
     wait) sleep "$rest" ;;
     shot) grim "$out/$rest.png" && echo "$out/$rest.png" ;;
     hypr) hyprctl $rest ;;
+    keys) wtype -s 300 -d 30 $rest -s 300 ;;
     caelestia)
         qs -c caelestia >"$run/caelestia.log" 2>&1 &
         pids+=($!)
         sleep 3
         ;;
     log) cat "$run/qs.log" "$run/ipc.log" 2>/dev/null ;;
+    hlog) grep -iE "${rest:-.}" "$run/hyprland.log" ;;
     *) echo "unknown: $cmd" >&2 ;;
     esac
 done

@@ -439,6 +439,9 @@ pub struct MediaDoor {
     pub user: String,
     pub path: String,
     pub readonly: bool,
+    /// What that user's programs have open through it now (paths under the door).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<OpenFile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

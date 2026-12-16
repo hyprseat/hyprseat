@@ -641,9 +641,11 @@ Page {
                     delegate: Tag {
                         required property var modelData
 
-                        kind: modelData.present ? "" : "warn"
-                        icon: modelData.present ? Model.deviceIcon(modelData) : "power_off"
-                        text: modelData.present ? Model.shortName(modelData) : T.f("{device}, unplugged", { device: Model.shortName(modelData) })
+                        readonly property bool port: (modelData.kinds || [])[0] === "port"
+
+                        kind: modelData.present || port ? "" : "warn"
+                        icon: port ? "usb" : modelData.present ? Model.deviceIcon(modelData) : "power_off"
+                        text: port ? T.f("USB port {port}", { port: modelData.id }) : modelData.present ? Model.shortName(modelData) : T.f("{device}, unplugged", { device: Model.shortName(modelData) })
                     }
                 }
                 Tag {

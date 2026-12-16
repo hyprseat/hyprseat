@@ -7,6 +7,7 @@ Rectangle {
     property alias fill: icon.fill
     property color fg: Theme.onv
     property real box: 40
+    property alias iconSize: icon.size
 
     implicitWidth: Theme.px(box)
     implicitHeight: Theme.px(box)
