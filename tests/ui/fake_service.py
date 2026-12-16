@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""A stand-in for hyprseatd with the household of the approved mockup (docs/design/m7-coverage.md):
+four seats (tv, studio, bimbi, ospite), a laptop with a monitor, a lent screen, a hub, sticks and a
+disk, three setups. For looking at the interface without a daemon, seats or hardware:
+    fake_service.py <socket> <fixtures dir>
+HYPRSEAT_SHOT_AS: answer as that person (default: whoever runs it, the admin). It also writes the
+bridge's fixtures (sessions, dpms, accounts, doctor) into <fixtures dir>, and changes them when a
+seat starts or stops. Everything it is asked to do changes what it reports, and watchers hear of
+it; nothing real is touched."""
+import getpass
+import json
+import os
+import socket
+import sys
+import threading
+import time
+
+ADMIN = getpass.getuser()
+ME = os.environ.get("HYPRSEAT_SHOT_AS") or ADMIN
+FIX = sys.argv[2] if len(sys.argv) > 2 else None
+NOW = int(time.time())
+
+
+def out(name, maker, model, mode, seat=None, size=(527, 296), connected=True, enabled=True):
+    return {"name": name, "card": "card1", "connected": connected, "enabled": enabled if connected else False,
+            "maker": maker, "model": model, "mode": mode if connected else None, "seat": seat,
+            "size_mm": list(size) if connected else None}
+
+
+def dev(id, name, kinds, seat=None, removable="removable", hub=False, shared=(), present=True, selectable=True):
+    return {"id": id, "name": name, "removable": removable, "selectable": selectable, "hub": hub, "seat": seat,
+            "shared": list(shared), "kinds": kinds, "present": present}
+
+
+def seat(name, user, outputs, devices, number, state="running"):
+    return {"seat": name, "user": user or "-", "outputs": outputs, "devices": devices, "state": state, "pid": 4242,
+            "number": number, "colour": number}
+
+
+S = {
+    "outputs": [
+        out("eDP-1", "SDC", "", "2560x1600", size=(344, 215)),
+        out("DP-1", "DEL", "U2723QE", "3840x2160", size=(597, 336)),
+        out("HDMI-A-1", "SAM", "QE55Q80C", "3840x2160", "tv", size=(1210, 680)),
+        out("DP-2", "GSM", "27GL850", "2560x1440", "studio", size=(597, 336)),
+        out("DP-3", "AOC", "24G2", "1920x1080", "bimbi"),
+        out("HDMI-A-2", "SEC", "EH-TW740", "1920x1080", "ospite", size=(0, 0)),
+        out("DP-4", "BNQ", "GW2480", "1920x1080", enabled=False),
+        out("DP-5", "", "", None, connected=False),
+        out("DP-6", "", "", None, connected=False),
+        out("HDMI-A-3", "", "", None, connected=False),
+    ],
+    "devices": [
+        dev("1-8:048d:c997", "ITE Device(8910) Keyboard", ["keyboard"], removable="fixed", selectable=False),
+        dev("1-9:06cb:00f9", "Synaptics TM3562-003", ["touchpad"], removable="fixed", selectable=False),
+        dev("3-1:046d:b034", "Logitech MX Master 3S", ["pointer"]),
+        dev("1-7:0408:5473", "Integrated Camera", ["webcam"], removable="fixed"),
+        dev("3-3:b58e:9e84", "Blue Yeti", ["audio"], shared=["tv"]),
+        dev("1-4:05e3:0610", "Hub USB a 4 porte", ["hub"], seat="tv", hub=True),
+        dev("1-4.1:046d:b342", "Logitech K380", ["keyboard"], seat="tv"),
+        dev("1-4.2:1532:0083", "Razer Basilisk X", ["pointer"], seat="tv"),
+        dev("1-4.3:054c:0ce6", "DualSense", ["controller", "audio"], seat="tv"),
+        dev("1-4.4:0781:5581", "SanDisk Ultra", ["storage"], seat="tv"),
+        dev("2-3:05ac:024f", "Keychron K2", ["keyboard"], seat="studio"),
+        dev("2-4:046d:c53f", "Logitech G305", ["pointer"], seat="studio"),
+        dev("2-1:046d:c534", "Logitech MK270", ["keyboard", "pointer"], seat="bimbi"),
+        dev("3-2:1997:2433", "Rii mini K12", ["keyboard", "touchpad"], seat="ospite"),
+        dev("1-2:045e:0b12", "Controller Xbox", ["controller"], seat="tv", present=False),
+        dev("3-4:0b0e:24b4", "Jabra Evolve2 30", ["audio"]),
+        dev("3-5:1058:25a2", "WD Elements", ["storage"], shared=["studio:ro"]),
+        dev("3-6:0951:1666", "Kingston DataTraveler", ["storage"]),
+        dev("4-1:1a2c:4c5e", "USB Keyboard", ["keyboard"]),
+        dev("4-2:093a:2510", "Optical Mouse", ["pointer"]),
+    ],
+    "seats": [
+        seat("tv", "giulia", ["HDMI-A-1"], ["1-4", "1-2:045e:0b12"], 2),
+        seat("studio", "marco", ["DP-2"], ["2-3:05ac:024f", "2-4:046d:c53f"], 3),
+        seat("bimbi", None, ["DP-3"], ["2-1:046d:c534"], 4, state="greeter"),
+        seat("ospite", "sara", ["HDMI-A-2"], ["3-2:1997:2433"], 5),
+    ],
+    "media": [
+        {"device": "1-4.4:0781:5581", "dev": "/dev/sdb1", "fstype": "vfat", "label": "SANDISK", "size": 32_000_000_000,
+         "used": 12_160_000_000, "ejected": [],
+         "doors": [{"user": "giulia", "path": "/run/media/giulia/SANDISK", "readonly": False}]},
+        {"device": "3-5:1058:25a2", "dev": "/dev/sdc1", "fstype": "exfat", "label": "WD", "size": 1_000_000_000_000,
+         "used": 710_000_000_000, "ejected": [],
+         "doors": [{"user": ADMIN, "path": f"/run/media/{ADMIN}/WD", "readonly": False},
+                   {"user": "marco", "path": "/run/media/marco/WD", "readonly": True}]},
+        {"device": "3-6:0951:1666", "dev": "/dev/sdd1", "fstype": "vfat", "label": "KINGSTON", "size": 16_000_000_000,
+         "used": 1_920_000_000, "ejected": [ADMIN], "doors": []},
+    ],
+    # files open on a drive, by whose door: what a refused eject answers
+    "open": {("1-4.4:0781:5581", "giulia"): [{"program": "libreoffice", "pid": 4711, "path": "/run/media/giulia/SANDISK/tesi.odt"},
+                                             {"program": "gimp", "pid": 4712, "path": "/run/media/giulia/SANDISK/foto-23.jpg"}],
+             ("3-5:1058:25a2", "marco"): [{"program": "vlc", "pid": 5100, "path": "/run/media/marco/WD/film/serata.mkv"}]},
+    "audio": [
+        {"output": "HDMI-A-1", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo", "to": "tv", "detached": False},
+        {"output": "DP-3", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra1", "to": "seat0", "detached": True},
+        {"output": "HDMI-A-2", "node": "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra2", "to": "ospite", "detached": False},
+    ],
+    "policy": {"admins": [ADMIN], "users": ["giulia", "marco", "sara", "leo"], "lenders": [ADMIN],
+               "greeter": "hyprseat-greeter", "allow_ports": []},
+    "setups": [
+        {"name": "Serata", "owner": ADMIN, "starts": "outputs",
+         "seats": [{"seat": "tv", "outputs": ["HDMI-A-1"], "devices": ["1-4", "1-2:045e:0b12"], "user": "giulia"},
+                   {"seat": "studio", "outputs": ["DP-2"], "devices": ["2-3:05ac:024f", "2-4:046d:c53f"], "user": "marco"},
+                   {"seat": "bimbi", "outputs": ["DP-3"], "devices": ["2-1:046d:c534"], "user": None},
+                   {"seat": "ospite", "outputs": ["HDMI-A-2"], "devices": ["3-2:1997:2433"], "user": "sara"}],
+         "shares": [{"device": "3-5:1058:25a2", "with": ["studio:ro"]}],
+         "audio": [{"output": "HDMI-A-1", "to": "tv"}]},
+        {"name": "Casa piena", "owner": ADMIN, "starts": "login",
+         "seats": [{"seat": "tv", "outputs": ["HDMI-A-1"], "devices": ["1-4"], "user": "giulia"},
+                   {"seat": "studio", "outputs": ["DP-2"], "devices": ["2-3:05ac:024f", "2-4:046d:c53f"], "user": None},
+                   {"seat": "bimbi", "outputs": ["DP-3"], "devices": ["2-1:046d:c534"], "user": None},
+                   {"seat": "ospite", "outputs": ["HDMI-A-2"], "devices": ["3-2:1997:2433"], "user": "sara"},
+                   {"seat": "lab", "outputs": ["DP-4"], "devices": ["4-1:1a2c:4c5e", "4-2:093a:2510"], "user": "leo"}],
+         "shares": [{"device": "3-5:1058:25a2", "with": ["studio:ro", "tv"]}],
+         "audio": [{"output": "HDMI-A-1", "to": "tv"}, {"output": "HDMI-A-2", "to": "ospite"}]},
+        {"name": "Compiti", "owner": ADMIN, "starts": "manual",
+         "seats": [{"seat": "studio", "outputs": ["DP-2"], "devices": ["2-3:05ac:024f", "2-4:046d:c53f"], "user": "marco"},
+                   {"seat": "bimbi", "outputs": ["DP-3"], "devices": ["2-1:046d:c534"], "user": None}],
+         "shares": [], "audio": []},
+    ],
+    "settings": {"transition": True, "notices": True},
+    "notices": [],
+    "login_screen": False,
+}
+# seat numbers given so far: they stay with the name
+NUMBERS = {"tv": 2, "studio": 3, "bimbi": 4, "ospite": 5, "lab": 6}
+LOCK = threading.Lock()
+WATCHERS = []
+NOTICE_ID = [100]
+ACCOUNTS = [("giulia", "Giulia", 1001), ("marco", "Marco", 1002), ("sara", "Sara", 1003), ("leo", "Leo", 1004),
+            ("anna", "Anna", 1005)]
+
+
+def fixtures():
+    """The bridge's view of logind, the screens' power, the accounts and the doctor."""
+    if not FIX:
+        return
+    os.makedirs(FIX, exist_ok=True)
+    sess = [{"session": "2", "uid": 1000, "user": ADMIN, "seat": "seat0", "class": "user", "since": NOW - 3 * 3600,
+             "locked": False}]
+    for i, s in enumerate(S["seats"]):
+        if s["user"] == "-":
+            sess.append({"session": f"g{i}", "uid": 950, "user": "hyprseat-greeter", "seat": f"seat-hyprseat-{s['seat']}",
+                         "class": "greeter", "since": NOW - 600, "locked": False})
+            continue
+        uid = next((a[2] for a in ACCOUNTS if a[0] == s["user"]), 1100)
+        x = {"session": f"s{i}", "uid": uid, "user": s["user"], "seat": f"seat-hyprseat-{s['seat']}", "class": "user",
+             "since": NOW - 3600 - 600 * i, "locked": s["seat"] == "studio"}
+        if x["locked"]:
+            x["locked_since"] = NOW - 12 * 60
+        sess.append(x)
+    dpms = {o["name"]: ("Off" if o["name"] == "HDMI-A-2" else "On") for o in S["outputs"] if o["connected"]}
+    accounts = [{"name": ADMIN, "uid": 1000, "full_name": ADMIN.capitalize(), "home": f"/home/{ADMIN}", "last_login": NOW - 3 * 3600}]
+    accounts += [{"name": n, "uid": u, "full_name": f, "home": f"/home/{n}", "last_login": NOW - 86400 * (u - 1000)}
+                 for n, f, u in ACCOUNTS]
+    doctor = {"checks": [
+        {"id": "service", "status": "ok", "detail": "hyprseatd 0.2.0, API 1"},
+        {"id": "provider", "status": "ok", "detail": "your desktop lends its screens"},
+        {"id": "policy", "status": "ok", "detail": "/etc/hyprseat/policy"},
+        {"id": "admin", "status": "ok", "detail": ADMIN},
+        {"id": "seat-users", "status": "ok", "detail": "giulia, marco, sara, leo"},
+        {"id": "greeter", "status": "ok", "detail": "hyprseat-greeter"},
+        {"id": "login-screen", "status": "warn", "detail": "SDDM: the seats start after you sign in"},
+        {"id": "pam", "status": "ok", "detail": "/etc/pam.d/hyprseat, hyprseat-login"},
+        {"id": "compositor", "status": "ok", "detail": "/opt/hyprseat/bin/Hyprland"},
+        {"id": "outputs", "status": "ok", "detail": "6 / 7"},
+        {"id": "free-input", "status": "ok", "detail": "USB Keyboard, Optical Mouse"},
+    ], "versions": {"hyprseat": "0.2.0", "hyprland": "0.57.2 +6", "aquamarine": "0.16.0 +8", "quickshell": "0.3.2"}}
+    for name, v in (("sessions", sess), ("dpms", dpms), ("accounts", accounts), ("doctor", doctor)):
+        tmp = os.path.join(FIX, name + ".json.new")
+        with open(tmp, "w") as f:
+            json.dump(v, f)
+        os.replace(tmp, os.path.join(FIX, name + ".json"))
+
+
+def changed(*kinds):
+    fixtures()
+    for w in list(WATCHERS):
+        for k in kinds:
+            try:
+                w.send(json.dumps({"event": k}).encode())
+            except OSError:
+                if w in WATCHERS:
+                    WATCHERS.remove(w)
+
+
+def current():
+    run = sorted((s["seat"], s["user"] if s["user"] != "-" else None) for s in S["seats"])
+    for u in S["setups"]:
+        if sorted(x["seat"] for x in u["seats"]) == [r[0] for r in run]:
+            return u["name"]
+    return None
+
+
+def refuse(message, **extra):
+    return {"ok": False, "error": {"kind": "refused", "message": message}, **extra}
+
+
+def is_admin():
+    return ME in S["policy"]["admins"]
+
+
+def notice(kind, user, **f):
+    NOTICE_ID[0] += 1
+    S["notices"].append({"id": NOTICE_ID[0], "kind": kind, "at": int(time.time()), "user": user, "name": "", "files": [], **f})
+    changed("notices")
+
+
+def stop(name):
+    s = next((x for x in S["seats"] if x["seat"] == name), None)
+    if not s:
+        return refuse(f"no seat {name}")
+    S["seats"].remove(s)
+    for o in S["outputs"]:
+        if o["seat"] == name:
+            o["seat"], o["enabled"] = None, False
+    for d in S["devices"]:
+        if d["seat"] == name:
+            d["seat"] = None
+    changed("seats", "outputs", "devices", "setups")
+    return {"ok": True}
+
+
+def answer(req):
+    op = req.get("op")
+    ok = {"ok": True}
+    if op == "hello":
+        return {**ok, "version": 1, "daemon": "0.2.0", "provider": True, "login_screen": S["login_screen"]}
+    if op == "status":
+        return {**ok, "seats": S["seats"]}
+    if op == "outputs":
+        return {**ok, "outputs": S["outputs"]}
+    if op == "devices":
+        return {**ok, "devices": S["devices"]}
+    if op == "media":
+        media = S["media"] if is_admin() else [
+            {**m, "doors": [d for d in m["doors"] if d["user"] == ME]} for m in S["media"]
+            if any(d["user"] == ME for d in m["doors"]) or ME in m["ejected"]]
+        return {**ok, "media": media}
+    if op == "audio":
+        if not is_admin():
+            return refuse("only admins see where audio goes")
+        if req.get("output"):
+            for a in S["audio"]:
+                if a["output"] == req["output"]:
+                    o = next(o for o in S["outputs"] if o["name"] == a["output"])
+                    a["to"], a["detached"] = (req["to"], True) if req.get("to") else (o["seat"] or "seat0", False)
+            changed("audio")
+        return {**ok, "audio": S["audio"]}
+    if op == "policy":
+        return {**ok, "policy": S["policy"]}
+    if op == "policy-edit":
+        if not is_admin():
+            return refuse("only admins can change who may do what")
+        role = {"admin": "admins", "user": "users", "lender": "lenders"}.get(req["role"])
+        if req["role"] == "greeter":
+            S["policy"]["greeter"] = req["name"] if req["add"] else None
+        elif role:
+            lst = S["policy"][role]
+            if req["add"] and req["name"] not in lst:
+                lst.append(req["name"])
+            if not req["add"]:
+                if role == "admins" and lst == [req["name"]]:
+                    return refuse("the last admin cannot be removed")
+                S["policy"][role] = [x for x in lst if x != req["name"]]
+        changed("policy")
+        return {**ok, "policy": S["policy"]}
+    if op == "login-screen":
+        S["login_screen"] = bool(req["on"])
+        changed("policy")
+        return {**ok, "login_screen": S["login_screen"]}
+    if op == "setups":
+        return {**ok, "setups": S["setups"], "current": current()}
+    if op == "settings":
+        for k in ("transition", "notices"):
+            if k in req:
+                if not is_admin():
+                    return refuse("only admins change what holds for everyone")
+                S["settings"][k] = req[k]
+                changed("settings")
+        return {**ok, "settings": S["settings"]}
+    if op == "notices":
+        return {**ok, "notices": [n for n in S["notices"] if n.get("user") == ME]}
+    if op == "show":
+        return ok
+    if op == "seat-colour":
+        for s in S["seats"]:
+            if s["seat"] == req["seat"]:
+                s["colour"] = req["colour"]
+        changed("seats")
+        return ok
+    if op == "stop":
+        s = next((x for x in S["seats"] if x["seat"] == req["seat"]), None)
+        if not s:
+            return refuse(f"no seat {req['seat']}")
+        if req.get("grace") and s["user"] != "-":
+            s["stopping"] = int(time.time()) + req["grace"]
+            notice("stopping", s["user"], seat=s["seat"], by=ME, until=s["stopping"], name=s["seat"])
+            changed("seats")
+            threading.Timer(req["grace"], lambda: (LOCK.acquire(), stop(req["seat"]), LOCK.release())).start()
+            return {**ok, "until": s["stopping"]}
+        return stop(req["seat"])
+    if op == "start":
+        if any(s["seat"] == req["seat"] for s in S["seats"]):
+            return refuse(f"seat {req['seat']} already exists")
+        n = NUMBERS.get(req["seat"]) or min(set(range(2, 17)) - set(NUMBERS.values()))
+        NUMBERS[req["seat"]] = n
+        new = seat(req["seat"], req.get("user"), req["outputs"], req["devices"], n, state="starting")
+        S["seats"].append(new)
+        for o in S["outputs"]:
+            if o["name"] in req["outputs"]:
+                o["seat"], o["enabled"] = req["seat"], True
+        for d in S["devices"]:
+            if d["id"] in req["devices"] or any(d["id"].startswith(p + ".") or d["id"].startswith(p + ":")
+                                                for p in req["devices"]):
+                d["seat"] = req["seat"]
+        changed("seats", "outputs", "devices")
+        LOCK.release()
+        time.sleep(2.5)
+        LOCK.acquire()
+        new["state"] = "running" if req.get("user") else "greeter"
+        changed("seats", "setups")
+        return ok
+    if op == "assign":
+        if not is_admin():
+            return refuse("only admins move devices")
+        for d in S["devices"]:
+            if d["id"] == req["device"]:
+                d["seat"] = req.get("seat")
+        for s in S["seats"]:
+            s["devices"] = [x for x in s["devices"] if x != req["device"]]
+            if s["seat"] == req.get("seat"):
+                s["devices"].append(req["device"])
+        changed("devices", "seats")
+        return ok
+    if op == "share":
+        for d in S["devices"]:
+            if d["id"] == req["device"]:
+                d["shared"] = req["with"]
+        changed("devices", "media")
+        return ok
+    if op == "eject":
+        m = next((m for m in S["media"] if m["device"] == req["device"]), None)
+        if not m:
+            return refuse("nothing of that device is mounted")
+        user = req.get("user") or ME
+        if req.get("user") and not is_admin():
+            return refuse("only admins eject for others")
+        opened = S["open"].get((req["device"], user))
+        if opened and not req.get("force"):
+            if req.get("wait"):
+                notice("eject-request", user, device=req["device"], name=m["label"], by=ME,
+                       files=[os.path.basename(f["path"]) for f in opened])
+                return {**ok, "waiting": True}
+            return refuse("files are open there: close them, or eject with force", open=opened,
+                          busy=[f"{f['program']} ({f['pid']})" for f in opened])
+        S["open"].pop((req["device"], user), None)
+        m["doors"] = [d for d in m["doors"] if d["user"] != user]
+        if user not in m["ejected"]:
+            m["ejected"].append(user)
+        unplug = [m["dev"]] if not m["doors"] else []
+        if unplug:
+            notice("unplug", user, device=req["device"], name=m["label"])
+        changed("media")
+        return {**ok, "unplug": unplug, "media": [m]}
+    if op == "mount":
+        m = next((m for m in S["media"] if m["device"] == req["device"]), None)
+        if not m:
+            return refuse("nothing to open again")
+        m["ejected"] = [u for u in m["ejected"] if u != ME]
+        m["doors"].append({"user": ME, "path": f"/run/media/{ME}/{m['label']}", "readonly": False})
+        changed("media")
+        return ok
+    if op == "identify":
+        exclude = set(req.get("exclude", []))
+        LOCK.release()
+        time.sleep(2)
+        LOCK.acquire()
+        pool = [d for d in S["devices"] if d["present"] and d["selectable"] and not d["hub"]
+                and "storage" not in d["kinds"] and (req.get("held") or (not d["seat"] and not d["shared"]))]
+        for d in pool:
+            if d["id"] not in exclude:
+                kind = "pointer" if "pointer" in d["kinds"] else "keyboard" if "keyboard" in d["kinds"] else d["kinds"][0]
+                return {**ok, "identified": {"device": d["id"], "name": d["name"], "kind": kind, "seat": d["seat"],
+                                              "shared": d["shared"]}}
+        return ok
+    if op == "setup-apply":
+        u = next((u for u in S["setups"] if u["name"] == req["name"]), None)
+        if not u:
+            return refuse(f"no setup {req['name']}")
+        names = {x["seat"] for x in u["seats"]}
+        for s in list(S["seats"]):
+            if s["seat"] not in names:
+                stop(s["seat"])
+        for x in u["seats"]:
+            if not any(s["seat"] == x["seat"] for s in S["seats"]):
+                answer({"op": "start", "seat": x["seat"], "user": x["user"], "outputs": x["outputs"], "devices": x["devices"]})
+        changed("setups")
+        return {**ok, "problems": []}
+    if op == "setup-save":
+        seats = [{"seat": s["seat"], "outputs": s["outputs"], "devices": s["devices"],
+                  "user": None if s["user"] == "-" else s["user"]} for s in S["seats"] if s["seat"] in req["seats"]]
+        S["setups"] = [u for u in S["setups"] if u["name"] != req["name"]]
+        S["setups"].append({"name": req["name"], "owner": ME, "starts": req["starts"], "seats": seats, "shares": [],
+                            "audio": []})
+        changed("setups")
+        return {**ok, "setups": S["setups"]}
+    if op == "setup-edit":
+        u = next((u for u in S["setups"] if u["name"] == req["name"]), None)
+        if not u:
+            return refuse(f"no setup {req['name']}")
+        if req.get("rename"):
+            u["name"] = req["rename"]
+        if req.get("starts"):
+            u["starts"] = req["starts"]
+        if "seats" in req:
+            u["seats"] = [x for x in u["seats"] if x["seat"] in req["seats"]]
+        if "shares" in req:
+            u["shares"] = [x for x in u["shares"] if x["device"] in req["shares"]]
+        if "audio" in req:
+            u["audio"] = [x for x in u["audio"] if x["output"] in req["audio"]]
+        changed("setups")
+        return {**ok, "setups": S["setups"]}
+    if op == "setup-delete":
+        S["setups"] = [u for u in S["setups"] if u["name"] != req["name"]]
+        changed("setups")
+        return {**ok, "setups": S["setups"]}
+    if op == "recover":
+        return {**ok, "recovered": []}
+    return {"ok": False, "error": {"kind": "protocol", "message": f"unknown op {op}"}}
+
+
+def serve(conn):
+    try:
+        while True:
+            data = conn.recv(1 << 20)
+            if not data:
+                return
+            req = json.loads(data)
+            if req.get("op") == "watch":
+                conn.send(json.dumps({"ok": True}).encode())
+                WATCHERS.append(conn)
+                return
+            with LOCK:
+                resp = answer(req)
+            conn.send(json.dumps(resp).encode())
+    except (OSError, ValueError):
+        return
+
+
+def main():
+    path = sys.argv[1]
+    if os.path.exists(path):
+        os.unlink(path)
+    fixtures()
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    srv.bind(path)
+    srv.listen(16)
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+
+if __name__ == "__main__":
+    main()

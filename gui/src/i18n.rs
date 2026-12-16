@@ -10,13 +10,15 @@
 //! here too (`service`): the catalogs have its messages as `msgctxt "service"`, with their `{…}`
 //! holes as in its code, and a message is translated by the first of them it matches.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 /// The catalogs: language, .po text.
 const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../po/it.po"))];
 
 struct Catalog {
+    /// Its language.
+    lang: &'static str,
     /// msgid (or msgid + "\0" + msgid_plural) → the translations (one per plural form).
     entries: HashMap<String, Vec<String>>,
     /// The service's messages and their translations, the most specific first.
@@ -234,6 +236,7 @@ fn catalog() -> Option<&'static Catalog> {
                 .find_map(|l| CATALOGS.iter().find(|(c, _)| c == l))?;
             let entries = parse(pick.1);
             Some(Catalog {
+                lang: pick.0,
                 service: service_entries(&entries),
                 entries,
             })
@@ -362,6 +365,22 @@ fn parse(text: &str) -> HashMap<String, Vec<String>> {
     out
 }
 
+/// The language the words are in (`en` without a catalog), and the catalog's words for the
+/// Quickshell interface: msgid → its translations (a plural's key is `one\0many`, its forms in
+/// order). The service's messages are left out: the bridge translates those itself.
+pub fn words() -> (&'static str, BTreeMap<String, Vec<String>>) {
+    let Some(c) = catalog() else {
+        return ("en", BTreeMap::new());
+    };
+    let words = c
+        .entries
+        .iter()
+        .filter(|(k, v)| !k.contains('\u{4}') && v.iter().any(|t| !t.is_empty()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    (c.lang, words)
+}
+
 /// Marks `s` for translation where it must stay a `&'static str`: `tr` it where it is shown.
 pub const fn n_(s: &'static str) -> &'static str {
     s
@@ -487,6 +506,7 @@ msgstr "not the service's"
         let entries = parse(po);
         assert_eq!(entries["stopping {s}: {}"], vec!["not the service's"]);
         let c = Catalog {
+            lang: "it",
             service: service_entries(&entries),
             entries,
         };
@@ -519,6 +539,7 @@ msgstr "not the service's"
     fn the_italian_catalog_translates_the_service() {
         let entries = parse(CATALOGS[0].1);
         let c = Catalog {
+            lang: "it",
             service: service_entries(&entries),
             entries,
         };

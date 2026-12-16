@@ -1,0 +1,214 @@
+pragma Singleton
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// Hyprseat's service as the interface sees it: what `hyprseat-app --bridge` last said of each kind,
+// and requests to it. Every page reads from here; nothing else talks to the bridge.
+Singleton {
+    id: root
+
+    // whether the service answers; `known` once the bridge has said either way
+    property bool up: false
+    property bool known: false
+    property var hello: ({})
+
+    // the API's answers, as the `watch` events bring them
+    property var seats: []
+    property var devices: []
+    property var outputs: []
+    property var media: []
+    property var audio: null   // null: only admins see where audio goes
+    property var policy: ({ admins: [], users: [], lenders: [], greeter: null, allow_ports: [] })
+    property var setups: []
+    property string currentSetup: ""
+    property var notices: []
+    property var settings: ({ transition: true, notices: true })
+    // logind: who is signed in where; each connector's power
+    property var sessions: []
+    property var dpms: ({})
+    // the seats stopped lately (`recent`)
+    property var recent: []
+
+    // who uses this interface, and where (HYPRSEAT_AS: only for looking at it as someone else
+    // against the stand-in service of the tests)
+    readonly property string me: Quickshell.env("HYPRSEAT_AS") || Quickshell.env("USER") || ""
+    // the seat this session sits at; "" for the computer's own desktop
+    readonly property string mySeat: {
+        const x = Quickshell.env("HYPRSEAT_SEAT") || Quickshell.env("XDG_SEAT") || "";
+        if (x.startsWith("seat-hyprseat-"))
+            return x.slice("seat-hyprseat-".length);
+        return "";
+    }
+    readonly property bool onMain: mySeat === ""
+    readonly property bool admin: (policy.admins || []).includes(me)
+
+    signal noticeArrived(var notice)
+
+    property int _next: 1
+    property var _waiting: ({})
+    property var _seenNotices: ({})
+    property bool _noticesPrimed: false
+
+    // Sends a request to the service (or one of the bridge's own) and calls `done(answer)` when it
+    // is answered: `{ok: true, ...}` or `{ok: false, error: {message, raw}}`.
+    function ask(op, args, done): void {
+        const id = root._next++;
+        const req = Object.assign({ id: id, op: op }, args || {});
+        // the service refuses fields it would not write itself: what is absent, and the flags
+        // it leaves out when off (`on` and `add` are always written)
+        for (const k of Object.keys(req))
+            if (req[k] === undefined || req[k] === null || (req[k] === false && ["force", "wait", "held"].includes(k)))
+                delete req[k];
+        if (done)
+            root._waiting[id] = done;
+        bridge.write(JSON.stringify(req) + "\n");
+    }
+
+    // The bridge again from the start: when the service seems gone and someone asks to retry.
+    function retry(): void {
+        if (bridge.running)
+            bridge.running = false;
+        else
+            bridge.running = Prefs.loaded;
+    }
+
+    // The same, the refusal shown as a snackbar unless `fail` takes it.
+    function act(op, args, ok, fail): void {
+        ask(op, args, a => {
+            if (a.ok) {
+                if (ok)
+                    ok(a);
+            } else if (fail) {
+                fail(a.error ? a.error.message : "", a);
+            } else {
+                Notify.error(a.error ? a.error.message : "");
+            }
+        });
+    }
+
+    function _event(kind, data): void {
+        switch (kind) {
+        case "service":
+            root.known = true;
+            root.up = !!(data && data.up);
+            if (root.up)
+                root.hello = data;
+            break;
+        case "seats":
+            root.seats = data ? data.seats || [] : [];
+            root.ask("recent", null, a => root.recent = a.recent || []);
+            break;
+        case "devices":
+            root.devices = data ? data.devices || [] : [];
+            break;
+        case "outputs":
+            root.outputs = data ? data.outputs || [] : [];
+            break;
+        case "media":
+            root.media = data ? data.media || [] : [];
+            break;
+        case "audio":
+            root.audio = data ? data.audio || [] : null;
+            break;
+        case "policy":
+            if (data && data.policy)
+                root.policy = data.policy;
+            break;
+        case "setups":
+            root.setups = data ? data.setups || [] : [];
+            root.currentSetup = data && data.current ? data.current : "";
+            break;
+        case "notices":
+            root._notices(data ? data.notices || [] : []);
+            break;
+        case "settings":
+            if (data && data.settings)
+                root.settings = data.settings;
+            break;
+        case "sessions":
+            root.sessions = data || [];
+            break;
+        case "dpms":
+            root.dpms = data || {};
+            break;
+        }
+    }
+
+    // new notices are shown once; those already there when we start are not news
+    function _notices(list): void {
+        root.notices = list;
+        for (const n of list) {
+            if (root._seenNotices[n.id])
+                continue;
+            root._seenNotices[n.id] = true;
+            if (root._noticesPrimed)
+                root.noticeArrived(n);
+        }
+        root._noticesPrimed = true;
+    }
+
+    function _line(text): void {
+        let m;
+        try {
+            m = JSON.parse(text);
+        } catch (e) {
+            console.warn("hyprseat: the bridge said", text);
+            return;
+        }
+        if (m.event !== undefined) {
+            root._event(m.event, m.data);
+            return;
+        }
+        const done = root._waiting[m.id];
+        delete root._waiting[m.id];
+        if (done)
+            done(m);
+    }
+
+    // the bridge: the installed app (HYPRSEAT_BRIDGE: another, e.g. a development build)
+    readonly property string bridgePath: Quickshell.env("HYPRSEAT_BRIDGE") || "/opt/hyprseat/bin/hyprseat-app"
+
+    Process {
+        id: bridge
+
+        command: Prefs.language ? [root.bridgePath, "--bridge", "--lang", Prefs.language] : [root.bridgePath, "--bridge"]
+        running: Prefs.loaded
+        stdinEnabled: true
+        stdout: SplitParser {
+            onRead: line => root._line(line)
+        }
+        stderr: SplitParser {
+            onRead: line => console.warn("hyprseat bridge:", line)
+        }
+        onRunningChanged: {
+            if (running) {
+                T.load();
+            } else {
+                // it went away (or the language changed): the answers it owed will not come
+                root.up = false;
+                root._waiting = {};
+                restart.start();
+            }
+        }
+    }
+
+    // another language: the bridge starts again in it (its messages, and the words of T)
+    Connections {
+        target: Prefs
+
+        function onLanguageChanged(): void {
+            if (bridge.running)
+                bridge.running = false;
+        }
+    }
+
+    Timer {
+        id: restart
+
+        interval: 1000
+        onTriggered: bridge.running = Prefs.loaded
+    }
+}

@@ -1,11 +1,11 @@
-//! `hyprseat-app --bridge`: what the Quickshell interface (`ui/`) talks to, as JSON lines on stdin
+//! `hyprseat-app --bridge`: what the Quickshell interface (`quickshell/hyprseat`) talks to, as JSON lines on stdin
 //! and stdout. Nothing here is privileged: it is the caller's way to hyprseatd and to what of their
 //! own session QML does not read by itself.
 //!
 //! In, one request per line: an op of the API without `v` (`{"id": 3, "op": "start", "seat": "tv",
-//! ...}`), or one of the bridge's own (`doctor`, `sessions`, `accounts`, `recent`, `forget`, `lend`,
-//! `reclaim`, `lock`, `sign-out`). Each is answered, in the order they finish, by a line with its
-//! `id`: the API's answer (`{"id": 3, "ok": true, ...}`), its refusal's message in the user's
+//! ...}`), or one of the bridge's own (`strings`, `doctor`, `sessions`, `accounts`, `recent`,
+//! `forget`, `lend`, `reclaim`, `lock`, `sign-out`). Each is answered, in the order they finish,
+//! by a line with its `id`: the API's answer (`{"id": 3, "ok": true, ...}`), its refusal's message in the user's
 //! language (`error.message`; as the service said it in `error.raw`).
 //!
 //! Out, besides the answers, `{"event": <kind>, "data": <answer>}` whenever it changes: each kind of
@@ -138,6 +138,9 @@ fn send_event(out: &Out, kind: &str, last_seats: &Mutex<Option<Vec<api::SeatStat
     out.line(&json!({"event": kind, "data": data}));
 }
 
+/// The seats this bridge asked the service to stop: when they go, the list says who stopped them.
+static STOPPED_HERE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Seats gone since the last look are remembered (`recent`); seats running are not.
 fn seats_changed(last: &mut Option<Vec<api::SeatStatus>>, now: &[api::SeatStatus]) {
     if let Some(before) = last.as_ref() {
@@ -145,7 +148,10 @@ fn seats_changed(last: &mut Option<Vec<api::SeatStatus>>, now: &[api::SeatStatus
             .iter()
             .filter(|s| !now.iter().any(|n| n.seat == s.seat))
         {
-            recent::remember(s);
+            let mut here = STOPPED_HERE.lock().unwrap();
+            let by_me = here.contains(&s.seat);
+            here.retain(|x| *x != s.seat);
+            recent::remember(s, by_me);
         }
     }
     for s in now {
@@ -202,6 +208,14 @@ fn watch(out: Out) {
     }
 }
 
+/// For looking at the interface without this computer's sessions, screens or accounts
+/// (tests/ui/shot.sh): `$HYPRSEAT_FIXTURES/<name>.json` stands for what `name` would read.
+fn fixture(name: &str) -> Option<Value> {
+    let dir = std::env::var_os("HYPRSEAT_FIXTURES")?;
+    let text = std::fs::read_to_string(PathBuf::from(dir).join(format!("{name}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 /// `busctl --json=short` with these arguments: its `data`.
 fn busctl(args: &[&str]) -> Option<Value> {
     let o = Command::new("busctl")
@@ -218,6 +232,9 @@ fn busctl(args: &[&str]) -> Option<Value> {
 
 /// logind's sessions on a seat: user, seat, class, since when (seconds since the epoch), locked.
 fn sessions() -> Value {
+    if let Some(f) = fixture("sessions") {
+        return f;
+    }
     let Some(list) = busctl(&[
         "call",
         "org.freedesktop.login1",
@@ -263,6 +280,9 @@ fn sessions() -> Value {
 
 /// Each connector's power: `{"HDMI-A-1": "On"}`.
 fn dpms() -> Value {
+    if let Some(f) = fixture("dpms") {
+        return f;
+    }
     let mut out = BTreeMap::new();
     for e in std::fs::read_dir("/sys/class/drm")
         .into_iter()
@@ -300,6 +320,9 @@ fn poll(out: Out) {
 /// The people who could sit at a seat: local accounts (uid 1000 and up, a login shell), with
 /// their full name and when they last signed in (lastlog2), seconds since the epoch.
 fn accounts() -> Value {
+    if let Some(f) = fixture("accounts") {
+        return f;
+    }
     let shells: Vec<String> = std::fs::read_to_string("/etc/shells")
         .unwrap_or_default()
         .lines()
@@ -398,6 +421,9 @@ fn parse_lastlog(
 
 /// `hyprseat doctor --json`, next to us or on the PATH.
 fn doctor() -> Result<Value, String> {
+    if let Some(f) = fixture("doctor") {
+        return Ok(f);
+    }
     let next = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("hyprseat")))
@@ -424,10 +450,17 @@ fn handle(req: Value) -> Value {
     };
     let done = |r: Result<(), String>| r.map(|()| ok(json!({})));
     let r = match op.as_str() {
+        "strings" => {
+            let (lang, words) = i18n::words();
+            let languages: Vec<_> = i18n::LANGUAGES.iter().map(|(c, n)| json!([c, n])).collect();
+            Ok(ok(
+                json!({ "lang": lang, "system": i18n::system(), "languages": languages, "words": words }),
+            ))
+        }
         "doctor" => doctor().map(|d| ok(json!({ "doctor": d }))),
         "sessions" => Ok(ok(json!({ "sessions": sessions() }))),
         "accounts" => Ok(ok(json!({ "accounts": accounts() }))),
-        "recent" => Ok(ok(json!({ "recent": recent::all() }))),
+        "recent" => Ok(ok(json!({ "recent": recent::stopped() }))),
         "forget" => arg("seat").map(|s| {
             recent::forget(&s);
             ok(json!({}))
@@ -446,8 +479,16 @@ fn handle(req: Value) -> Value {
             match serde_json::from_value::<Request>(fields) {
                 Err(e) => Err(format!("{op}: {e}")),
                 // starting a seat waits for its compositor: up to two minutes
-                Ok(r) => ask(r.op, Duration::from_secs(150))
-                    .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+                Ok(r) => {
+                    if let Op::Stop { seat, .. } = &r.op {
+                        let mut here = STOPPED_HERE.lock().unwrap();
+                        if !here.contains(seat) {
+                            here.push(seat.clone());
+                        }
+                    }
+                    ask(r.op, Duration::from_secs(150))
+                        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                }
             }
         }
     };
@@ -465,6 +506,7 @@ pub fn run() -> std::process::ExitCode {
         let out = out.clone();
         std::thread::spawn(move || poll(out));
     }
+    let mut pending = Vec::new();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -473,11 +515,14 @@ pub fn run() -> std::process::ExitCode {
         let out = out.clone();
         match serde_json::from_str::<Value>(&line) {
             // each on its own: a seat starting does not hold up the rest
-            Ok(req) => {
-                std::thread::spawn(move || out.line(&handle(req)));
-            }
+            Ok(req) => pending.push(std::thread::spawn(move || out.line(&handle(req)))),
             Err(e) => out.line(&answer(&Value::Null, Err(format!("not JSON: {e}")))),
         }
+        pending.retain(|t| !t.is_finished());
+    }
+    // what was asked is still answered
+    for t in pending {
+        let _ = t.join();
     }
     std::process::ExitCode::SUCCESS
 }

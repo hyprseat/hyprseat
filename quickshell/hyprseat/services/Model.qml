@@ -1,0 +1,320 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// What the pages show, worked out from the service's answers: each seat's state as people see it,
+// readable names for screens and devices, who holds what.
+Singleton {
+    id: root
+
+    // ---- seats ----
+    // Each running seat, with: view (on, locked, login, off, starting, waiting, stopping), its
+    // session (logind: since, locked), and when it was locked as far as we saw.
+    readonly property var seats: Service.seats.map(s => root.enrich(s)).sort((a, b) => a.number - b.number)
+    property var _lockedSince: ({})
+
+    function enrich(s): var {
+        const id = "seat-hyprseat-" + s.seat;
+        const sess = Service.sessions.find(x => x.seat === id && x["class"] === "user") || null;
+        const user = s.user && s.user !== "-" ? s.user : "";
+        const offs = s.outputs.length > 0 && s.outputs.every(o => (Service.dpms[o] || "On") === "Off");
+        let view = "on";
+        if (s.stopping)
+            view = "stopping";
+        else if (s.state === "starting")
+            view = "starting";
+        else if (s.state === "waiting")
+            view = "waiting";
+        else if (s.state === "greeter" || !user)
+            view = "login";
+        else if (sess && sess.locked)
+            view = "locked";
+        else if (offs)
+            view = "off";
+        return Object.assign({}, s, {
+            user: user,
+            view: view,
+            session: sess,
+            since: sess ? sess.since : 0,
+            lockedSince: sess && sess.locked ? (sess.locked_since || root._lockedSince[sess.session] || 0) : 0
+        });
+    }
+
+    // when a session was seen to lock: "locked for 12 minutes". One already locked when we
+    // started has no such time (we do not know it).
+    property var _wasLocked: null
+    Connections {
+        target: Service
+
+        function onSessionsChanged(): void {
+            const now = Math.floor(Date.now() / 1000);
+            const before = root._wasLocked;
+            const was = {}, since = {};
+            for (const x of Service.sessions) {
+                was[x.session] = x.locked;
+                if (x.locked && (root._lockedSince[x.session] || (before && before[x.session] === false)))
+                    since[x.session] = root._lockedSince[x.session] || now;
+            }
+            root._wasLocked = was;
+            root._lockedSince = since;
+        }
+    }
+
+    function seat(name: string): var {
+        return root.seats.find(s => s.seat === name) || null;
+    }
+
+    // the state as a tag: label, icon, colour kind
+    function stateTag(view: string, s: var): var {
+        switch (view) {
+        case "on":
+            return { label: T.tr("Active"), icon: "check_circle", kind: "ok" };
+        case "locked":
+            return { label: T.tr("Locked"), icon: "lock", kind: "" };
+        case "login":
+            return { label: T.tr("Login screen"), icon: "login", kind: "p" };
+        case "off":
+            return { label: T.tr("Screen off"), icon: "tv_off", kind: "warn" };
+        case "starting":
+            return { label: T.tr("Starting"), icon: "progress_activity", kind: "p", spin: true };
+        case "waiting":
+            return { label: T.tr("Waiting for its screen"), icon: "hourglass_empty", kind: "warn" };
+        case "stopping":
+            return { label: s && s.stopping ? T.f("Stops at {time}", { time: root.clock(s.stopping) }) : T.tr("Stopping"), icon: "timer", kind: "warn" };
+        }
+        return { label: T.tr("Stopped"), icon: "stop_circle", kind: "" };
+    }
+
+    // ---- screens ----
+    // the computer's own screens and the free ones are those without a seat
+    function output(name: string): var {
+        return Service.outputs.find(o => o.name === name) || null;
+    }
+
+    function outputsOf(seat: string): var {
+        return Service.outputs.filter(o => o.seat === seat);
+    }
+
+    // laptop, projector, tv or monitor: the connector, then the size its EDID gives
+    function outputKind(o: var): string {
+        if (!o)
+            return "monitor";
+        if (/^(eDP|LVDS|DSI)/.test(o.name))
+            return "laptop";
+        if (o.size_mm && o.size_mm[0] === 0 && o.size_mm[1] === 0)
+            return "projector";
+        if (o.size_mm && Math.hypot(o.size_mm[0], o.size_mm[1]) > 800)
+            return "tv";
+        return "monitor";
+    }
+
+    function outputIcon(o: var): string {
+        return { laptop: "laptop", projector: "connected_tv", tv: "tv", monitor: "desktop_windows" }[outputKind(o)];
+    }
+
+    // the maker's short name: SAM → Samsung, GSM → LG. The PNP id first from the names people
+    // know the brands by (pnp.ids has the company's legal name, often not the brand's), then
+    // pnp.ids shortened.
+    readonly property var brands: ({
+            ACI: "ASUS",
+            ACR: "Acer",
+            AOC: "AOC",
+            APP: "Apple",
+            AUS: "ASUS",
+            BNQ: "BenQ",
+            CMN: "Chimei",
+            DEL: "Dell",
+            ENC: "EIZO",
+            EPI: "Envision",
+            GBT: "Gigabyte",
+            GSM: "LG",
+            HKC: "HKC",
+            HPN: "HP",
+            HWP: "HP",
+            IVM: "iiyama",
+            LEN: "Lenovo",
+            MEI: "Panasonic",
+            MSI: "MSI",
+            NEC: "NEC",
+            PHL: "Philips",
+            SAM: "Samsung",
+            SEC: "Epson",
+            SHP: "Sharp",
+            SNY: "Sony",
+            TCL: "TCL",
+            TSB: "Toshiba",
+            VSC: "ViewSonic",
+            XMI: "Xiaomi"
+        })
+
+    function maker(code: string): string {
+        if (root.brands[code])
+            return root.brands[code];
+        const full = root._pnp[code];
+        if (!full)
+            return code;
+        return full.replace(/[,.]?\s+(Inc\.?|Corporation|Corp\.?|Co\.?|Ltd\.?|Limited|GmbH|Electric Company|Electronics|Display Corp\.?|Technologies|International)\b.*$/i, "").split(" ")[0];
+    }
+
+    // a screen as people call it: "Samsung TV", "Dell U2723QE", "Laptop screen"
+    function outputName(o: var): string {
+        if (!o)
+            return "";
+        const kind = outputKind(o);
+        if (kind === "laptop")
+            return T.tr("Laptop screen");
+        const m = o.maker ? maker(o.maker) : "";
+        if (kind === "tv" && m)
+            return T.f("{maker} TV", { maker: m });
+        if (kind === "projector" && m)
+            return T.f("{maker} projector", { maker: m });
+        if (m && o.model)
+            return o.model.toLowerCase().startsWith(m.toLowerCase()) ? o.model : m + " " + o.model;
+        return o.model || m || o.name;
+    }
+
+    function outputNameOf(name: string): string {
+        return outputName(output(name)) || name;
+    }
+
+    // "3840×2160"
+    function resolution(o: var): string {
+        return o && o.mode ? o.mode.split("@")[0].replace("x", "×") : "";
+    }
+
+    property var _pnp: ({})
+    FileView {
+        path: "/usr/share/hwdata/pnp.ids"
+        printErrors: false
+        onLoaded: {
+            const out = {};
+            for (const l of text().split("\n")) {
+                const t = l.indexOf("\t");
+                if (t === 3)
+                    out[l.slice(0, 3)] = l.slice(4).trim();
+            }
+            root._pnp = out;
+        }
+    }
+
+    // ---- devices ----
+    function device(id: string): var {
+        return Service.devices.find(d => d.id === id) || null;
+    }
+
+    // what to show it as: its first kind (the one the service puts first)
+    function kind(d: var): string {
+        const k = d && d.kinds && d.kinds.length ? d.kinds[0] : "other";
+        return k === "port" && d.kinds.length > 1 ? d.kinds[1] : k;
+    }
+
+    function deviceIcon(d: var): string {
+        if (d && d.hub)
+            return "hub";
+        return {
+            keyboard: "keyboard",
+            pointer: "mouse",
+            touchpad: "touchpad_mouse",
+            controller: "stadia_controller",
+            audio: "headset_mic",
+            webcam: "videocam",
+            hub: "hub",
+            storage: "usb",
+            port: "settings_input_hdmi"
+        }[kind(d)] || "usb";
+    }
+
+    // the name without the maker's words when they only make it longer: "Logitech K380" → "K380"
+    function shortName(d: var): string {
+        if (!d)
+            return "";
+        const n = d.name || (d.kinds && d.kinds[0] === "port" ? T.f("Port {port}", { port: d.id }) : d.id);
+        return n.replace(/^(Logitech|Razer|Microsoft|Corsair|SteelSeries|HyperX)\s+/i, "");
+    }
+
+    // the port it is on: "USB 3-1"; internal ones say so
+    function port(d: var): string {
+        if (!d)
+            return "";
+        if (d.removable === "fixed")
+            return T.tr("internal");
+        return "USB " + d.id.split(":")[0];
+    }
+
+    // the devices a seat holds (its claims, present or not), hubs before what hangs from them
+    function devicesOf(seat: string): var {
+        return Service.devices.filter(d => d.seat === seat);
+    }
+
+    // what is shared with a seat: devices and drives; `ro` when read-only
+    function sharedWith(seat: string): var {
+        const out = [];
+        for (const d of Service.devices)
+            for (const w of d.shared || [])
+                if (w === seat || w === seat + ":ro")
+                    out.push({ device: d, ro: w.endsWith(":ro") });
+        return out;
+    }
+
+    // ---- people ----
+    function role(user: string): string {
+        const p = Service.policy;
+        if ((p.admins || []).includes(user))
+            return "admin";
+        if ((p.users || []).includes(user))
+            return "user";
+        return "";
+    }
+
+    // the seat someone sits at now, if any
+    function seatOfUser(user: string): var {
+        return root.seats.find(s => s.user === user) || null;
+    }
+
+    // ---- time ----
+    function clock(t: int): string {
+        return Qt.formatTime(new Date(t * 1000), "hh:mm");
+    }
+
+    // "3 min ago", "2 h ago": for the seats stopped lately
+    function ago(t: int): string {
+        const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+        if (m < 1)
+            return T.tr("just now");
+        if (m < 60)
+            return T.n("{n} minute ago", "{n} minutes ago", m);
+        const h = Math.round(m / 60);
+        if (h < 24)
+            return T.n("{n} hour ago", "{n} hours ago", h);
+        return Qt.formatDate(new Date(t * 1000), "d MMM");
+    }
+
+    // how long since: "12 minutes", "1 hour and 12 minutes"
+    function duration(t: int): string {
+        const m = minutesSince(t);
+        if (m < 60)
+            return T.n("{n} minute", "{n} minutes", Math.max(1, m));
+        const h = Math.floor(m / 60), r = m % 60;
+        const hours = T.n("{n} hour", "{n} hours", h);
+        return r ? T.f("{hours} and {minutes}", { hours: hours, minutes: T.n("{n} minute", "{n} minutes", r) }) : hours;
+    }
+
+    function minutesSince(t: int): int {
+        return Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    }
+
+    // a size: 32 GB
+    function bytes(n: real): string {
+        if (!n)
+            return "0 B";
+        const u = ["B", "kB", "MB", "GB", "TB"];
+        let i = 0;
+        while (n >= 1000 && i < u.length - 1) {
+            n /= 1000;
+            i++;
+        }
+        return (n >= 100 || i === 0 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString(Qt.locale(T.lang)) + " " + u[i];
+    }
+}

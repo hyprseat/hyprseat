@@ -247,7 +247,7 @@ fn stop_then(c: &C, st: &api::SeatStatus, close: Option<adw::Dialog>) {
                     grace: None,
                 },
                 move |c, _| {
-                    crate::recent::remember(&st);
+                    crate::recent::remember(&st, true);
                     ui::stopped(c, &seat, st.outputs.clone())
                 },
             );
