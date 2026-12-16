@@ -476,6 +476,8 @@ def serve(conn):
 #   HYPRSEAT_SHOT_SEATS=<n>      n seats: 0, none (the empty page); more than four, the rest on screens
 #                                of their own (up to 16)
 #   HYPRSEAT_SHOT_STATE=<seat>:<state>,...   those seats in that state (starting, waiting, ...)
+#   HYPRSEAT_SHOT_NOTICES=<kind>,...   those notices to whoever looks, after 5 s
+#                                (HYPRSEAT_SHOT_NOTICES_AFTER), as the service sends them
 NAMES = ["cucina", "sala", "ufficio", "ospiti", "lab", "garage", "soffitta", "veranda", "taverna",
          "mansarda", "studio2", "camera"]
 
@@ -503,12 +505,39 @@ def household():
                 x["state"] = state
 
 
+def notices_later():
+    """HYPRSEAT_SHOT_NOTICES=unplug,eject-request,...: those notices to whoever looks, a few seconds
+    after the start (the ones already there at the start are not news)."""
+    kinds = [k for k in os.environ.get("HYPRSEAT_SHOT_NOTICES", "").split(",") if k]
+    if not kinds:
+        return
+    seat = next((x["seat"] for x in S["seats"] if x.get("user") == ME), "tv")
+    each = {
+        "unplug": dict(device="1-4.4:0781:5581", name="SANDISK"),
+        "eject-request": dict(device="1-4.4:0781:5581", name="SANDISK", by="nico",
+                              files=["/run/media/giulia/SANDISK/tesi.odt", "/run/media/giulia/SANDISK/foto-23.jpg"]),
+        "stopping": dict(seat=seat, by="nico", until=int(time.time()) + 60, name=seat),
+        "device-added": dict(device="1-4.3:054c:0ce6", name="DualSense"),
+        "device-removed": dict(device="1-2:045e:0b12", name="Controller Xbox"),
+        "shared": dict(device="3-5:1058:25a2", name="WD", readonly=True),
+    }
+
+    def later():
+        time.sleep(float(os.environ.get("HYPRSEAT_SHOT_NOTICES_AFTER", "5")))
+        for k in kinds:
+            notice(k, ME, **each.get(k, {}))
+            time.sleep(0.4)
+
+    threading.Thread(target=later, daemon=True).start()
+
+
 def main():
     path = sys.argv[1]
     if os.path.exists(path):
         os.unlink(path)
     household()
     fixtures()
+    notices_later()
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     srv.bind(path)
     srv.listen(16)

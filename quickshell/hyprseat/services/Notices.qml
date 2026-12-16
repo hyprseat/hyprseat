@@ -19,6 +19,21 @@ Singleton {
         const d = n.device ? Model.device(n.device) : null;
         return d ? Model.name(d) : n.name || n.device || "";
     }
+    // the desktop's icon for the device's kind
+    function deviceIcon(n: var): string {
+        const d = n.device ? Model.device(n.device) : null;
+        if (d && Model.deviceIcon(d) === "mic")
+            return "audio-input-microphone";
+        return {
+            pointer: "input-mouse",
+            touchpad: "input-touchpad",
+            controller: "input-gaming",
+            audio: "audio-headphones",
+            webcam: "camera-web",
+            storage: "drive-removable-media",
+            hub: "drive-multidisk"
+        }[Model.kind(d)] || "input-keyboard";
+    }
     function left(until: int): string {
         const s = Math.max(0, until - Math.floor(Date.now() / 1000));
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -35,9 +50,9 @@ Singleton {
         case "stopping":
             return { icon: "alarm-symbolic", title: T.f("{seat} stops in {time}", { seat: n.seat || "", time: root.left(n.until || 0) }), body: T.f("{admin} stopped the seat. Save what you are doing.", { admin: n.by || "" }), urgency: "critical", action: ["sign-out", T.tr("Sign out now")], expire: Math.max(5, (n.until || 0) - Math.floor(Date.now() / 1000)) * 1000 };
         case "device-added":
-            return { icon: "input-keyboard", title: T.f("{device} is now at this seat", { device: name }), body: "" };
+            return { icon: root.deviceIcon(n), title: T.f("{device} is now at this seat", { device: name }), body: "" };
         case "device-removed":
-            return { icon: "input-keyboard", title: T.f("{device} has left this seat", { device: name }), body: "" };
+            return { icon: root.deviceIcon(n), title: T.f("{device} has left this seat", { device: name }), body: "" };
         case "shared":
             return { icon: "folder-remote", title: T.f("{device} is shared with you", { device: name }), body: n.readonly ? T.tr("Read only") : T.tr("Read and write") };
         }

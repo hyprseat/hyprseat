@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import qs.services
@@ -37,7 +39,7 @@ Variants {
             id: veil
 
             anchors.fill: parent
-            color: Qt.rgba(0, 0, 0, 0.35)
+            color: Qt.rgba(0, 0, 0, 0.28)
             opacity: 0
             Component.onCompleted: opacity = 1
 
@@ -48,14 +50,25 @@ Variants {
             }
         }
 
+        // its shadow, under the card
+        RectangularShadow {
+            anchors.fill: box
+            offset.y: Theme.px(30)
+            blur: Theme.px(80)
+            radius: box.radius
+            color: Qt.rgba(0, 0, 0, 0.5)
+            opacity: box.opacity
+            scale: box.scale
+        }
+
         Rectangle {
             id: box
 
             anchors.centerIn: parent
-            width: Math.max(Theme.px(220), col.implicitWidth + Theme.px(64))
-            height: col.implicitHeight + Theme.px(56)
-            radius: Theme.px(28)
-            color: Theme.c1
+            width: Math.max(Theme.px(260), col.implicitWidth + Theme.px(144))
+            height: col.implicitHeight + Theme.px(96)
+            radius: Theme.px(40)
+            color: Theme.alpha(Theme.c1, 0.88)
             border.width: Theme.px(2)
             border.color: Theme.seat(1)
             scale: Theme.still ? 1 : 0.9
@@ -82,20 +95,62 @@ Variants {
                 id: col
 
                 anchors.centerIn: parent
-                spacing: Theme.px(10)
+                spacing: Theme.px(22)
 
-                Rectangle {
+                // the number in a ring that empties in the five seconds it stays
+                Item {
+                    id: ring
+
+                    property real rest: 1
+
                     Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: Theme.px(52)
-                    implicitHeight: Theme.px(52)
-                    radius: width / 2
-                    color: Theme.c2
-                    border.width: Theme.px(2)
-                    border.color: Theme.alpha(Theme.seat(1), 0.4)
+                    implicitWidth: Theme.px(112)
+                    implicitHeight: Theme.px(112)
+
+                    Shape {
+                        anchors.fill: parent
+                        preferredRendererType: Shape.CurveRenderer
+
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: Theme.c3
+                            strokeWidth: Theme.px(5)
+
+                            PathAngleArc {
+                                centerX: ring.width / 2
+                                centerY: ring.height / 2
+                                radiusX: ring.width / 2 - Theme.px(8)
+                                radiusY: radiusX
+                                startAngle: 0
+                                sweepAngle: 360
+                            }
+                        }
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: Theme.seat(1)
+                            strokeWidth: Theme.px(5)
+                            capStyle: ShapePath.RoundCap
+
+                            PathAngleArc {
+                                centerX: ring.width / 2
+                                centerY: ring.height / 2
+                                radiusX: ring.width / 2 - Theme.px(8)
+                                radiusY: radiusX
+                                startAngle: -90
+                                sweepAngle: 360 * ring.rest
+                            }
+                        }
+                    }
+                    NumberAnimation on rest {
+                        from: 1
+                        to: 0
+                        duration: Math.max(0, 5000 - (Date.now() - Overlay.at))
+                        running: !Theme.still
+                    }
 
                     Txt {
                         anchors.centerIn: parent
-                        size: 26
+                        size: 52
                         font.weight: Font.DemiBold
                         color: Theme.seat(1)
                         text: "1"
@@ -103,14 +158,16 @@ Variants {
                 }
                 Txt {
                     Layout.alignment: Qt.AlignHCenter
-                    size: 34
+                    size: 64
                     font.weight: Font.DemiBold
+                    font.letterSpacing: -0.03 * size
                     text: T.tr("Main")
                 }
                 Txt {
                     Layout.alignment: Qt.AlignHCenter
                     style: "sub"
-                    text: (win.o ? Model.outputName(win.o) + " · " : "") + win.modelData.name
+                    size: 20
+                    text: (win.o ? Model.outputName(win.o) + " • " : "") + win.modelData.name
                 }
             }
         }

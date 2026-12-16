@@ -17,7 +17,7 @@ Dialog {
     readonly property var m: Service.media.find(x => x.device === a.device) || null
     readonly property string who: a.user || Service.me
     readonly property var whose: Model.seatOfUser(who)
-    readonly property string what: d ? Model.name(d) : (m ? m.label : a.device)
+    readonly property string what: d ? Model.name(d) : (m ? m.label : a.device || "")
     property string phase: "trying"   // trying, open, asked
     property var files: []
 

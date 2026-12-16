@@ -70,6 +70,8 @@ Item {
             return d || "";
         }
         onLoaded: {
+            // the keys go to the dialog, not to the page behind it
+            loader.forceActiveFocus();
             item.scale = Theme.still ? 1 : 0.92;
             item.opacity = 0;
             pop.restart();

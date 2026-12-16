@@ -161,6 +161,9 @@ const BG: Rgb = (0.051, 0.055, 0.071);
 const ON: Rgb = (0.905, 0.89, 0.945);
 const ONV: Rgb = (0.72, 0.705, 0.765);
 const LILAC: Rgb = (0.47, 0.36, 0.78);
+/// The interface's surfaces (its own palette's c1 and c3): the card's, the ring's track.
+const C1: Rgb = (0.078, 0.094, 0.129);
+const C3: Rgb = (0.129, 0.153, 0.204);
 
 fn look(a: &Args, output: &str) -> Look {
     let colour = a.colour.unwrap_or(PRIMARY);
@@ -211,6 +214,8 @@ struct Overlay {
     pool: SlotPool,
     panels: Vec<Panel>,
     started: Instant,
+    /// How long it stays: the card's ring empties in it.
+    seconds: f64,
     closed: bool,
 }
 
@@ -249,6 +254,7 @@ fn run(args: Args) -> Result<(), String> {
         pool,
         panels: Vec::new(),
         started: Instant::now(),
+        seconds: args.seconds as f64,
         closed: false,
     };
     // the outputs' names and sizes
@@ -348,7 +354,7 @@ fn run(args: Args) -> Result<(), String> {
 /// The card's size on an output of `w`×`h` logical pixels.
 fn card_size(w: u32, h: u32) -> (u32, u32) {
     let cw = (w as f64 * 0.26).min(h as f64 * 0.45).clamp(200.0, 640.0);
-    (cw as u32, (cw * 1.03) as u32)
+    (cw as u32, (cw * 0.92) as u32)
 }
 
 /// The compositor's IPC socket, when it is a Hyprland.
@@ -401,7 +407,8 @@ impl Overlay {
             }
             with_dots(p.base.as_ref().unwrap(), &p.look, p.dot)?
         } else {
-            paint_card(&p.look, w, h)?
+            let rest = 1.0 - self.started.elapsed().as_secs_f64() / self.seconds;
+            paint_card(&p.look, w, h, rest.clamp(0.0, 1.0))?
         };
         let pixels = pixels(img, w, h)?;
         let (buffer, canvas) = self
@@ -412,7 +419,8 @@ impl Overlay {
         let p = &self.panels[i];
         let surface = p.layer.wl_surface();
         surface.damage_buffer(0, 0, w, h);
-        if p.look.dots {
+        // the dots step on, the card's ring empties
+        if p.look.dots || !p.look.splash {
             surface.frame(qh, surface.clone());
         }
         buffer.attach_to(surface).map_err(|e| e.to_string())?;
@@ -455,6 +463,42 @@ fn glow(cr: &cairo::Context, x: f64, y: f64, r: f64, c: Rgb, a: f64) -> Result<(
     cr.set_source(&g).map_err(err)?;
     cr.arc(x, y, r, 0.0, std::f64::consts::TAU);
     cr.fill().map_err(err)
+}
+
+/// A rounded square of `c`, `side` wide, centred at (x, y) and blurred as CSS blurs (`blur` the
+/// spread): layers whose sizes follow the bell curve, so its light fades softly; `a` inside.
+#[allow(clippy::too_many_arguments)]
+fn halo(
+    cr: &cairo::Context,
+    x: f64,
+    y: f64,
+    side: f64,
+    r: f64,
+    blur: f64,
+    c: Rgb,
+    a: f64,
+) -> Result<(), String> {
+    const LAYERS: i32 = 32;
+    let each = 1.0 - (1.0 - a).powf(1.0 / LAYERS as f64);
+    for k in 0..LAYERS {
+        // the layer's edge at the quantile of the bell curve (its logistic likeness)
+        let p = (LAYERS - k) as f64 / (LAYERS + 1) as f64;
+        let half = side / 2.0 + blur * (p / (1.0 - p)).ln() / 1.702;
+        if half <= 0.0 {
+            continue;
+        }
+        rounded(
+            cr,
+            x - half,
+            y - half,
+            half * 2.0,
+            half * 2.0,
+            (r + half - side / 2.0).clamp(2.0, half),
+        );
+        rgb(cr, c, each);
+        cr.fill().map_err(err)?;
+    }
+    Ok(())
 }
 
 const FONT: &str = "Rubik, Inter, Noto Sans, Sans";
@@ -569,7 +613,16 @@ fn paint_splash(l: &Look, w: i32, h: i32) -> Result<cairo::ImageSurface, String>
     // the number, in a tile of the seat's colour
     if let Some(n) = l.number {
         let side = 130.0 * u;
-        glow(&cr, cx, top + side / 2.0, 120.0 * u, l.colour, 0.3)?;
+        halo(
+            &cr,
+            cx,
+            top + side / 2.0,
+            168.0 * u,
+            56.0 * u,
+            30.0 * u,
+            l.colour,
+            0.65,
+        )?;
         rounded(&cr, cx - side / 2.0, top, side, side, 36.0 * u);
         rgb(&cr, mix(l.colour, BG, 0.2), 1.0);
         cr.fill_preserve().map_err(err)?;
@@ -650,57 +703,77 @@ fn with_dots(
 }
 
 /// The card, `w`×`h` pixels.
-fn paint_card(l: &Look, w: i32, h: i32) -> Result<cairo::ImageSurface, String> {
+fn paint_card(l: &Look, w: i32, h: i32, rest: f64) -> Result<cairo::ImageSurface, String> {
     let img = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).map_err(err)?;
     let cr = cairo::Context::new(&img).map_err(err)?;
     let (wf, hf) = (w as f64, h as f64);
-    let b = (wf / 110.0).max(1.0);
-    rounded(&cr, b / 2.0, b / 2.0, wf - b, hf - b, wf * 0.13);
-    rgb(&cr, mix(BG, (0.1, 0.1, 0.12), 0.4), 0.94);
+    // the card's unit: its height is 344 of them (48 in, the ring 112, the name 64, the screen's
+    // line 28, gaps of 22)
+    let s = hf / 344.0;
+    let b = 2.0 * s;
+    rounded(&cr, b / 2.0, b / 2.0, wf - b, hf - b, 40.0 * s);
+    rgb(&cr, C1, 0.88);
     cr.fill_preserve().map_err(err)?;
     cr.set_line_width(b);
-    rgb(&cr, l.colour, if l.number.is_some() { 0.9 } else { 0.3 });
+    rgb(&cr, l.colour, if l.number.is_some() { 1.0 } else { 0.3 });
     cr.stroke().map_err(err)?;
     let cx = wf / 2.0;
-    if let Some(n) = l.number {
-        let r = wf * 0.15;
-        let y = hf * 0.3;
-        cr.arc(cx, y, r, 0.0, std::f64::consts::TAU);
-        rgb(&cr, (0.11, 0.115, 0.14), 1.0);
-        cr.fill_preserve().map_err(err)?;
-        cr.set_line_width(b * 0.8);
-        rgb(&cr, ON, 0.1);
-        cr.stroke().map_err(err)?;
-        rgb(&cr, l.colour, 1.0);
-        text(&cr, &n.to_string(), "Bold", r * 1.05, r * 1.6, cx, y, 0.5);
+    let Some(n) = l.number else {
         rgb(&cr, ON, 1.0);
         text(
             &cr,
             &l.title,
-            "Bold",
-            wf * 0.18,
-            wf * 0.86,
-            cx,
-            hf * 0.64,
-            0.5,
-        );
-        rgb(&cr, ONV, 1.0);
-        text(&cr, &l.detail, "", wf * 0.064, wf * 0.86, cx, hf * 0.8, 0.5);
-    } else {
-        rgb(&cr, ON, 1.0);
-        text(
-            &cr,
-            &l.title,
-            "Bold",
-            hf * 0.22,
+            "SemiBold",
+            64.0 * s,
             wf * 0.86,
             cx,
             hf * 0.45,
             0.5,
         );
         rgb(&cr, ONV, 1.0);
-        text(&cr, &l.detail, "", hf * 0.07, wf * 0.86, cx, hf * 0.7, 0.5);
+        text(&cr, &l.detail, "", 20.0 * s, wf * 0.86, cx, hf * 0.68, 0.5);
+        drop(cr);
+        return Ok(img);
+    };
+    // the number in a ring that empties in the time the card stays
+    let (ry, r) = (104.0 * s, 48.0 * s);
+    cr.set_line_width(5.0 * s);
+    cr.new_sub_path();
+    cr.arc(cx, ry, r, 0.0, std::f64::consts::TAU);
+    rgb(&cr, C3, 1.0);
+    cr.stroke().map_err(err)?;
+    if rest > 0.0 {
+        let top = -std::f64::consts::FRAC_PI_2;
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.new_sub_path();
+        cr.arc(cx, ry, r, top, top + std::f64::consts::TAU * rest);
+        rgb(&cr, l.colour, 1.0);
+        cr.stroke().map_err(err)?;
     }
+    rgb(&cr, l.colour, 1.0);
+    text(
+        &cr,
+        &n.to_string(),
+        "SemiBold",
+        52.0 * s,
+        r * 1.6,
+        cx,
+        ry,
+        0.5,
+    );
+    rgb(&cr, ON, 1.0);
+    text(
+        &cr,
+        &l.title,
+        "SemiBold",
+        64.0 * s,
+        wf * 0.86,
+        cx,
+        214.0 * s,
+        0.5,
+    );
+    rgb(&cr, ONV, 1.0);
+    text(&cr, &l.detail, "", 20.0 * s, wf * 0.86, cx, 282.0 * s, 0.5);
     drop(cr);
     Ok(img)
 }
@@ -736,12 +809,13 @@ impl CompositorHandler for Overlay {
         _: wl_output::Transform,
     ) {
     }
-    // the dots move on every 400 ms
+    // the dots move on every 400 ms; the card's ring every 40
     fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, s: &wl_surface::WlSurface, _: u32) {
-        let step = (self.started.elapsed().as_millis() / 400) as usize;
         let Some(i) = self.panels.iter().position(|p| p.layer.wl_surface() == s) else {
             return;
         };
+        let every = if self.panels[i].look.splash { 400 } else { 40 };
+        let step = (self.started.elapsed().as_millis() / every) as usize;
         if self.panels[i].dot == step {
             s.frame(qh, s.clone());
             s.commit();
@@ -889,7 +963,7 @@ mod tests {
     #[test]
     fn painted() {
         let l = look(&args(&["--title", "giulia's desk"]).unwrap(), "HDMI-A-1");
-        let px = pixels(paint_card(&l, 400, 412).unwrap(), 400, 412).unwrap();
+        let px = pixels(paint_card(&l, 400, 412, 0.5).unwrap(), 400, 412).unwrap();
         assert_eq!(px.len(), 400 * 412 * 4);
         // the corners are clear, the middle is the card
         assert_eq!(&px[..4], &[0, 0, 0, 0]);

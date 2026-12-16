@@ -189,32 +189,32 @@ Admin:
 
 | Elemento | Fonte |
 |---|---|
-| 1 Schermi: liberi e della Principale si scelgono, gli altri no; Mostra i nomi | API `outputs`, `show`, `lend` |
-| 2 Dispositivi: premi un tasto / muovi il mouse, tutta la porta, scegli da elenco, cuffie e altro | API `identify` (esclude i già trovati), `devices` |
-| 3 Chi: schermata di accesso (consigliata) o una persona che entra subito; chi è già seduto altrove | API `start --user`, `status` |
-| 4 Nome (proposto), colore tra i 16, audio, setup | NUOVO: metadati (colore), `setup-edit`; audio: **FIX MOCKUP** «Nessuno» non esiste → «Con lo schermo / Alla Principale» |
-| 5 Riepilogo con Cambia e comando equivalente | UI |
-| 6 Avvio: passi veri con i tempi; si può chiudere | API `start` + eventi `seats` (`starting` → `running`); NUOVO: fase «accesso pronto» se ottenibile, altrimenti `running` |
+| 1 Schermi: liberi e della Principale si scelgono, gli altri no; Mostra i nomi | ✅ API `outputs`, `show`, `lend` |
+| 2 Dispositivi: premi un tasto / muovi il mouse, tutta la porta, scegli da elenco, cuffie e altro | ✅ API `identify` (esclude i già trovati), `devices` |
+| 3 Chi: schermata di accesso (consigliata) o una persona che entra subito; chi è già seduto altrove | ✅ API `start --user`, `status` |
+| 4 Nome (proposto), colore tra i 16, audio, setup | ✅ NUOVO: metadati (colore), `setup-edit`; audio: **FIX MOCKUP** «Nessuno» non esiste → «Con lo schermo / Alla Principale» |
+| 5 Riepilogo con Cambia e comando equivalente | ✅ UI |
+| 6 Avvio: passi veri con i tempi; si può chiudere | ✅ API `start` + eventi `seats` (`starting` → `running`); NUOVO: fase «accesso pronto» se ottenibile, altrimenti `running` |
 
 ## Flussi: dialoghi
 
 | Elemento | Fonte |
 |---|---|
-| Condividi un'unità con più postazioni, sola lettura o lettura e scrittura | API `share` con `:ro`. **FIX MOCKUP**: «Chi scrive la usa da solo» è falso (più scrittori sono ammessi) → «Se più postazioni scrivono, non aprite lo stesso file insieme» |
-| Espelli con file aperti: elenco, Avvisa giulia (aspetta che chiuda), Espelli comunque | NUOVO: file aperti + `eject` con avviso e attesa |
-| Trova premendo un tasto: dispositivo, porta, di chi è, Sposta, Vai al dispositivo | NUOVO: `identify` con `held: true` |
-| Ferma: Chiedi a giulia di uscire (un minuto) / Ferma subito; cosa succede dopo | NUOVO: `stop` con `grace`; API `stop` |
+| Condividi un'unità con più postazioni, sola lettura o lettura e scrittura | ✅ API `share` con `:ro`. **FIX MOCKUP**: «Chi scrive la usa da solo» è falso (più scrittori sono ammessi) → «Se più postazioni scrivono, non aprite lo stesso file insieme» |
+| Espelli con file aperti: elenco, Avvisa giulia (aspetta che chiuda), Espelli comunque | ✅ NUOVO: file aperti + `eject` con avviso e attesa |
+| Trova premendo un tasto: dispositivo, porta, di chi è, Sposta, Vai al dispositivo | ✅ NUOVO: `identify` con `held: true` |
+| Ferma: Chiedi a giulia di uscire (un minuto) / Ferma subito; cosa succede dopo | ✅ NUOVO: `stop` con `grace`; API `stop` |
 | Presta: finestre e workspace che si spostano, «tornano dov'erano» | ✅ UI (`hyprctl workspaces`); `lend` li ricorda in `lent.json`, `reclaim` li riporta |
-| Cerca (Ctrl K): postazioni, schermi, dispositivi, persone, azioni | UI |
+| Cerca (Ctrl K): postazioni, schermi, dispositivi, persone, azioni | ✅ UI |
 
 ## Sullo schermo delle postazioni
 
 | Elemento | Fonte |
 |---|---|
-| Schermata con nome e colore quando parte (con persona / per l'accesso) | NUOVO: schermata nel compositor della postazione finché greeter o desktop non disegnano |
-| … quando si chiude («Ciao, giulia») | NUOVO: schermata prima di chiudere la sessione |
-| Mostra: riquadro sopra quello che c'è, 5 s, anello | API `show` (+ nuovo disegno in `show.rs`/overlay) |
-| Avvisi: unità da staccare, admin vuole espellere, postazione che si ferma, dispositivo arriva/parte, unità condivisa | NUOVO: eventi per persona + notifiche dal pannello della postazione |
+| Schermata con nome e colore quando parte (con persona / per l'accesso) | ✅ NUOVO: schermata nel compositor della postazione finché greeter o desktop non disegnano |
+| … quando si chiude («Ciao, giulia») | ✅ NUOVO: schermata prima di chiudere la sessione |
+| Mostra: riquadro sopra quello che c'è, 5 s, anello | ✅ API `show` (+ nuovo disegno in `show.rs`/overlay) |
+| Avvisi: unità da staccare, admin vuole espellere, postazione che si ferma, dispositivo arriva/parte, unità condivisa | ✅ NUOVO: eventi per persona + notifiche dal pannello della postazione |
 
 ## Primo avvio
 
@@ -295,6 +295,10 @@ finestra, una volta sola. Differenze:
 - Unità espulsa: «espulsa da nico», senza l'ora (il daemon non la tiene).
 - Unità: «Apri» solo dove chi guarda ha la sua porta (`/run/media/<lui>/…`); la chiavetta di
   giulia non si apre dalla finestra di nico, come invece la tavola mostrava.
+- Schermata di passaggio: l'alone del numero è fermo, a metà del suo respiro; farlo respirare
+  vorrebbe ridipingere lo schermo intero a ogni passo.
+- Mostra, sugli schermi delle postazioni: il biglietto senza velo sul resto dello schermo (una
+  superficie piccola, ridisegnata mentre l'anello si svuota); sui tuoi schermi il velo c'è.
 - Dispositivi: le azioni stanno in una colonna di larghezza fissa nella vista per porta, così i
   proprietari sono allineati.
 - Setup: il pannello «Modifica» offre le postazioni, condivisioni e audio del setup stesso (l'API

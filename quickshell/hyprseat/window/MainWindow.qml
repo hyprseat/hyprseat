@@ -84,8 +84,17 @@ FloatingWindow {
                 id: page
 
                 anchors.fill: parent
-                // the page takes the keys (PageDown, End…) when nothing in it does
+                // the page takes the keys (PageDown, End…) when nothing in it does, and again
+                // when a dialog over it closes
                 focus: Nav.page !== "welcome"
+                Connections {
+                    target: Nav
+
+                    function onDialogChanged(): void {
+                        if (Nav.dialog === "")
+                            page.forceActiveFocus();
+                    }
+                }
                 source: {
                     const p = {
                         seats: "pages/SeatsPage.qml",

@@ -5,12 +5,12 @@ use std::sync::OnceLock;
 
 const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../../gui/po/it.po"))];
 
-/// The language: the one the person chose in Hyprseat (`language` in their
-/// `~/.config/hyprseat/app.json`: the splash runs as them), else LC_ALL, LC_MESSAGES or LANG,
-/// else the system's (`/etc/locale.conf`); "it" of "it_IT.UTF-8".
+/// The language: the one the person chose in Hyprseat (`language` in their app.json, where the
+/// interface keeps it: the splash runs as them), else LC_ALL, LC_MESSAGES or LANG, else the
+/// system's (`/etc/locale.conf`); "it" of "it_IT.UTF-8".
 fn language() -> String {
-    if let Some(l) = home()
-        .and_then(|h| std::fs::read_to_string(h.join(".config/hyprseat/app.json")).ok())
+    if let Some(l) = settings()
+        .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|j| chosen(&j))
     {
         return l;
@@ -41,6 +41,20 @@ fn chosen(json: &str) -> Option<String> {
 }
 
 /// Whose the splash is: $HOME, else the account's home.
+/// The person's app.json: HYPRSEAT_SETTINGS, else `$XDG_CONFIG_HOME/hyprseat/app.json`, else
+/// `~/.config/hyprseat/app.json`, as the interface has it.
+fn settings() -> Option<std::path::PathBuf> {
+    let set = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    if let Some(p) = set("HYPRSEAT_SETTINGS") {
+        return Some(p.into());
+    }
+    let config = match set("XDG_CONFIG_HOME") {
+        Some(c) => std::path::PathBuf::from(c),
+        None => home()?.join(".config"),
+    };
+    Some(config.join("hyprseat/app.json"))
+}
+
 fn home() -> Option<std::path::PathBuf> {
     if let Some(h) = std::env::var_os("HOME") {
         return Some(h.into());
