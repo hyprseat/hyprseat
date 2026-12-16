@@ -84,7 +84,7 @@ sleep 2
 while read -r cmd rest; do
     case $cmd in
     '' | '#'*) ;;
-    ipc) qs -p "$config" ipc call hyprseat $rest >>"$run/ipc.log" 2>&1 || echo "ipc $rest failed" >&2 ;;
+    ipc) qs -p "$config" ipc call hyprseat $rest 2>&1 | tee -a "$run/ipc.log" || echo "ipc $rest failed" >&2 ;;
     wait) sleep "$rest" ;;
     shot) grim "$out/$rest.png" && echo "$out/$rest.png" ;;
     hypr) hyprctl $rest ;;

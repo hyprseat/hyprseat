@@ -27,9 +27,13 @@ ShellRoot {
         function window(page: string): void {
             Nav.open(page || "seats", "");
         }
-        // the window, at a seat's page ("" for the main seat)
+        // the window, at a seat's page
         function seat(name: string): void {
             Nav.openSeat(name);
+        }
+        // the window, at the main seat's page: this computer's own desktop
+        function main(): void {
+            Nav.openSeat("");
         }
         // the panel by the bar: opens it, or closes it if open
         function panel(): void {
@@ -38,6 +42,10 @@ ShellRoot {
         function close(): void {
             Nav.windowOpen = false;
             Nav.panelOpen = false;
+        }
+        // where the interface is: "<page> <seat> <dialog>", for tests and scripts
+        function where(): string {
+            return [Nav.windowOpen ? Nav.page : "closed", Nav.seat, Nav.dialog].join(" ").trim();
         }
         // back from a dialog, or from a seat's page to the seats
         function back(): void {

@@ -131,6 +131,21 @@ fn send_event(out: &Out, kind: &str, last_seats: &Mutex<Option<Vec<api::SeatStat
         if let Some(o) = v.as_object_mut() {
             o.remove("ok");
         }
+        if let Some(seats) = v.get_mut("seats").and_then(Value::as_array_mut) {
+            let fixed = fixture("started");
+            for s in seats {
+                let at = match &fixed {
+                    Some(f) => s
+                        .get("seat")
+                        .and_then(|n| f.get(n.as_str()?))
+                        .and_then(Value::as_u64),
+                    None => s.get("pid").and_then(Value::as_u64).and_then(started),
+                };
+                if let (Some(o), Some(at)) = (s.as_object_mut(), at) {
+                    o.insert("started".into(), json!(at));
+                }
+            }
+        }
         v
     } else {
         Value::Null
@@ -214,6 +229,28 @@ fn fixture(name: &str) -> Option<Value> {
     let dir = std::env::var_os("HYPRSEAT_FIXTURES")?;
     let text = std::fs::read_to_string(PathBuf::from(dir).join(format!("{name}.json"))).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// When a process started (seconds since the epoch): its start in clock ticks after boot
+/// (`/proc/<pid>/stat`, field 22; USER_HZ is 100 on Linux) after the boot time (`/proc/stat`).
+fn started(pid: u64) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // the command, in parentheses, may hold spaces: fields count from after its last ')'
+    let ticks: u64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    let boot: u64 = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(boot + ticks / 100)
 }
 
 /// `busctl --json=short` with these arguments: its `data`.
@@ -584,6 +621,13 @@ mod tests {
             colour: 2,
             stopping: None,
         };
+        let me = u64::from(std::process::id());
+        let at = started(me).expect("our own start");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(at <= now && now - at < 600, "{at} vs {now}");
         let mut last = None;
         seats_changed(&mut last, &[seat("tv"), seat("studio")]);
         assert!(recent::all().is_empty());

@@ -52,8 +52,10 @@ Singleton {
     }
 
     // stops a seat and starts it again with the same screens, devices and person
-    function restart(seat: var): void {
-        const spec = { seat: seat.seat, user: seat.user, outputs: seat.outputs, devices: seat.devices };
+    // stops a seat and starts it again, as it was or with `changes` (another user, one more
+    // screen): {user, outputs, devices}
+    function restart(seat: var, changes: var): void {
+        const spec = Object.assign({ seat: seat.seat, user: seat.user, outputs: seat.outputs, devices: seat.devices }, changes || {});
         root._busy(seat.seat, true);
         Service.act("stop", { seat: seat.seat }, () => {
             root.start(spec, ok => {
@@ -91,5 +93,84 @@ Singleton {
         Service.act("assign", { device: device.id, seat: seat || null }, () => {
             Notify.show(T.f("{device} moved to {seat}", { device: Model.shortName(device), seat: seat || T.tr("Main") }), T.tr("Undo"), () => Service.act("assign", { device: device.id, seat: from }));
         });
+    }
+
+    // ---- the questions before them ----
+
+    // where a device goes: the main seat or a running seat
+    function askMove(device: var): void {
+        const options = [{ value: "", label: T.tr("Main"), sub: T.tr("Your desktop"), number: 1 }].concat(Model.seats.map(s => ({
+                        value: s.seat,
+                        label: s.seat,
+                        sub: s.user || T.tr("login screen"),
+                        number: s.number,
+                        colour: s.colour
+                    })));
+        Nav.ask("pick", {
+            title: T.f("Move {device}", { device: Model.name(device) }),
+            sub: Model.port(device),
+            icon: Model.deviceIcon(device),
+            options: options,
+            value: device.seat || "",
+            note: device.hub ? T.tr("With what is plugged into it, now and later.") : "",
+            action: T.tr("Move"),
+            run: v => {
+                if (v !== (device.seat || ""))
+                    root.move(device, v);
+            }
+        });
+    }
+
+    // who sits at a seat from now: it starts again with them
+    function askPerson(seat: var): void {
+        const p = Service.policy || {};
+        const people = (p.users || []).concat((p.admins || []).filter(u => !(p.users || []).includes(u)));
+        const options = [{ value: "", label: T.tr("Login screen"), sub: T.tr("Whoever sits there signs in with their account"), icon: "login" }].concat(people.map(u => {
+            const at = Model.seatOfUser(u);
+            return {
+                value: u,
+                label: u,
+                sub: at && at.seat !== seat.seat ? T.f("Now at {seat}", { seat: at.seat }) : Model.roleLabel(u),
+                icon: "person",
+                disabled: !!at && at.seat !== seat.seat
+            };
+        }));
+        Nav.ask("pick", {
+            title: T.f("Who sits at {seat}?", { seat: seat.seat }),
+            sub: T.tr("The seat starts again: what is open there closes."),
+            icon: "person",
+            options: options,
+            value: seat.user || "",
+            action: T.tr("Restart with them"),
+            run: v => {
+                if (v !== (seat.user || ""))
+                    root.restart(seat, { user: v || null });
+            }
+        });
+    }
+
+    // one more screen for a seat, among the free ones
+    function askScreen(seat: var): void {
+        const free = Service.outputs.filter(o => o.connected && !o.seat && !o.enabled);
+        Nav.ask("pick", {
+            title: T.f("A screen more for {seat}", { seat: seat.seat }),
+            sub: T.tr("The seat starts again with it: what is open there closes."),
+            icon: "add_to_queue",
+            options: free.map(o => ({
+                        value: o.name,
+                        label: Model.outputName(o),
+                        sub: o.name + " · " + Model.resolution(o),
+                        icon: Model.outputIcon(o)
+                    })),
+            value: free.length === 1 ? free[0].name : null,
+            action: T.tr("Restart with it"),
+            run: v => root.restart(seat, { outputs: seat.outputs.concat([v]) })
+        });
+    }
+
+    // stops sharing a device with a seat
+    function unshare(device: var, seat: string): void {
+        const keep = (device.shared || []).filter(w => w !== seat && w !== seat + ":ro");
+        Service.act("share", { device: device.id, with: keep }, () => Notify.show(T.f("{device} no longer shared with {seat}", { device: Model.name(device), seat: seat })));
     }
 }

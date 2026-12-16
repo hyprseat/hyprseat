@@ -4,7 +4,7 @@ four seats (tv, studio, bimbi, ospite), a laptop with a monitor, a lent screen, 
 disk, three setups. For looking at the interface without a daemon, seats or hardware:
     fake_service.py <socket> <fixtures dir>
 HYPRSEAT_SHOT_AS: answer as that person (default: whoever runs it, the admin). It also writes the
-bridge's fixtures (sessions, dpms, accounts, doctor) into <fixtures dir>, and changes them when a
+bridge's fixtures (sessions, dpms, accounts, doctor, started) into <fixtures dir>, and changes them when a
 seat starts or stops. Everything it is asked to do changes what it reports, and watchers hear of
 it; nothing real is touched."""
 import getpass
@@ -169,7 +169,9 @@ def fixtures():
         {"id": "outputs", "status": "ok", "detail": "6 / 7"},
         {"id": "free-input", "status": "ok", "detail": "USB Keyboard, Optical Mouse"},
     ], "versions": {"hyprseat": "0.2.0", "hyprland": "0.57.2 +6", "aquamarine": "0.16.0 +8", "quickshell": "0.3.2"}}
-    for name, v in (("sessions", sess), ("dpms", dpms), ("accounts", accounts), ("doctor", doctor)):
+    started = {s["seat"]: NOW - 3600 - 600 * i - 60 for i, s in enumerate(S["seats"])}
+    for name, v in (("sessions", sess), ("dpms", dpms), ("accounts", accounts), ("doctor", doctor),
+                    ("started", started)):
         tmp = os.path.join(FIX, name + ".json.new")
         with open(tmp, "w") as f:
             json.dump(v, f)

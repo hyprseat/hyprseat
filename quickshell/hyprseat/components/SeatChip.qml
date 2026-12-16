@@ -8,13 +8,13 @@ Rectangle {
 
     property int number: 1
     property int colour: number
-    property string size: "m"    // s, m, l
-    readonly property real side: size === "s" ? 22 : size === "l" ? 44 : 28
+    property string size: "m"    // s, m, l, xl (a seat's page)
+    readonly property real side: ({ s: 22, l: 44, xl: 56 })[size] || 28
     readonly property color k: Theme.seat(colour)
 
     implicitWidth: Theme.px(side)
     implicitHeight: Theme.px(side)
-    radius: Theme.px(size === "s" ? 7 : size === "l" ? 15 : 10)
+    radius: Theme.px(({ s: 7, l: 15, xl: 18 })[size] || 10)
     color: Theme.alpha(k, 0.15)
     border.width: Math.max(1, Theme.px(1.5))
     border.color: Theme.alpha(k, 0.5)
@@ -27,7 +27,7 @@ Rectangle {
         color: root.k
         font.family: Theme.font
         font.weight: Font.DemiBold
-        font.pixelSize: Theme.px(root.size === "s" ? 11 : root.size === "l" ? 19 : 13)
+        font.pixelSize: Theme.px(({ s: 11, l: 19, xl: 24 })[root.size] || 13)
         renderType: Text.NativeRendering
     }
 }

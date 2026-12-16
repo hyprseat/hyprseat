@@ -13,6 +13,8 @@ Singleton {
     // whether the service answers; `known` once the bridge has said either way
     property bool up: false
     property bool known: false
+    // whether the seats have come: before, a seat looked for is not known to be missing
+    property bool seatsKnown: false
     property var hello: ({})
 
     // the API's answers, as the `watch` events bring them
@@ -99,6 +101,7 @@ Singleton {
             break;
         case "seats":
             root.seats = data ? data.seats || [] : [];
+            root.seatsKnown = true;
             root.ask("recent", null, a => root.recent = a.recent || []);
             break;
         case "devices":

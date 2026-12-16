@@ -43,7 +43,7 @@ Item {
                 confirm: "dialogs/ConfirmDialog.qml",
                 setup: "dialogs/SetupDialog.qml",
                 person: "dialogs/PersonDialog.qml",
-                move: "dialogs/MoveDialog.qml"
+                pick: "dialogs/PickDialog.qml"
             }[Nav.dialog];
             return d || "";
         }

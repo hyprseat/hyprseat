@@ -658,7 +658,7 @@ Page {
 
                         kind: "ter"
                         icon: (modelData.device.kinds || []).includes("storage") ? "hard_drive" : "share"
-                        text: modelData.ro ? T.f("{device}, read only", { device: modelData.device.name }) : T.f("{device} from the main seat", { device: Model.shortName(modelData.device) })
+                        text: modelData.ro ? T.f("{device}, read only", { device: Model.name(modelData.device) }) : T.f("{device} from the main seat", { device: Model.shortName(modelData.device) })
                     }
                 }
             }
@@ -692,7 +692,7 @@ Page {
                     tip: T.tr("Restart")
                     busy: !!Actions.busy[card.s.seat]
                     enabled: card.s.view !== "starting"
-                    onClicked: Actions.restart(card.s)
+                    onClicked: Actions.restart(card.s, null)
                 }
                 Btn {
                     visible: Service.admin

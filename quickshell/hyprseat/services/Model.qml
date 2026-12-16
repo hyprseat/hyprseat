@@ -226,11 +226,30 @@ Singleton {
         }[kind(d)] || "usb";
     }
 
+    // a device as people call it: built-in ones by what they are ("ITE Device(8910) Keyboard" is
+    // the laptop's keyboard), the others by the name they give
+    function name(d: var): string {
+        if (!d)
+            return "";
+        if (d.removable === "fixed") {
+            const n = {
+                keyboard: T.tr("Laptop keyboard"),
+                touchpad: T.tr("Touchpad"),
+                pointer: T.tr("Built-in pointer"),
+                webcam: T.tr("Built-in webcam"),
+                audio: T.tr("Built-in audio")
+            }[kind(d)];
+            if (n)
+                return n;
+        }
+        return d.name || (d.kinds && d.kinds[0] === "port" ? T.f("Port {port}", { port: d.id }) : d.id);
+    }
+
     // the name without the maker's words when they only make it longer: "Logitech K380" → "K380"
     function shortName(d: var): string {
         if (!d)
             return "";
-        const n = d.name || (d.kinds && d.kinds[0] === "port" ? T.f("Port {port}", { port: d.id }) : d.id);
+        const n = name(d);
         return n.replace(/^(Logitech|Razer|Microsoft|Corsair|SteelSeries|HyperX)\s+/i, "");
     }
 
@@ -246,6 +265,26 @@ Singleton {
     // the devices a seat holds (its claims, present or not), hubs before what hangs from them
     function devicesOf(seat: string): var {
         return Service.devices.filter(d => d.seat === seat);
+    }
+
+    // the USB port a device is on: "1-4.2"
+    function portOf(d: var): string {
+        return d ? d.id.split(":")[0] : "";
+    }
+
+    // a seat's devices as a tree: each hub with what hangs from it, then the rest, the unplugged
+    // last. [{device, children: [device]}]. `seat` "" is the main seat: what no seat holds.
+    function treeOf(seat: string): var {
+        const mine = Service.devices.filter(d => (d.seat || "") === seat && !(d.kinds || []).includes("storage"));
+        const hubs = mine.filter(d => d.hub);
+        const under = (h, d) => d !== h && portOf(d).startsWith(portOf(h) + ".");
+        const top = mine.filter(d => !hubs.some(h => under(h, d)));
+        const rank = d => (d.present ? 0 : 4) + (d.hub ? 0 : 1) + (d.removable === "fixed" ? 0 : 1);
+        top.sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));
+        return top.map(d => ({
+                    device: d,
+                    children: d.hub ? mine.filter(c => under(d, c)) : []
+                }));
     }
 
     // what is shared with a seat: devices and drives; `ro` when read-only
@@ -269,6 +308,10 @@ Singleton {
     }
 
     // the seat someone sits at now, if any
+    function roleLabel(user: string): string {
+        return { admin: T.tr("Admin"), user: T.tr("Seat user") }[role(user)] || "";
+    }
+
     function seatOfUser(user: string): var {
         return root.seats.find(s => s.user === user) || null;
     }
