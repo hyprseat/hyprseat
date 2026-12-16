@@ -610,7 +610,8 @@ fn rules_pass_udevadm_verify() {
         rules(
             "seat-hyprseat-b",
             &[id("3-7", "1532", "0098"), port("3-1.3")],
-            Some(1002),
+            // a user every system has (nobody): udevadm resolves it
+            Some(65534),
         )
         .unwrap(),
     )
