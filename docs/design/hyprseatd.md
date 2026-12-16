@@ -117,9 +117,8 @@ The daemon keeps no state that the system does not already show:
   releases every device of every seat it does not run. They live in `/run`: a reboot also clears
   them, and the devices then enumerate normally.
 
-The `core` crate's journal and seat machine model the greeter flow, which comes with M3; they are
-wired in then. Until there is a greeter, a seat is started directly as user B and the rule files
-are the journal.
+The rule files are the journal: they name their devices, and the real state (the running
+compositors, the logind sessions, the mounts) is the rest of it.
 
 ## API v1
 
