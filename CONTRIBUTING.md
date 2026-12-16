@@ -1,0 +1,57 @@
+# Contributing to Hyprseat
+
+Thanks for looking. Hyprseat is alpha: issues that say what you tried, on which hardware, and what
+happened are the most useful contribution right now.
+
+## Reporting a problem
+
+Open an issue with:
+- the GPU(s) and driver, the kernel, Hyprland's version (`/opt/hyprseat/bin/Hyprland --version`);
+- `hyprseat doctor` and `hyprseat status`;
+- the service's log around the problem: `journalctl -u hyprseatd -b` (it holds no passwords or
+  keystrokes; remove user names if you prefer).
+
+A security problem goes through [`SECURITY.md`](SECURITY.md) instead, not an issue.
+
+## Building
+
+```sh
+cargo build                       # the daemon, the CLI, the app, the overlay
+make -C agent                     # the lease agent (C)
+scripts/build-compositor.sh <stage>   # the patched Aquamarine and Hyprland
+```
+
+Before sending a change:
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The end-to-end tests drive the real kernel on a virtual GPU (VKMS) and emulated USB devices
+(`dummy_hcd`): `sudo scripts/e2e.sh test_lease test_input test_daemon`. They need throwaway test
+accounts (see `tests/e2e/test_daemon.py`), a Hyprseat compositor in `/opt/hyprseat`, and no seat
+running: they stop the test accounts' compositors. Never run them on a computer someone is using
+for a seat.
+
+The app can be looked at without any of that, against a stand-in service:
+`tests/gui/shot.sh <out dir> --page seats` (a headless weston, screenshots).
+
+## Style
+
+- Rust 2021, `cargo fmt`, no clippy warnings. Errors are `Result<_, String>` with a reason a
+  person can act on; the daemon's reasons are English, lower case, and the app translates them.
+- Comments say why, in plain words; docs in `docs/design/` say what each part does and decided.
+- The daemon is the only privileged part: a new operation goes in the API's closed set
+  (`daemon/src/api.rs`), checks the caller (`SO_PEERCRED`, the policy), and never trusts a path,
+  a name or a number it was sent.
+- Words the app shows go through `tr`/`trf!`/`trn`; run `scripts/po-update.sh` and translate what
+  is new in `gui/po/it.po` (or add a language).
+- Patches to Hyprland and Aquamarine stay small and generic, in `patches/` as `git format-patch`
+  series on the upstream release, and on the `hyprseat/*` branches of the forks.
+
+## License
+
+By contributing you agree that your work is under the BSD-3-Clause license of the project
+([`LICENSE`](LICENSE)); patches to Hyprland and Aquamarine are under theirs.

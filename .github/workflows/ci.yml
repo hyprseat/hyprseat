@@ -1,0 +1,38 @@
+# Builds, lints and unit-tests Hyprseat on Arch Linux, the distribution it is made on. The
+# end-to-end tests need a kernel to themselves (VKMS, dummy_hcd, root): they run on a real machine
+# (scripts/e2e.sh), not here.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Dependencies
+        run: >-
+          pacman -Syu --noconfirm --needed
+          base-devel git rust gtk4 libadwaita pango cairo wayland wayland-protocols
+          libxkbcommon systemd gettext appstream desktop-file-utils shellcheck
+      - uses: actions/checkout@v4
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Lease agent
+        run: make -C agent
+      - name: Translations
+        run: msgfmt --check-format --statistics -o /dev/null gui/po/it.po
+      - name: Launcher entries and AppStream
+        run: |
+          desktop-file-validate packaging/desktop/*.desktop
+          appstreamcli validate --no-net packaging/metainfo/*.metainfo.xml
+      - name: Scripts
+        run: |
+          for s in scripts/*.sh packaging/sddm/hyprseat-login-compositor; do bash -n "$s"; done
+          shellcheck -S error scripts/*.sh packaging/sddm/hyprseat-login-compositor

@@ -103,6 +103,9 @@ flowchart LR
 | Sound devices and webcams shared between seats | | ✅ |
 | HDMI audio sent to another seat | | ✅ |
 | Hubs given to a seat | | unit tests |
+| The app, the seat user's panel, saved setups | | ✅ |
+| The login screen lending the seats their screens | | ✅ |
+| Tray icon, settings (language, size, colours) | ✅ | ✅ |
 
 *Automated tests* run the real kernel DRM on a virtual device (VKMS) and real USB through emulated
 gadgets (`dummy_hcd`). They don't exercise the NVIDIA driver.
@@ -110,26 +113,36 @@ gadgets (`dummy_hcd`). They don't exercise the NVIDIA driver.
 ## Install
 
 You need:
-- Hyprland and Aquamarine with the patch series in `patches/` (also the `hyprseat/*` branches of
-  the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), installed under `/opt/hyprseat`;
+- Hyprland 0.57 and Aquamarine 0.16 with the patch series in `patches/` (also the `hyprseat/*`
+  branches of the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), built for `/opt/hyprseat`
+  next to your own Hyprland, which stays as it is;
 - SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain;
 - for the app, GTK 4.14 and libadwaita 1.6 or newer; for showing a seat's name on its screens,
   pango and cairo.
 
-The app speaks English and Italian: your locale's (`LANG`, `LANGUAGE`), or the one chosen in its
-Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new ones for translators.
-
 ```sh
-sudo scripts/dev-install.sh install <stage>   # the patched compositor in /opt/hyprseat, PAM, the policy
-sudo scripts/install.sh                       # builds Hyprseat and installs it there, with its services
+scripts/build-compositor.sh ~/hyprseat-stage      # Aquamarine and Hyprland, patched (as you, a few minutes)
+sudo scripts/dev-install.sh install ~/hyprseat-stage  # into /opt/hyprseat, and the "Hyprland (Hyprseat)" session
+sudo scripts/install.sh                           # builds Hyprseat and installs it there, with its services
 ```
+
+Then log out and pick **Hyprland (Hyprseat)** in SDDM: it is your Hyprland, with your
+configuration, on the patched compositor; the stock session stays there as a way back.
 
 `install.sh` puts the daemon, the CLI, the app and their helpers in `/opt/hyprseat/bin` (with
 `hyprseat` and `hyprseat-app` in `/usr/local/bin`), enables `hyprseatd.service`, and the user
 services that lend your screens and show your panel with your session (Hyprland under uwsm; without
-it, the app's System page starts lending). It changes no configuration of yours. Add a greeter
-account (a system user with no password) to the policy for login screens. `sudo scripts/install.sh
-uninstall` takes it all away again.
+it, the app's System page starts lending). It makes two system accounts, `hyprseat-audio` (the
+sound broker) and `hyprseat-greeter` (the seats' login screens), makes you the admin of a new
+policy, and adds a man page (`man hyprseat`) and shell completions. It changes no configuration of
+yours. `sudo scripts/install.sh uninstall` takes it away again, and `sudo scripts/dev-install.sh
+uninstall` the compositor too.
+
+Whoever sits at a seat signs in with an ordinary account of this computer, added as a seat user:
+People in the app, or `hyprseat policy add user <name>`.
+
+The app speaks English and Italian: your locale's (`LANG`, `LANGUAGE`), or the one chosen in its
+Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new ones for translators.
 
 ## Quick start
 
@@ -175,8 +188,11 @@ next time the login screen starts.
 | `audio [<output> <seat>\|seat0\|follow]` | where each monitor's sound goes, and send it elsewhere |
 | `setups` · `setup save\|apply\|delete <name>` | what runs, saved to come back to, by hand or by itself |
 | `watch` | a line each time something changes |
-| `policy [add\|remove <role> <name>]` | admins, seat users and the greeter account |
+| `policy [add\|remove <role> <name>]` | admins, seat users, the greeter account, the lender |
+| `login-screen [on\|off]` | this computer's login screen lending the seats their screens |
+| `provide` | lend your session's screens to the seats (the user service runs it) |
 | `recover` · `doctor` | give back what no seat holds · check the system |
+| `help [<command>]` | the commands; `man hyprseat` says more |
 
 A *claim* is `<port>:<vendor>:<product>` for one device (a hub with everything on it), or `<port>`
 for whatever is plugged in there.
@@ -184,11 +200,12 @@ for whatever is plugged in there.
 ## Roadmap
 
 - [x] **M1–M3**: leases, supervised compositors, input isolation, login screens, the CLI alpha.
-- [ ] **M4**: every kind of device, exclusive or shared; a system audio broker; storage (written
-  and tested; the last hardware tests are under way).
-- [ ] **M5**: a graphical app and saved setups (the daemon's side, the app and the seat user's
-  panel are written and tested on virtual hardware; the real computer is next).
-- [ ] **M6**: packages, compatibility, a neutral owner of the screens.
+- [x] **M4**: every kind of device, exclusive or shared; a system audio broker; storage. Some
+  hardware tests are still to do (a shared headset and webcam, hubs, a seat with two monitors).
+- [x] **M5**: the app, the seat user's panel, saved setups, a tray icon and settings; the login
+  screen lending the seats their screens while nobody is signed in.
+- [ ] **M6**: packages (AUR), following Hyprland's releases (a rebase of the patches on each,
+  tested), more hardware (hybrid laptops, other GPUs).
 
 ## Repository
 
@@ -199,9 +216,14 @@ for whatever is plugged in there.
 | `overlay/` | `hyprseat-overlay`: a seat's name on its screens |
 | `gui/` | `hyprseat-app`, the app (GTK4, libadwaita) |
 | `patches/` | Hyprland and Aquamarine patch series |
-| `packaging/` | configs of the audio broker and system users |
+| `packaging/` | services, launcher entries, icon, man pages, completions, the audio broker's configuration, system accounts |
+| `scripts/` | building the compositor, installing, the E2E tests, translations |
 | `docs/` | design notes and the compositor supervisor protocol |
 | `tests/e2e/` | end-to-end tests on VKMS and USB gadgets (`sudo scripts/e2e.sh`; they need throwaway test accounts) |
+| `tests/gui/` | the app against a stand-in service: screenshots, the tray icon |
+
+Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security issues: [`SECURITY.md`](SECURITY.md).
+Changes by release: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

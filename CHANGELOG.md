@@ -1,0 +1,53 @@
+# Changes
+
+## 0.2.0-alpha — 2026-12-16
+
+**Devices of every kind, given or shared**
+- A seat takes a device, a whole hub, or a port (whatever is plugged in there, now and later);
+  `assign` moves one to a running seat, even in use.
+- `share` gives a device to several seats at once, the admin's own desktop too (`seat0`): sound
+  cards and microphones in each one's audio, webcams, security keys, USB sticks (read-only for
+  some, with `:ro`).
+- USB sticks are mounted for their seat's users in `/run/media/<user>`; `eject`, `mount`, `media`.
+- A system sound broker (PipeWire as `hyprseat-audio`): each seat hears only what is its own; a
+  monitor's HDMI sound follows its seat, or goes where `audio` sends it.
+- A seat may have several monitors: it runs on those plugged in and takes the others as they come.
+
+**The app**
+- `hyprseat-app`: seats, devices (picked by using them), drives, sound, people, the system, saved
+  setups; English and Italian.
+- The seat user's panel: their sticks, Eject, Lock, Sign out; it shows itself when a stick comes
+  in. A tray icon (StatusNotifierItem) opens it, the app and its settings.
+- Settings: language, size (90% to 200%), colours, the tray icon; for admins, the login screen.
+- Setups: what runs, saved to come back to, by hand, with your session, or when their screens are
+  on.
+- `identify` (a device named by using it), `show` (a seat's name on its screens), `watch`.
+
+**The screens' owner**
+- The login screen lends screens: SDDM's login screen can run on Hyprseat's compositor, so that
+  seats keep their screens while nobody is signed in (`hyprseat login-screen on`, or Settings).
+
+**Installing**
+- `scripts/build-compositor.sh` builds the patched Aquamarine and Hyprland; `scripts/install.sh`
+  installs Hyprseat with its services, accounts (`hyprseat-audio`, `hyprseat-greeter`), launcher
+  entries, a man page and shell completions.
+
+**Other**
+- The service's refusals reach the app in its language.
+- `hyprseat help`, `--version`.
+- A thread of the service that panics restarts the whole service, which recovers from the real
+  state.
+
+## 0.1.0-alpha — 2026-12-15
+
+First public alpha.
+- A monitor of your running Hyprland desktop lent to a seat (a DRM lease, through a small
+  Hyprland patch), on the same GPU, without logout; given back where it was.
+- Seats run their own compositor under supervision (an Aquamarine patch): they survive losing the
+  lease and get the screen back.
+- Login screens on seats (SDDM's greeter), login and logout through PAM, each user in a logind
+  session of their own.
+- Input isolated per seat by USB port and device, restored without unplugging.
+- Seat users cannot suspend or power off the computer; suspend and resume with seats running.
+- The `hyprseat` command line: `start`, `stop`, `status`, `devices`, `lend`, `reclaim`, `recover`,
+  `doctor`, `policy`.

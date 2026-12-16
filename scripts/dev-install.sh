@@ -11,7 +11,7 @@
 #   dev-install.sh uninstall         removes all of it; the stock session never changes
 # Then scripts/install.sh builds and installs Hyprseat itself (the daemon, the app, the services).
 #
-# <stage> comes from `DESTDIR=<stage> cmake --install` of the hyprseat branches (see README.md).
+# <stage> comes from scripts/build-compositor.sh (the hyprseat patches on the upstream releases).
 set -euo pipefail
 
 PREFIX=/opt/hyprseat

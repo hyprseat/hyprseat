@@ -1,9 +1,10 @@
 [package]
 name = "hyprseat-overlay"
-version = "0.1.0"
-edition = "2021"
-rust-version = "1.89"
-license = "BSD-3-Clause"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Shows a seat's name on its screens for a few seconds: which screen is which"
 
 [dependencies]
