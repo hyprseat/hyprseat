@@ -15,6 +15,7 @@ for k, v in {"busnum": "3", "devnum": "12", "idVendor": "05ac", "idProduct": "12
     with open(os.path.join(d, k), "w") as f:
         f.write(v + "\n")
 
+TRUSTED = threading.Event()
 PHONE = {"DeviceName": "iPhone di giulia", "ProductType": "iPhone16,1", "ProductVersion": "18.2", "DeviceClass": "iPhone"}
 
 
@@ -43,7 +44,15 @@ def serve(c):
     try:
         ln, _, _, _ = struct.unpack("<IIII", read_exact(c, 16))
         req = read_exact(c, ln - 16).decode()
-        if "ListDevices" in req:
+        if "<string>Listen</string>" in req:
+            # news: the phone is there; trusted a moment later (it tells its name only then)
+            mux_reply(c, plist({"MessageType": "Result", "Number": 0}))
+            mux_reply(c, plist({"MessageType": "Attached", "DeviceID": 1}))
+            threading.Event().wait(4)
+            TRUSTED.set()
+            mux_reply(c, plist({"MessageType": "Paired", "DeviceID": 1}))
+            threading.Event().wait(3600)
+        elif "ListDevices" in req:
             mux_reply(c, '<plist version="1.0"><dict><key>DeviceList</key><array><dict><key>DeviceID</key><integer>1</integer>'
                          '<key>MessageType</key><string>Attached</string><key>Properties</key><dict><key>ConnectionType</key>'
                          '<string>USB</string><key>LocationID</key><integer>196620</integer></dict></dict></array></dict></plist>')
@@ -56,7 +65,8 @@ def serve(c):
                     out = plist({"Type": "com.apple.mobile.lockdown"})
                 else:
                     key = r.split("<key>Key</key><string>")[1].split("</string>")[0]
-                    out = plist({"Key": key, "Value": PHONE[key]}) if key in PHONE else plist({"Error": "MissingValue"})
+                    known = key in PHONE and (TRUSTED.is_set() or key != "DeviceName")
+                    out = plist({"Key": key, "Value": PHONE[key]}) if known else plist({"Error": "MissingValue"})
                 c.sendall(struct.pack(">I", len(out)) + out.encode())
     except (EOFError, OSError, IndexError):
         pass

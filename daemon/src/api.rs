@@ -319,7 +319,7 @@ pub struct About {
     /// Its battery, percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<u8>,
-    /// "charging", "slow" (charging slowly), "full", "no".
+    /// "charging", "slow" (charging slowly), "fast" (fast charging), "full", "no".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charging: Option<String>,
     /// How fast it is connected, Mbit/s: 1.5 (as 1), 12, 480, 5000...

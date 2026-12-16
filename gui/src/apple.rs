@@ -181,6 +181,11 @@ fn socket() -> PathBuf {
 }
 
 fn mux(sock: &mut UnixStream, tag: u32, fields: &[(&str, Plist)]) -> Result<Plist, String> {
+    send(sock, tag, fields)?;
+    recv(sock)
+}
+
+fn send(sock: &mut UnixStream, tag: u32, fields: &[(&str, Plist)]) -> Result<(), String> {
     let body = write(fields);
     let mut msg = Vec::with_capacity(16 + body.len());
     msg.extend_from_slice(&(16 + body.len() as u32).to_le_bytes());
@@ -188,7 +193,10 @@ fn mux(sock: &mut UnixStream, tag: u32, fields: &[(&str, Plist)]) -> Result<Plis
     msg.extend_from_slice(&8u32.to_le_bytes());
     msg.extend_from_slice(&tag.to_le_bytes());
     msg.extend_from_slice(body.as_bytes());
-    sock.write_all(&msg).map_err(|e| e.to_string())?;
+    sock.write_all(&msg).map_err(|e| e.to_string())
+}
+
+fn recv(sock: &mut UnixStream) -> Result<Plist, String> {
     let mut head = [0u8; 16];
     sock.read_exact(&mut head).map_err(|e| e.to_string())?;
     let len = u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
@@ -300,6 +308,31 @@ fn device_at(sys: &Path, location: i64) -> Option<String> {
         }
     }
     None
+}
+
+/// Waits on usbmuxd's news (`Listen`): `changed` when a device comes, goes or is paired (the
+/// person tapped Trust on it: it tells more then), and when usbmuxd comes up. usbmuxd runs only
+/// while a device is plugged in: away, it is looked for again every few seconds.
+pub fn listen(changed: impl Fn()) -> ! {
+    loop {
+        if let Ok(mut sock) = UnixStream::connect(socket()) {
+            let _ = sock.set_write_timeout(Some(WAIT));
+            let mut f = hello();
+            f.push(("MessageType", Plist::Str("Listen".into())));
+            if send(&mut sock, 3, &f).is_ok() {
+                changed();
+                while let Ok(m) = recv(&mut sock) {
+                    if matches!(
+                        m.get("MessageType").and_then(Plist::str),
+                        Some("Attached" | "Detached" | "Paired")
+                    ) {
+                        changed();
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
 }
 
 /// Each Apple device usbmuxd sees on USB: `{device, name, model, version, class}`, what it told.

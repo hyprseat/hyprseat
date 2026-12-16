@@ -119,10 +119,11 @@ fn battery(dev: &UsbDevice, a: &mut About) {
                 Some("Charging") => Some("charging".into()),
                 Some("Full") => Some("full".into()),
                 Some("Discharging") | Some("Not charging") => Some("no".into()),
-                // an iPhone says only how it is charged: slowly (trickle) or fast
+                // an iPhone says only how it is charged: slowly (trickle), or fast
                 _ => match read(&p.join("charge_type")).as_deref() {
                     Some("Trickle") => Some("slow".into()),
-                    Some("Fast") | Some("Standard") => Some("charging".into()),
+                    Some("Fast") => Some("fast".into()),
+                    Some("Standard") => Some("charging".into()),
                     _ => None,
                 },
             };

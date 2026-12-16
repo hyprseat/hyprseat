@@ -56,6 +56,8 @@ S = {
     "devices": [
         dev("1-8:048d:c997", "ITE Device(8910) Keyboard", ["keyboard"], removable="fixed", selectable=False),
         dev("1-9:06cb:00f9", "Synaptics TM3562-003", ["touchpad"], removable="fixed", selectable=False),
+        dev("3-9:05ac:12a8", "iPhone", ["other"],
+            about={"charging": "fast", "speed": 480, "power": 500, "can": ["apple", "photos"], "chip": "A16"}),
         dev("3-1:046d:b034", "Logitech MX Master 3S", ["pointer"],
             about={"battery": 55, "charging": "no", "speed": 12, "power": 98}),
         # an iPhone: what the kernel tells (the bridge asks the rest of the fake usbmuxd)

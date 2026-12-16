@@ -50,6 +50,8 @@ Singleton {
     signal noticeArrived(var notice)
     // the icon in the bar's tray was clicked: `{do: "panel"|"window"|"settings", x, y}`
     signal trayAsked(var what)
+    // what Apple devices tell, when usbmuxd says one came, went or was trusted (the bridge's)
+    signal phonesTold(var phones)
 
     property int _next: 1
     property var _waiting: ({})
@@ -145,6 +147,9 @@ Singleton {
             break;
         case "dpms":
             root.dpms = data || {};
+            break;
+        case "phones":
+            root.phonesTold((data && data.phones) || []);
             break;
         case "tray":
             root.trayAsked(data || {});

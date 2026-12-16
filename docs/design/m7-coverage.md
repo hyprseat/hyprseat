@@ -321,7 +321,8 @@ finestra, una volta sola. Differenze:
   ricarica, velocità e corrente chiesta (al passaggio sulla porta), cosa offre (foto, file, internet
   via cavo: icone, il nome al passaggio) e il chip di un iPhone dal suo seriale (che non viene dato). Da `usbmuxd` se c'è (il
   bridge, `phones`, senza abbinamento): nome, modello e versione di un dispositivo Apple; il nome
-  solo a un admin o alla postazione dove è collegato.
+  solo a un admin o alla postazione dove è collegato; di nuovo appena usbmuxd dice che uno è arrivato,
+  andato o autorizzato (Autorizza sul telefono). Ricarica lenta, normale, rapida: tre icone.
 - Mostra: premuto di nuovo, l'anello riparte pieno con i cinque secondi; sugli schermi delle
   postazioni la scheda nuova prende il posto di quella vecchia. Hyprland non sfoca più il layer di
   Mostra (sfocava l'ombra della scheda in un riquadro spostato in basso).

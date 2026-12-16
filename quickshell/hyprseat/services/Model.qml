@@ -281,17 +281,18 @@ Singleton {
     // by device id: {name, model, version, class}
     property var phones: ({})
 
+    function setPhones(list: var): void {
+        const m = {};
+        for (const p of list || [])
+            m[p.device] = p;
+        root.phones = m;
+    }
     function askPhones(): void {
         if (!Service.devices.some(d => d.present && d.id.includes(":05ac:"))) {
             root.phones = {};
             return;
         }
-        Service.ask("phones", {}, r => {
-            const m = {};
-            for (const p of (r && r.phones) || [])
-                m[p.device] = p;
-            root.phones = m;
-        });
+        Service.ask("phones", {}, r => root.setPhones(r && r.phones));
     }
     // usbmuxd comes up with the phone and takes a moment: asked twice after a change
     Timer {
@@ -314,6 +315,10 @@ Singleton {
 
         function onDevicesChanged(): void {
             phonesSoon.restart();
+        }
+        // usbmuxd's news, through the bridge: a phone trusted tells more at once
+        function onPhonesTold(list: var): void {
+            root.setPhones(list);
         }
     }
     // and now and then while one is plugged in: unlocked, a phone tells more
@@ -378,20 +383,34 @@ Singleton {
         const all = { photos: ["photo_library", T.tr("Photos")], files: ["folder", T.tr("Files")], network: ["lan", T.tr("Internet through the cable")] };
         return ((d && d.about && d.about.can) || []).filter(c => all[c]).map(c => ({ icon: all[c][0], label: all[c][1] }));
     }
-    // its battery, in words: "55%", "charging", ""
+    // how it charges, as an icon and its name: slowly, normally, fast, full
+    function chargeOf(d: var): var {
+        const c = ((d && d.about) || {}).charging;
+        const all = {
+            slow: ["battery_charging_30", T.tr("Charging slowly")],
+            charging: ["battery_charging_full", T.tr("Charging")],
+            fast: ["bolt", T.tr("Fast charging")],
+            full: ["battery_full", T.tr("Charged")]
+        };
+        return all[c] ? { icon: all[c][0], label: all[c][1] } : null;
+    }
+    // its battery as a percentage, when it says it: "55%"
     function batteryText(d: var): string {
         const a = (d && d.about) || {};
-        if (a.battery !== undefined)
-            return a.charging === "charging" ? T.f("{n}%, charging", { n: a.battery }) : a.battery + "%";
-        return { charging: T.tr("Charging"), slow: T.tr("Charging slowly"), full: T.tr("Charged") }[a.charging] || "";
+        return a.battery !== undefined ? a.battery + "%" : "";
     }
     function batteryIcon(d: var): string {
         const a = (d && d.about) || {};
-        if (a.charging === "charging" || a.charging === "slow")
-            return "battery_charging_full";
-        if (a.battery === undefined)
-            return "battery_full";
+        const c = root.chargeOf(d);
+        if (c)
+            return c.icon;
         return a.battery < 15 ? "battery_alert" : a.battery < 50 ? "battery_3_bar" : a.battery < 85 ? "battery_5_bar" : "battery_full";
+    }
+    // the small icons of a device's row: how it charges (when no percentage says it), then what
+    // it offers
+    function badges(d: var): var {
+        const c = root.chargeOf(d);
+        return (c && root.batteryText(d) === "" ? [c] : []).concat(root.offers(d));
     }
     // the link, for the curious: "USB 2 · 480 Mbit/s · asks 500 mA"
     function linkLine(d: var): string {

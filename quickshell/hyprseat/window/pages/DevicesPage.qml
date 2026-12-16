@@ -368,7 +368,7 @@ Page {
                     }
                 }
             }
-            // what else it offers: photos, files, internet through the cable
+            // how it charges, what else it offers: photos, files, internet through the cable
             Row {
                 spacing: Theme.px(2)
                 visible: offersRep.count > 0
@@ -376,7 +376,7 @@ Page {
                 Repeater {
                     id: offersRep
 
-                    model: Model.offers(row.device)
+                    model: Model.badges(row.device)
 
                     delegate: Item {
                         id: offer
@@ -405,10 +405,20 @@ Page {
                 }
             }
             Tag {
+                id: batteryTag
+
                 visible: Model.batteryText(row.device) !== ""
                 kind: (row.device.about || {}).battery < 15 ? "warn" : ""
                 icon: Model.batteryIcon(row.device)
                 text: Model.batteryText(row.device)
+
+                HoverHandler {
+                    id: batteryHover
+                }
+                Tip {
+                    text: Model.chargeOf(row.device) ? Model.chargeOf(row.device).label : ""
+                    shown: batteryHover.hovered
+                }
             }
             Tag {
                 visible: page.keeps(row.device)

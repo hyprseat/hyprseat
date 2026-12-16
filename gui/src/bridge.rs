@@ -13,8 +13,9 @@
 //! the API's `watch` with the answer of its op (`seats` with `status`'s, ...), `sessions` (logind:
 //! who is signed in where, since when, locked or not), `dpms` (each connector: on or off), and
 //! `service` (`{"up": bool}`: the service went away or came back; on coming back every kind is
-//! sent again), and `tray` (`{"do": "panel", "x", "y"}`, `"window"` or `"settings"`: what the icon
-//! was asked). Seats that stop are remembered for `recent` (`$XDG_STATE_HOME/hyprseat`).
+//! sent again), `tray` (`{"do": "panel", "x", "y"}`, `"window"` or `"settings"`: what the icon
+//! was asked), and `phones` (`{"phones": [...]}`, as the op: when usbmuxd says one came, went or
+//! was trusted). Seats that stop are remembered for `recent` (`$XDG_STATE_HOME/hyprseat`).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -564,6 +565,25 @@ pub fn run() -> std::process::ExitCode {
     {
         let out = out.clone();
         std::thread::spawn(move || poll(out));
+    }
+    {
+        // Apple devices: what they tell, again when usbmuxd says one came, went or was trusted
+        // (a phone just trusted, or just plugged in, answers after a moment: asked twice)
+        let out = out.clone();
+        let last = Mutex::new(Value::Null);
+        std::thread::spawn(move || {
+            apple::listen(|| {
+                for wait in [800, 3000] {
+                    std::thread::sleep(Duration::from_millis(wait));
+                    let now = json!(apple::phones());
+                    let mut last = last.lock().unwrap();
+                    if *last != now {
+                        out.line(&json!({"event": "phones", "data": {"phones": now}}));
+                        *last = now;
+                    }
+                }
+            })
+        });
     }
     let mut pending = Vec::new();
     for line in std::io::stdin().lock().lines() {
