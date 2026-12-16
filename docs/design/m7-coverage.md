@@ -319,7 +319,7 @@ finestra, una volta sola. Differenze:
   tasto»); un tasto senza modificatori lo dice invece di restare muto.
 - Dispositivi, più di un nome (16/12): dal kernel, per tutti (API `devices.about`): batteria e
   ricarica, velocità e corrente chiesta (al passaggio sulla porta), cosa offre (foto, file, internet
-  via cavo) e il chip di un iPhone dal suo seriale (che non viene dato). Da `usbmuxd` se c'è (il
+  via cavo: icone, il nome al passaggio) e il chip di un iPhone dal suo seriale (che non viene dato). Da `usbmuxd` se c'è (il
   bridge, `phones`, senza abbinamento): nome, modello e versione di un dispositivo Apple; il nome
   solo a un admin o alla postazione dove è collegato.
 - Mostra: premuto di nuovo, l'anello riparte pieno con i cinque secondi; sugli schermi delle

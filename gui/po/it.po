@@ -78,7 +78,7 @@ msgstr "Postazione {n}"
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:27
 #: quickshell/hyprseat/window/pages/DevicesPage.qml:46
 #: quickshell/hyprseat/window/pages/DevicesPage.qml:92
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:419
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:455
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:231
 #: quickshell/hyprseat/window/pages/ScreensPage.qml:42
 #: quickshell/hyprseat/window/pages/SeatPage.qml:27
@@ -192,7 +192,7 @@ msgid "With what is plugged into it, now and later."
 msgstr "Con quello che ci è collegato, ora e dopo."
 
 #: quickshell/hyprseat/services/Actions.qml:135 quickshell/hyprseat/services/Actions.qml:211
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:439
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:475
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:384
 msgid "Move"
 msgstr "Sposta"
@@ -535,7 +535,7 @@ msgstr "Tastiera"
 msgid "Mouse"
 msgstr "Mouse"
 
-#: quickshell/hyprseat/services/Model.qml:244 quickshell/hyprseat/services/Model.qml:403
+#: quickshell/hyprseat/services/Model.qml:244 quickshell/hyprseat/services/Model.qml:418
 msgid "Touchpad"
 msgstr "Touchpad"
 
@@ -567,124 +567,124 @@ msgstr "Unità"
 msgid "Device"
 msgstr "Dispositivo"
 
-#: quickshell/hyprseat/services/Model.qml:359
+#: quickshell/hyprseat/services/Model.qml:372
 #, rust-format
 msgid "{chip}: iPhone {models}"
 msgstr "{chip}: iPhone {models}"
 
-#: quickshell/hyprseat/services/Model.qml:361
-msgid "photos"
-msgstr "foto"
+#: quickshell/hyprseat/services/Model.qml:378
+msgid "Photos"
+msgstr "Foto"
 
-#: quickshell/hyprseat/services/Model.qml:361
-msgid "files"
-msgstr "file"
+#: quickshell/hyprseat/services/Model.qml:378
+msgid "Files"
+msgstr "File"
 
-#: quickshell/hyprseat/services/Model.qml:361
-msgid "internet through the cable"
-msgstr "internet via cavo"
+#: quickshell/hyprseat/services/Model.qml:378
+msgid "Internet through the cable"
+msgstr "Internet via cavo"
 
-#: quickshell/hyprseat/services/Model.qml:370
+#: quickshell/hyprseat/services/Model.qml:385
 #, rust-format
 msgid "{n}%, charging"
 msgstr "{n}%, in carica"
 
-#: quickshell/hyprseat/services/Model.qml:371
+#: quickshell/hyprseat/services/Model.qml:386
 msgid "Charging"
 msgstr "In carica"
 
-#: quickshell/hyprseat/services/Model.qml:371
+#: quickshell/hyprseat/services/Model.qml:386
 msgid "Charging slowly"
 msgstr "In carica lenta"
 
-#: quickshell/hyprseat/services/Model.qml:371
+#: quickshell/hyprseat/services/Model.qml:386
 msgid "Charged"
 msgstr "Carico"
 
-#: quickshell/hyprseat/services/Model.qml:390
+#: quickshell/hyprseat/services/Model.qml:405
 #, rust-format
 msgid "asks {ma} mA"
 msgstr "chiede {ma} mA"
 
-#: quickshell/hyprseat/services/Model.qml:402
+#: quickshell/hyprseat/services/Model.qml:417
 msgid "Laptop keyboard"
 msgstr "Tastiera del portatile"
 
-#: quickshell/hyprseat/services/Model.qml:404
+#: quickshell/hyprseat/services/Model.qml:419
 msgid "Built-in pointer"
 msgstr "Puntatore integrato"
 
-#: quickshell/hyprseat/services/Model.qml:405
+#: quickshell/hyprseat/services/Model.qml:420
 msgid "Built-in webcam"
 msgstr "Webcam integrata"
 
-#: quickshell/hyprseat/services/Model.qml:406
+#: quickshell/hyprseat/services/Model.qml:421
 msgid "Built-in audio"
 msgstr "Audio integrato"
 
-#: quickshell/hyprseat/services/Model.qml:411
+#: quickshell/hyprseat/services/Model.qml:426
 #, rust-format
 msgid "Port {port}"
 msgstr "Porta {port}"
 
-#: quickshell/hyprseat/services/Model.qml:427
+#: quickshell/hyprseat/services/Model.qml:442
 msgid "internal"
 msgstr "interno"
 
-#: quickshell/hyprseat/services/Model.qml:478 quickshell/hyprseat/window/pages/PeoplePage.qml:98
+#: quickshell/hyprseat/services/Model.qml:493 quickshell/hyprseat/window/pages/PeoplePage.qml:98
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:152
 msgid "Admin"
 msgstr "Admin"
 
-#: quickshell/hyprseat/services/Model.qml:478
+#: quickshell/hyprseat/services/Model.qml:493
 msgid "Seat user"
 msgstr "Utente delle postazioni"
 
-#: quickshell/hyprseat/services/Model.qml:494
+#: quickshell/hyprseat/services/Model.qml:509
 msgid "just now"
 msgstr "adesso"
 
-#: quickshell/hyprseat/services/Model.qml:496
+#: quickshell/hyprseat/services/Model.qml:511
 #, rust-format
 msgid "{n} minute ago"
 msgid_plural "{n} minutes ago"
 msgstr[0] "un minuto fa"
 msgstr[1] "{n} minuti fa"
 
-#: quickshell/hyprseat/services/Model.qml:499
+#: quickshell/hyprseat/services/Model.qml:514
 #, rust-format
 msgid "{n} hour ago"
 msgid_plural "{n} hours ago"
 msgstr[0] "un’ora fa"
 msgstr[1] "{n} ore fa"
 
-#: quickshell/hyprseat/services/Model.qml:504
+#: quickshell/hyprseat/services/Model.qml:519
 #, rust-format
 msgid "yesterday, {time}"
 msgstr "ieri, {time}"
 
-#: quickshell/hyprseat/services/Model.qml:506
+#: quickshell/hyprseat/services/Model.qml:521
 #, rust-format
 msgid "{n} day ago"
 msgid_plural "{n} days ago"
 msgstr[0] "{n} giorno fa"
 msgstr[1] "{n} giorni fa"
 
-#: quickshell/hyprseat/services/Model.qml:528 quickshell/hyprseat/services/Model.qml:531
+#: quickshell/hyprseat/services/Model.qml:543 quickshell/hyprseat/services/Model.qml:546
 #, rust-format
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "un minuto"
 msgstr[1] "{n} minuti"
 
-#: quickshell/hyprseat/services/Model.qml:530
+#: quickshell/hyprseat/services/Model.qml:545
 #, rust-format
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] "un’ora"
 msgstr[1] "{n} ore"
 
-#: quickshell/hyprseat/services/Model.qml:531
+#: quickshell/hyprseat/services/Model.qml:546
 #, rust-format
 msgid "{hours} and {minutes}"
 msgstr "{hours} e {minutes}"
@@ -1731,7 +1731,7 @@ msgid "open the page"
 msgstr "apri la pagina"
 
 #: quickshell/hyprseat/window/dialogs/ShareDialog.qml:42
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:452
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:488
 #, rust-format
 msgid "Share {device}"
 msgstr "Condividi {device}"
@@ -1976,34 +1976,34 @@ msgstr "Mostra tutti"
 msgid "Nothing plugged in"
 msgstr "Niente collegato"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:380
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:416
 msgid "Stays here"
 msgstr "Resta qui"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:386
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:422
 #, rust-format
 msgid "Shared with {seats}"
 msgstr "Condiviso con {seats}"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:392
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:428
 msgid "The whole hub"
 msgstr "Tutto l’hub"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:398
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:434
 msgid "The whole port"
 msgstr "Tutta la porta"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:404
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:440
 #: quickshell/hyprseat/window/pages/SeatPage.qml:818
 msgid "Not plugged in"
 msgstr "Scollegato"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:459
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:495
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:456
 msgid "Forget"
 msgstr "Dimentica"
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:466
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:502
 msgid "Free it"
 msgstr "Libera"
 
@@ -3725,7 +3725,7 @@ msgstr[1] ""
 "{n} file sono ancora aperti: {files}. Chiudili, o espelli comunque e perdi le modifiche non "
 "salvate."
 
-#: quickshell/hyprseat/services/Model.qml:427
+#: quickshell/hyprseat/services/Model.qml:442
 msgctxt "feminine"
 msgid "internal"
 msgstr "interna"
@@ -4637,6 +4637,15 @@ msgstr "aperto in {}"
 msgctxt "service"
 msgid "no free name for {name}"
 msgstr "nessun nome libero per {name}"
+
+#~ msgid "photos"
+#~ msgstr "foto"
+
+#~ msgid "files"
+#~ msgstr "file"
+
+#~ msgid "internet through the cable"
+#~ msgstr "internet via cavo"
 
 #~ msgid "Stays with the Main seat"
 #~ msgstr "Resta alla Principale"

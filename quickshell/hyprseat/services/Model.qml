@@ -357,8 +357,7 @@ Singleton {
             "A18": "16, 16 Plus, 16 Pro, 16e"
         }[chip] || "";
     }
-    // what the device is beyond its name, in a few words: "iPhone 15 Pro · iOS 18.2 · photos,
-    // internet through the cable"
+    // what the device is beyond its name, in a few words: "iPhone 15 Pro · iOS 18.2"
     function aboutLine(d: var): string {
         if (!d)
             return "";
@@ -372,10 +371,12 @@ Singleton {
             const m = root.chipModels(a.chip);
             parts.push(m ? T.f("{chip}: iPhone {models}", { chip: a.chip, models: m }) : a.chip);
         }
-        const can = (a.can || []).map(c => ({ photos: T.tr("photos"), files: T.tr("files"), network: T.tr("internet through the cable") }[c])).filter(x => x);
-        if (can.length)
-            parts.push(T.list(can));
         return parts.join(" · ");
+    }
+    // what it offers besides its kinds, as small icons with their names (on hover)
+    function offers(d: var): var {
+        const all = { photos: ["photo_library", T.tr("Photos")], files: ["folder", T.tr("Files")], network: ["lan", T.tr("Internet through the cable")] };
+        return ((d && d.about && d.about.can) || []).filter(c => all[c]).map(c => ({ icon: all[c][0], label: all[c][1] }));
     }
     // its battery, in words: "55%", "charging", ""
     function batteryText(d: var): string {

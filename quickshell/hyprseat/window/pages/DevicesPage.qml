@@ -368,6 +368,42 @@ Page {
                     }
                 }
             }
+            // what else it offers: photos, files, internet through the cable
+            Row {
+                spacing: Theme.px(2)
+                visible: offersRep.count > 0
+
+                Repeater {
+                    id: offersRep
+
+                    model: Model.offers(row.device)
+
+                    delegate: Item {
+                        id: offer
+
+                        required property var modelData
+
+                        width: Theme.px(26)
+                        height: Theme.px(26)
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: modelData.label
+
+                        Icon {
+                            anchors.centerIn: parent
+                            name: offer.modelData.icon
+                            size: 18
+                            color: Theme.onv
+                        }
+                        HoverHandler {
+                            id: offerHover
+                        }
+                        Tip {
+                            text: offer.modelData.label
+                            shown: offerHover.hovered
+                        }
+                    }
+                }
+            }
             Tag {
                 visible: Model.batteryText(row.device) !== ""
                 kind: (row.device.about || {}).battery < 15 ? "warn" : ""
