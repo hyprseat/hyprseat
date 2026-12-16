@@ -247,6 +247,9 @@ pub struct Output {
     pub mode: Option<String>,
     /// The seat it belongs to, if any.
     pub seat: Option<String>,
+    /// The picture's width and height in millimetres, from its EDID, when it says.
+    #[serde(default)]
+    pub size_mm: Option<[u32; 2]>,
 }
 
 /// The device `identify` saw used.
@@ -322,6 +325,24 @@ pub struct Media {
     pub fstype: String,
     pub label: String,
     pub doors: Vec<MediaDoor>,
+    /// Its size and what is used of it, in bytes; absent while it is not mounted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    /// Who ejected it and has not mounted it again, while it is still plugged in (only the
+    /// caller, for anyone but admins). Everyone in it: it can be unplugged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ejected: Vec<String>,
+}
+
+/// A file a program has open on a drive (see `Response::open`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenFile {
+    pub program: String,
+    pub pid: u32,
+    /// Under the door: `Documenti/relazione.odt`; empty for the drive itself (a program is in it).
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,6 +441,9 @@ pub struct Response {
     /// open on it (`name (pid)`); `force` closes it anyway.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub busy: Option<Vec<String>>,
+    /// `eject` refused because something is open there: what, and in which program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Vec<OpenFile>>,
 }
 
 impl Response {

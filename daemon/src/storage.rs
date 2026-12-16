@@ -204,13 +204,28 @@ pub struct MediaInfo {
     pub label: String,
     /// (uid, path, read-only)
     pub doors: Vec<(u32, PathBuf, bool)>,
+    /// Its size and what is used of it, in bytes; None while it is not mounted.
+    pub size: Option<u64>,
+    pub used: Option<u64>,
+    /// Who closed their door and has not opened it again, while it is still plugged in.
+    pub ejected: Vec<u32>,
+}
+
+/// A file a program has open under a door.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenFile {
+    /// The program's name, as the kernel knows it (`soffice.bin`).
+    pub program: String,
+    pub pid: u32,
+    /// Under the door: `Documenti/relazione.odt`; empty for the door itself.
+    pub path: String,
 }
 
 #[derive(Default)]
 struct State {
     mounted: BTreeMap<String, Mounted>,
     /// (filesystem, uid): doors their users closed, kept closed until the filesystem goes away.
-    ejected: BTreeSet<(String, u32)>,
+    ejected: BTreeMap<(String, u32), Fs>,
     /// Claims being moved: their filesystems stay unmounted meanwhile.
     held: Vec<Claim>,
 }
@@ -326,7 +341,7 @@ impl Storage {
                 }
                 let doors: Vec<Door> = doors
                     .iter()
-                    .filter(|d| !st.ejected.contains(&(f.key(), d.user.uid)))
+                    .filter(|d| !st.ejected.contains_key(&(f.key(), d.user.uid)))
                     .cloned()
                     .collect();
                 if !doors.is_empty() {
@@ -335,7 +350,7 @@ impl Storage {
             }
         }
         // a closed door opens again once its filesystem is gone and back
-        st.ejected.retain(|(k, _)| present.contains(k));
+        st.ejected.retain(|(k, _), _| present.contains(k));
 
         let gone: Vec<String> = st
             .mounted
@@ -453,7 +468,8 @@ impl Storage {
             m.doors.remove(&uid);
             let dev = m.fs.dev.clone();
             let last = m.doors.is_empty();
-            st.ejected.insert((k.clone(), uid));
+            let f = m.fs.clone();
+            st.ejected.insert((k.clone(), uid), f);
             if last {
                 let m = st.mounted.remove(&k).expect("listed");
                 self.unmount(m, false);
@@ -473,26 +489,68 @@ impl Storage {
             .map(|f| f.key())
             .collect();
         let before = st.ejected.len();
-        st.ejected.retain(|(k, u)| !(*u == uid && keys.contains(k)));
+        st.ejected
+            .retain(|(k, u), _| !(*u == uid && keys.contains(k)));
         before - st.ejected.len()
     }
 
-    /// What is mounted, and for whom.
+    /// What is mounted, and for whom; and what is still plugged in that someone ejected.
     pub fn media(&self) -> Vec<MediaInfo> {
         let st = self.state.lock().unwrap();
-        st.mounted
-            .values()
-            .map(|m| MediaInfo {
-                dev: m.fs.dev.clone(),
-                fstype: m.fs.fstype.clone(),
-                label: m.fs.label.clone(),
-                doors: m
-                    .doors
-                    .iter()
-                    .map(|(uid, (p, ro))| (*uid, p.clone(), *ro))
-                    .collect(),
+        let ejected = |key: &str| -> Vec<u32> {
+            st.ejected
+                .keys()
+                .filter(|(k, _)| k == key)
+                .map(|(_, u)| *u)
+                .collect()
+        };
+        let mut out: Vec<MediaInfo> = st
+            .mounted
+            .iter()
+            .map(|(k, m)| {
+                let space = space_of(&m.neutral);
+                MediaInfo {
+                    dev: m.fs.dev.clone(),
+                    fstype: m.fs.fstype.clone(),
+                    label: m.fs.label.clone(),
+                    doors: m
+                        .doors
+                        .iter()
+                        .map(|(uid, (p, ro))| (*uid, p.clone(), *ro))
+                        .collect(),
+                    size: space.map(|s| s.0),
+                    used: space.map(|s| s.1),
+                    ejected: ejected(k),
+                }
             })
-            .collect()
+            .collect();
+        let mut seen: BTreeSet<&String> = st.mounted.keys().collect();
+        for ((k, _), f) in &st.ejected {
+            if seen.insert(k) {
+                out.push(MediaInfo {
+                    dev: f.dev.clone(),
+                    fstype: f.fstype.clone(),
+                    label: f.label.clone(),
+                    doors: Vec::new(),
+                    size: None,
+                    used: None,
+                    ejected: ejected(k),
+                });
+            }
+        }
+        out
+    }
+
+    /// What `uid`'s programs have open under their doors to the filesystems of `claims`.
+    pub fn open_files(&self, claims: &[Claim], uid: u32) -> Vec<OpenFile> {
+        let st = self.state.lock().unwrap();
+        let doors: Vec<PathBuf> = claims
+            .iter()
+            .flat_map(|c| claim_filesystems(&self.host, c))
+            .filter_map(|f| st.mounted.get(&f.key()))
+            .filter_map(|m| m.doors.get(&uid).map(|(p, _)| p.clone()))
+            .collect();
+        open_under(&self.host, &doors, uid)
     }
 
     /// Unmounts everything (the daemon stops).
@@ -625,13 +683,31 @@ impl std::fmt::Display for EjectError {
     }
 }
 
-/// The processes of `uid` with a file, a directory or a mapping under one of `dirs`: `name (pid)`.
-/// Other users' are not named: only theirs can be open through the caller's door anyway.
-pub fn users_of(host: &Host, dirs: &[PathBuf], uid: u32) -> Vec<String> {
+/// Size and used, in bytes, of the filesystem mounted at `p`.
+fn space_of(p: &Path) -> Option<(u64, u64)> {
+    let c = cstr(p).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid C string and a zeroed statvfs the call fills in.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let block = s.f_frsize as u64;
+    let size = s.f_blocks as u64 * block;
+    Some((size, size.saturating_sub(s.f_bfree as u64 * block)))
+}
+
+/// What the processes of `uid` have open under one of `dirs` (files, directories they are in,
+/// mappings), by process, each file once; paths under their door. Other users' are not looked
+/// at: only theirs can be open through that user's door anyway.
+pub fn open_under(host: &Host, dirs: &[PathBuf], uid: u32) -> Vec<OpenFile> {
     let Ok(procs) = fs::read_dir(&host.proc_) else {
         return Vec::new();
     };
-    let under = |p: &Path| dirs.iter().any(|d| p.starts_with(d));
+    let rel = |p: &Path| -> Option<String> {
+        dirs.iter()
+            .find_map(|d| p.strip_prefix(d).ok())
+            .map(|r| r.display().to_string())
+    };
     let mut out = Vec::new();
     for e in procs.flatten() {
         let name = e.file_name();
@@ -642,28 +718,42 @@ pub fn users_of(host: &Host, dirs: &[PathBuf], uid: u32) -> Vec<String> {
         if fs::metadata(&dir).map(|m| m.uid()).ok() != Some(uid) {
             continue;
         }
-        let mut uses = ["cwd", "root", "exe"]
-            .iter()
-            .any(|l| fs::read_link(dir.join(l)).is_ok_and(|t| under(&t)));
-        if !uses {
-            uses = fs::read_dir(dir.join("fd")).is_ok_and(|fds| {
-                fds.flatten()
-                    .any(|f| fs::read_link(f.path()).is_ok_and(|t| under(&t)))
-            });
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        for l in ["cwd", "root", "exe"] {
+            files.extend(fs::read_link(dir.join(l)).ok().and_then(|t| rel(&t)));
         }
-        if !uses {
-            uses = fs::read_to_string(dir.join("maps")).is_ok_and(|maps| {
+        if let Ok(fds) = fs::read_dir(dir.join("fd")) {
+            files.extend(
+                fds.flatten()
+                    .filter_map(|f| rel(&fs::read_link(f.path()).ok()?)),
+            );
+        }
+        if let Ok(maps) = fs::read_to_string(dir.join("maps")) {
+            files.extend(
                 maps.lines()
                     .filter_map(|l| l.split_whitespace().nth(5))
-                    .any(|f| under(Path::new(f)))
-            });
+                    .filter_map(|f| rel(Path::new(f))),
+            );
         }
-        if uses {
-            let comm = fs::read_to_string(dir.join("comm")).unwrap_or_default();
-            out.push(format!("{} ({pid})", comm.trim()));
-        }
+        let comm = fs::read_to_string(dir.join("comm")).unwrap_or_default();
+        out.extend(files.into_iter().map(|path| OpenFile {
+            program: comm.trim().to_string(),
+            pid,
+            path,
+        }));
     }
-    out.sort();
+    out.sort_by(|a, b| (&a.program, a.pid, &a.path).cmp(&(&b.program, b.pid, &b.path)));
+    out
+}
+
+/// The processes of `uid` with a file, a directory or a mapping under one of `dirs`: `name (pid)`.
+/// Other users' are not named: only theirs can be open through the caller's door anyway.
+pub fn users_of(host: &Host, dirs: &[PathBuf], uid: u32) -> Vec<String> {
+    let mut out: Vec<String> = open_under(host, dirs, uid)
+        .into_iter()
+        .map(|o| format!("{} ({})", o.program, o.pid))
+        .collect();
+    out.dedup();
     out
 }
 
@@ -925,6 +1015,60 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_files_under_a_door() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("hyprseat-open-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let door = root.join("media/u/STICK");
+        let proc_ = root.join("proc");
+        let me = unsafe { libc::getuid() };
+        // an editor with a file open on the stick, a shell in a folder of it, one elsewhere
+        let p = |pid: u32, comm: &str| {
+            let d = proc_.join(pid.to_string());
+            fs::create_dir_all(d.join("fd")).unwrap();
+            fs::write(d.join("comm"), format!("{comm}\n")).unwrap();
+            d
+        };
+        let ed = p(10, "soffice.bin");
+        symlink(door.join("Documenti/relazione.odt"), ed.join("fd/3")).unwrap();
+        symlink(door.join("Documenti/relazione.odt"), ed.join("fd/4")).unwrap();
+        symlink("/home/u/x", ed.join("fd/5")).unwrap();
+        let sh = p(11, "fish");
+        symlink(door.join("Foto"), sh.join("cwd")).unwrap();
+        let other = p(12, "foot");
+        symlink("/home/u", other.join("cwd")).unwrap();
+        let host = Host {
+            sys: root.join("sys"),
+            dev: root.join("dev"),
+            proc_: proc_.clone(),
+            udev_data: root.join("udev"),
+            rules_dir: root.join("rules"),
+            udevadm: None,
+            allow_ports: Vec::new(),
+            broker: None,
+        };
+        let open = open_under(&host, std::slice::from_ref(&door), me);
+        let got: Vec<(&str, u32, &str)> = open
+            .iter()
+            .map(|o| (o.program.as_str(), o.pid, o.path.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("fish", 11, "Foto"),
+                ("soffice.bin", 10, "Documenti/relazione.odt")
+            ]
+        );
+        assert_eq!(
+            users_of(&host, &[door], me),
+            ["fish (11)", "soffice.bin (10)"]
+        );
+        // someone else's processes are not looked at
+        assert!(open_under(&host, &[root.join("media")], me + 1).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn names_are_one_directory() {

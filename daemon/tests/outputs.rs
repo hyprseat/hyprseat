@@ -100,6 +100,7 @@ fn connectors_monitors_and_modes() {
             maker: "SAM".into(),
             model: "SAMSUNG".into(),
             serial: String::new(),
+            size_mm: None,
         })
     );
 

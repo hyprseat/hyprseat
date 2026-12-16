@@ -29,6 +29,8 @@ pub struct Monitor {
     /// Its model name, when it gives one.
     pub model: String,
     pub serial: String,
+    /// Its picture's width and height in millimetres, when it says (a projector does not).
+    pub size_mm: Option<(u32, u32)>,
 }
 
 /// Every connector of every card, sorted by card and name.
@@ -91,8 +93,20 @@ pub fn parse_edid(e: &[u8]) -> Option<Monitor> {
         .into_iter()
         .collect::<Option<String>>()
         .unwrap_or_default();
+    // the first detailed timing has the size in mm; the base block only in cm
+    let t = &e[54..72];
+    let dtd = (t[0] != 0 || t[1] != 0).then(|| {
+        (
+            (u32::from(t[14] >> 4) << 8) | u32::from(t[12]),
+            (u32::from(t[14] & 0x0f) << 8) | u32::from(t[13]),
+        )
+    });
+    let size_mm = dtd.filter(|(w, h)| *w > 0 && *h > 0).or_else(|| {
+        (e[21] > 0 && e[22] > 0).then(|| (u32::from(e[21]) * 10, u32::from(e[22]) * 10))
+    });
     let mut m = Monitor {
         maker,
+        size_mm,
         ..Default::default()
     };
     // four 18-byte descriptors; display descriptors start with three zero bytes
@@ -150,6 +164,22 @@ mod tests {
         assert_eq!(m.maker, "SAM");
         assert_eq!(m.model, "SAMSUNG");
         assert_eq!(m.serial, "H1AK500000");
+        assert_eq!(m.size_mm, None);
+    }
+
+    #[test]
+    fn edid_size() {
+        let mut e = edid("BOE", "NE160QDM", "");
+        e[21] = 34;
+        e[22] = 22;
+        // not a timing: the size in cm
+        assert_eq!(parse_edid(&e).unwrap().size_mm, Some((340, 220)));
+        // a timing (pixel clock set) of 1209 x 680 mm
+        e[54..56].copy_from_slice(&[0x10, 0x27]);
+        e[54 + 12] = (1209 & 0xff) as u8;
+        e[54 + 13] = (680 & 0xff) as u8;
+        e[54 + 14] = ((1209 >> 8) << 4 | (680 >> 8)) as u8;
+        assert_eq!(parse_edid(&e).unwrap().size_mm, Some((1209, 680)));
     }
 
     #[test]

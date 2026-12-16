@@ -226,6 +226,7 @@ mod tests {
             model: model.into(),
             mode: None,
             seat: None,
+            size_mm: None,
         }
     }
 

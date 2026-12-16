@@ -1179,6 +1179,16 @@ impl Daemon {
             }
             Err(storage::EjectError::Busy(who)) => Response {
                 busy: Some(who.clone()),
+                open: Some(
+                    st.open_files(std::slice::from_ref(&id), peer.uid)
+                        .into_iter()
+                        .map(|o| api::OpenFile {
+                            program: o.program,
+                            pid: o.pid,
+                            path: o.path,
+                        })
+                        .collect(),
+                ),
                 ..Response::err(
                     ErrorKind::Refused,
                     if who.is_empty() {
@@ -1764,6 +1774,7 @@ impl Daemon {
                     maker: m.maker,
                     model: m.model,
                     mode: c.mode,
+                    size_mm: m.size_mm.map(|(w, h)| [w, h]),
                 }
             })
             .collect()
@@ -1789,7 +1800,7 @@ impl Daemon {
                         readonly: *ro,
                     })
                     .collect();
-                if !all && doors.is_empty() {
+                if !all && doors.is_empty() && !m.ejected.contains(&peer.uid) {
                     return None;
                 }
                 let device = claims
@@ -1801,12 +1812,21 @@ impl Daemon {
                     })
                     .map(device_string)
                     .unwrap_or_default();
+                let ejected: Vec<String> = m
+                    .ejected
+                    .iter()
+                    .filter(|uid| all || **uid == peer.uid)
+                    .map(|uid| User::name_of(*uid).unwrap_or_else(|| uid.to_string()))
+                    .collect();
                 Some(api::Media {
                     device,
                     dev: m.dev.display().to_string(),
                     fstype: m.fstype,
                     label: m.label,
                     doors,
+                    size: m.size,
+                    used: m.used,
+                    ejected,
                 })
             })
             .collect()

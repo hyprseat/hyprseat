@@ -109,6 +109,22 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
+/// Bytes as people read them: `1.2 GB` (powers of 1000, as drives are sold).
+fn gb(n: u64) -> String {
+    let units = ["B", "kB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i + 1 < units.len() {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 || v >= 100.0 {
+        format!("{v:.0} {}", units[i])
+    } else {
+        format!("{v:.1} {}", units[i])
+    }
+}
+
 fn call(socket: &std::path::Path, op: Op) -> Result<Response, String> {
     let sock = unix::connect(socket)
         .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;
@@ -733,10 +749,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         "media" => {
             for m in call(&socket, Op::Media)?.media.unwrap_or_default() {
-                println!("{}	{}	{}	{}", m.device, m.dev, m.fstype, m.label);
+                let space = match (m.used, m.size) {
+                    (Some(u), Some(s)) => format!("{}/{}", gb(u), gb(s)),
+                    _ => "-".into(),
+                };
+                println!(
+                    "{}\t{}\t{}\t{}\t{space}",
+                    m.device, m.dev, m.fstype, m.label
+                );
                 for d in m.doors {
                     let ro = if d.readonly { "\tread-only" } else { "" };
                     println!("\t{}\t{}{ro}", d.user, d.path);
+                }
+                for u in m.ejected {
+                    println!("\t{u}\tejected");
                 }
             }
         }
