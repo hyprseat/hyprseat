@@ -63,11 +63,13 @@ msgstr "Persone"
 
 #: gui/src/main.rs:272 gui/src/pages/system.rs:22 quickshell/hyprseat/window/Sidebar.qml:136
 #: quickshell/hyprseat/window/dialogs/SearchDialog.qml:77
+#: quickshell/hyprseat/window/pages/SystemPage.qml:105
 msgid "System"
 msgstr "Sistema"
 
 #: gui/src/main.rs:277 gui/src/pages/settings.rs:42 gui/src/panel.rs:78 gui/src/tray.rs:128
 #: quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77
+#: quickshell/hyprseat/window/pages/SystemPage.qml:77
 msgid "Settings"
 msgstr "Impostazioni"
 
@@ -450,6 +452,7 @@ msgstr "Persona"
 #: gui/src/pages/setups.rs:286 gui/src/ui.rs:456 gui/src/ui.rs:457
 #: quickshell/hyprseat/services/Actions.qml:128 quickshell/hyprseat/services/Model.qml:84
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:191
+#: quickshell/hyprseat/window/pages/SystemPage.qml:37
 msgid "Login screen"
 msgstr "Schermata di accesso"
 
@@ -596,7 +599,7 @@ msgstr "Utenti delle postazioni"
 msgid "May sit at a seat, with their own desktop"
 msgstr "Possono sedersi a una postazione, con il proprio desktop"
 
-#: gui/src/pages/people.rs:124
+#: gui/src/pages/people.rs:124 quickshell/hyprseat/window/pages/SystemPage.qml:35
 msgid "Login screen account"
 msgstr "Account della schermata di accesso"
 
@@ -1136,7 +1139,7 @@ msgstr "Quando accedo"
 msgid "Saved as {n}"
 msgstr "Salvata come {n}"
 
-#: gui/src/pages/system.rs:38
+#: gui/src/pages/system.rs:38 quickshell/hyprseat/window/pages/SystemPage.qml:150
 msgid "Checks"
 msgstr "Controlli"
 
@@ -2422,7 +2425,9 @@ msgstr "{name} non sarà più admin."
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:56
 #, rust-format
 msgid "{name} will no longer sit at a seat. A seat they are at now keeps running until it stops."
-msgstr "{name} non potrà più sedersi a una postazione. Se ora è a una postazione, quella continua finché non si ferma."
+msgstr ""
+"{name} non potrà più sedersi a una postazione. Se ora è a una postazione, quella continua finché "
+"non si ferma."
 
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:56
 #, rust-format
@@ -2809,6 +2814,7 @@ msgid "Devices it holds"
 msgstr "Dispositivi che tiene"
 
 #: quickshell/hyprseat/window/pages/SeatPage.qml:722
+#: quickshell/hyprseat/window/pages/SystemPage.qml:401
 msgid "Log"
 msgstr "Log"
 
@@ -2903,8 +2909,9 @@ msgid "{keyboard} and {mouse}, on ports {a} and {b}"
 msgstr "{keyboard} e {mouse}, sulle porte {a} e {b}"
 
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:191
+#: quickshell/hyprseat/window/pages/SystemPage.qml:45
 msgid "No free keyboard or mouse"
-msgstr "Nessuna tastiera o mouse liberi"
+msgstr "Nessuna tastiera o mouse libero"
 
 #: quickshell/hyprseat/window/pages/SeatsPage.qml:192
 msgid "Plug in a USB keyboard and mouse: yours stay yours"
@@ -3137,6 +3144,234 @@ msgstr "Quello che gira ora resta com’è."
 #, rust-format
 msgid "{name} deleted"
 msgstr "{name} eliminato"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:25
+msgid "The service answers"
+msgstr "Il servizio risponde"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:25
+msgid "The service does not answer"
+msgstr "Il servizio non risponde"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:27
+msgid "This session lends its screens"
+msgstr "Questa sessione presta i suoi schermi"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:27
+msgid "This session does not lend its screens"
+msgstr "Questa sessione non presta i suoi schermi"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:29
+msgid "Rules read"
+msgstr "Regole lette"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:29
+msgid "The rules cannot be read"
+msgstr "Le regole non si leggono"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:31
+#, rust-format
+msgid "{name} is an admin"
+msgstr "{name} è admin"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:31
+#, rust-format
+msgid "{name} is not an admin"
+msgstr "{name} non è admin"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:33
+#, rust-format
+msgid "{n} seat user"
+msgid_plural "{n} seat users"
+msgstr[0] "{n} utente delle postazioni"
+msgstr[1] "{n} utenti delle postazioni"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:33
+msgid "Seat users that do not exist"
+msgstr "Utenti delle postazioni che non esistono"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:33
+msgid "No seat user"
+msgstr "Nessun utente delle postazioni"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:35
+msgid "No account for the login screen"
+msgstr "Nessun account per la schermata di accesso"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:37
+msgid "The login screen is missing"
+msgstr "Manca la schermata di accesso"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:39
+msgid "PAM sign-ins"
+msgstr "Accessi PAM"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:39
+msgid "PAM sign-ins are missing"
+msgstr "Mancano gli accessi PAM"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:41
+msgid "The seats’ compositor"
+msgstr "Compositor delle postazioni"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:41
+msgid "The seats’ compositor is missing"
+msgstr "Manca il compositor delle postazioni"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:43
+msgid "Screens connected"
+msgstr "Schermi collegati"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:43
+msgid "No screen for one more seat"
+msgstr "Nessuno schermo per un’altra postazione"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:45
+msgid "Keyboards and mice free"
+msgstr "Tastiere e mouse liberi"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:56
+#, rust-format
+msgid "{n} of {all} outputs"
+msgstr "{n} su {all} uscite"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:69
+msgid ""
+"For another seat plug in a USB keyboard and mouse, or move them from a seat that does not use "
+"them."
+msgstr "Per un’altra postazione collega una tastiera e un mouse USB, o spostali da una postazione che non li usa."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:69
+msgid "Go to the devices"
+msgstr "Vai ai dispositivi"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:71
+msgid "A seat needs a screen more than your desktop keeps: plug one in, or lend one of yours."
+msgstr "Una postazione ha bisogno di uno schermo in più di quelli del tuo desktop: collegane uno, o prestane uno dei tuoi."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:71
+msgid "Go to the screens"
+msgstr "Vai agli schermi"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:73
+msgid ""
+"Add exec-once = hyprseat provide to your Hyprland configuration and sign in again: seats can then "
+"use your screens."
+msgstr "Aggiungi exec-once = hyprseat provide alla configurazione di Hyprland e rientra: così le postazioni possono usare i tuoi schermi."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:75
+msgid "Without it, seats start only with a person chosen. Installing Hyprseat again makes it."
+msgstr "Senza, le postazioni partono solo con una persona scelta. Reinstallare Hyprseat lo crea."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:77
+#, rust-format
+msgid "Without it, seats start only with a person chosen. {detail}"
+msgstr "Senza, le postazioni partono solo con una persona scelta. {detail}"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:79
+#, rust-format
+msgid "Missing: {what}. Installing Hyprseat again puts them back."
+msgstr "Mancano: {what}. Reinstallare Hyprseat li rimette."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:81
+msgid "Start it with: systemctl start hyprseatd"
+msgstr "Avvialo con: systemctl start hyprseatd"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:90
+#, rust-format
+msgid "{v} + {n} patch"
+msgid_plural "{v} + {n} patches"
+msgstr[0] "{v} + {n} patch"
+msgstr[1] "{v} + {n} patch"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:94
+#, rust-format
+msgid "Hyprseat — checked at {time}"
+msgstr "Hyprseat — controllato alle {time}"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:108
+#: quickshell/hyprseat/window/pages/SystemPage.qml:284
+msgid "Checking…"
+msgstr "Controllo…"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:111
+#, rust-format
+msgid "Checked at {time}"
+msgstr "Controllato alle {time}"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:111
+#, rust-format
+msgid "{n} fine"
+msgid_plural "{n} fine"
+msgstr[0] "{n} a posto"
+msgstr[1] "{n} a posto"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:113
+#, rust-format
+msgid "{n} to fix"
+msgid_plural "{n} to fix"
+msgstr[0] "{n} da sistemare"
+msgstr[1] "{n} da sistemare"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:115
+#, rust-format
+msgid "{n} to know"
+msgid_plural "{n} to know"
+msgstr[0] "{n} da sapere"
+msgstr[1] "{n} da sapere"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:122
+msgid "Check again"
+msgstr "Ricontrolla"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:129
+msgid "Copy the report"
+msgstr "Copia il rapporto"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:133
+msgid "Report copied"
+msgstr "Rapporto copiato"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:229
+msgid "In the guide"
+msgstr "Nella guida"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:284
+msgid "The checks did not run: is Hyprseat installed?"
+msgstr "I controlli non sono partiti: Hyprseat è installato?"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:313
+msgid "Versions"
+msgstr "Versioni"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:355
+msgid "After a problem"
+msgstr "Dopo un problema"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:362
+msgid ""
+"Brings back to the main seat the screens and devices no seat holds any more. The seats that are "
+"on stay as they are."
+msgstr "Riporta alla Principale gli schermi e i dispositivi che nessuna postazione tiene più. Quelle accese restano come sono."
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:369
+msgid "Put back in place"
+msgstr "Rimetti a posto"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:378
+#, rust-format
+msgid "{n} thing put back"
+msgid_plural "{n} things put back"
+msgstr[0] "{n} cosa rimessa a posto"
+msgstr[1] "{n} cose rimesse a posto"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:378
+msgid "Nothing was out of place"
+msgstr "Niente era fuori posto"
+
+#: quickshell/hyprseat/window/pages/SystemPage.qml:424
+msgid "Open in a terminal"
+msgstr "Apri in un terminale"
 
 #: daemon/src/broker.rs:335
 #, rust-format

@@ -157,19 +157,22 @@ def fixtures():
     accounts = [{"name": ADMIN, "uid": 1000, "full_name": ADMIN.capitalize(), "home": f"/home/{ADMIN}", "last_login": NOW - 3 * 3600}]
     accounts += [{"name": n, "uid": u, "full_name": f, "home": f"/home/{n}", "last_login": NOW - 86400 * (u - 1000)}
                  for n, f, u in ACCOUNTS]
+    # as `hyprseat doctor --json` writes it: here with no free keyboard or mouse left
     doctor = {"checks": [
         {"id": "service", "status": "ok", "detail": "hyprseatd 0.2.0, API 1"},
-        {"id": "provider", "status": "ok", "detail": "your desktop lends its screens"},
-        {"id": "policy", "status": "ok", "detail": "/etc/hyprseat/policy"},
+        {"id": "provider", "status": "ok", "detail": "hyprseat provide"},
+        {"id": "policy", "status": "ok", "detail": "/etc/hyprseat/policy.conf"},
         {"id": "admin", "status": "ok", "detail": ADMIN},
         {"id": "seat-users", "status": "ok", "detail": "giulia, marco, sara, leo"},
         {"id": "greeter", "status": "ok", "detail": "hyprseat-greeter"},
-        {"id": "login-screen", "status": "warn", "detail": "SDDM: the seats start after you sign in"},
-        {"id": "pam", "status": "ok", "detail": "/etc/pam.d/hyprseat, hyprseat-login"},
+        {"id": "login-screen", "status": "ok", "detail": "SDDM, silent"},
+        {"id": "pam", "status": "ok", "detail": "hyprseat, hyprseat-login"},
         {"id": "compositor", "status": "ok", "detail": "/opt/hyprseat/bin/Hyprland"},
-        {"id": "outputs", "status": "ok", "detail": "6 / 7"},
-        {"id": "free-input", "status": "ok", "detail": "USB Keyboard, Optical Mouse"},
-    ], "versions": {"hyprseat": "0.2.0", "hyprland": "0.57.2 +6", "aquamarine": "0.16.0 +8", "quickshell": "0.3.2"}}
+        {"id": "outputs", "status": "ok", "detail": "7 / 10"},
+        {"id": "free-input", "status": "warn", "detail": "3-6:0951:1666 (Kingston DataTraveler)"},
+    ], "versions": {"hyprseat": "0.2.0", "hyprland": {"release": "0.57.2", "patches": 7, "commit": "4f1c2e0"},
+                    "aquamarine": {"release": "0.16.0", "patches": 8, "commit": "9a8b7c6"},
+                    "quickshell": {"release": "0.3.2"}}}
     started = {s["seat"]: NOW - 3600 - 600 * i - 60 for i, s in enumerate(S["seats"])}
     for name, v in (("sessions", sess), ("dpms", dpms), ("accounts", accounts), ("doctor", doctor),
                     ("started", started)):

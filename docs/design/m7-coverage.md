@@ -258,6 +258,8 @@ Admin:
   proprietari sono allineati.
 - Setup: il pannello «Modifica» offre le postazioni, condivisioni e audio del setup stesso (l'API
   ne tiene o ne toglie, non ne aggiunge); «Salva ciò che gira ora» offre quelli che girano ora.
+- Sistema: le righe «Integrazione con Hyprland» e «Pannello e icona» arrivano con i pezzi a
+  runtime (punto 14), che aggiungono i loro controlli al doctor.
 - Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».
 
 ## Correzioni da riportare nel mockup stesso
