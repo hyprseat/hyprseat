@@ -54,6 +54,10 @@ Singleton {
         return !root.binds.some(b => b.modmask === m && String(b.key).toLowerCase() === key && !String(b.description || "").startsWith("Hyprseat"));
     }
 
+    // not a piece of choice: the panel and Show move by themselves (the panel out from under the
+    // bar), so Hyprland's own animation of layers (sliding them in across the bar) is kept off them
+    readonly property string stillRule: "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, no_anim = true })"
+
     // what each piece adds, as it is sent: Lua, or the keyword lines
     function code(id: string): string {
         const out = [];
@@ -61,6 +65,8 @@ Singleton {
             out.push(root.lua ? "hl.window_rule({ match = { class = \"^org.quickshell$\", title = \"^Hyprseat$\" }, float = true, center = true })" : "windowrule = match:class ^(org.quickshell)$, match:title ^(Hyprseat)$, float on, center on");
         else if (id === "blur")
             out.push(root.lua ? "hl.layer_rule({ match = { namespace = \"^hyprseat-(panel|show)$\" }, blur = true, ignore_alpha = 0.3 })" : "layerrule = match:namespace ^(hyprseat-(panel|show))$, blur on, ignore_alpha 0.3");
+        else if (id === "still")
+            out.push(root.lua ? root.stillRule : "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on");
         else if (id === "keys")
             for (const k of root.keys)
                 out.push(root.lua ? "hl.bind(\"" + root.luaCombo(k.combo) + "\", hl.dsp.exec_cmd(\"" + root.ipc + " " + k.call + "\"), { description = \"" + k.what + "\" })" : "bindd = " + k.combo + ", " + k.what + ", exec, " + root.ipc + " " + k.call);
@@ -89,9 +95,11 @@ Singleton {
         const on = { window: Prefs.pieceWindow, blur: Prefs.pieceBlur, keys: Prefs.pieceKeys };
         const cmds = [];
         if (root.lua) {
+            cmds.push(["hyprctl", "eval", "HYPRSEAT = HYPRSEAT or {}; HYPRSEAT.still = HYPRSEAT.still or " + root.stillRule]);
             for (const id of ["window", "blur", "keys"])
                 cmds.push(["hyprctl", "eval", root._lua(id, on[id])]);
         } else {
+            cmds.push(["hyprctl", "keyword", "layerrule", root.code("still").replace(/^layerrule = /, "")]);
             // a rule cannot be taken back by keyword: what is off is gone after a reload, and
             // then this runs again
             for (const k of root.keys)

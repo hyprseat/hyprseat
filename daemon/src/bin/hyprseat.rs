@@ -408,7 +408,8 @@ fn app_settings() -> serde_json::Value {
 }
 
 /// What the interface adds to Hyprland while it runs (Pieces.qml), as `app.json` has them on:
-/// the window rule, the panel's blur, the two shortcuts (`[combo, what, call]`).
+/// the window rule, the panel's blur, the two shortcuts (`[combo, what, call]`); the rule that
+/// keeps Hyprland's animation off the panel is always there.
 struct Pieces {
     window: bool,
     blur: bool,
@@ -448,7 +449,14 @@ fn pieces_on(app: &serde_json::Value) -> Pieces {
 
 /// The pieces as lines of a configuration: Lua (Hyprland 0.57 on) or hyprland.conf.
 fn pieces_text(p: &Pieces, lua: bool, ipc: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    // always: the panel and Show move by themselves, out from under the bar; Hyprland's own
+    // animation of layers would slide them in across it
+    let mut out = vec![if lua {
+        r#"hl.layer_rule({ match = { namespace = "^hyprseat-(panel|show)$" }, no_anim = true })"#
+            .to_string()
+    } else {
+        "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on".to_string()
+    }];
     if p.window {
         out.push(if lua {
             r#"hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true })"#.to_string()
@@ -537,7 +545,7 @@ fn doctor_desktop(r: &mut Report) {
     }
     let app = app_settings();
     let p = pieces_on(&app);
-    let rules = p.window as usize + p.blur as usize;
+    let rules = 1 + p.window as usize + p.blur as usize;
     let running = interface_running();
     let binds = Command::new("hyprctl")
         .args(["binds", "-j"])
@@ -1618,24 +1626,25 @@ mod tests {
     fn pieces_as_lines() {
         let all = pieces_on(&serde_json::json!({}));
         let lua = pieces_text(&all, true, "qs -c hyprseat ipc call hyprseat");
-        assert_eq!(lua.len(), 4);
+        assert_eq!(lua.len(), 5);
+        assert!(lua[0].contains("no_anim = true"), "{}", lua[0]);
         assert!(
-            lua[2].starts_with(
+            lua[3].starts_with(
                 r#"hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("qs -c hyprseat ipc call hyprseat panel")"#
             ),
             "{}",
-            lua[2]
+            lua[3]
         );
         let conf = pieces_text(&all, false, "qs");
         assert_eq!(
-            conf[3],
+            conf[4],
             "bindd = SUPER ALT, H, Hyprseat: open the window, exec, qs window seats"
         );
         let some = pieces_on(
             &serde_json::json!({"piece_blur": false, "piece_keys": false, "key_panel": "CTRL ALT, K"}),
         );
-        assert_eq!(pieces_text(&some, true, "qs").len(), 1);
+        assert_eq!(pieces_text(&some, true, "qs").len(), 2);
         let keys = pieces_on(&serde_json::json!({"key_panel": "CTRL ALT, K"}));
-        assert!(pieces_text(&keys, true, "qs")[2].contains(r#""CTRL + ALT + K""#));
+        assert!(pieces_text(&keys, true, "qs")[3].contains(r#""CTRL + ALT + K""#));
     }
 }

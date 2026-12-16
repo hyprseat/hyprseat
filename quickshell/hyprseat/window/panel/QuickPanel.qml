@@ -22,14 +22,21 @@ ColumnLayout {
 
     spacing: Theme.px(16)
 
-    // after the panel comes out: the chip springs, the rows come one after the other
+    // after the panel comes out: the chip springs, the rows come one after the other; the panel
+    // calls it once it shows (out from under Caelestia's bar it comes whole, and does not)
     Arrive {
         id: arrive
 
         column: root
         after: Theme.d1
     }
-    Component.onCompleted: arrive.play()
+    function play(whole: bool): void {
+        if (whole || Theme.still)
+            return;
+        chip.scale = 0.4;
+        bounce.start();
+        arrive.play();
+    }
 
     // ---- who and where ----
     RowLayout {
@@ -39,11 +46,11 @@ ColumnLayout {
         spacing: Theme.px(14)
 
         SeatChip {
+            id: chip
+
             size: "l"
             number: root.number
             colour: root.colour
-            scale: Theme.still ? 1 : 0.4
-            Component.onCompleted: bounce.start()
 
             SequentialAnimation on scale {
                 id: bounce

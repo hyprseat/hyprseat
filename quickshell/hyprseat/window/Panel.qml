@@ -108,48 +108,55 @@ PanelWindow {
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: Nav.panelOpen = false
-        // out of the bar: from its side, a little smaller (the same with measured motion, sooner)
-        readonly property real away: Theme.still ? 0 : Theme.px(24)
+        // out of the bar: from its side, a little smaller (the same with measured motion, sooner);
+        // attached to Caelestia's bar, out from under it, its whole width, as Caelestia's own
+        // panels (its surface ends at the bar's edge, so what is still behind it does not show).
+        // It starts once the window shows: before, it does not know its screen yet.
+        readonly property real away: Theme.still ? 0 : win.attached ? win.w : Theme.px(24)
+        readonly property bool across: win.where === "top" || win.where === "bottom"
+        readonly property real sign: win.where === "left" || win.where === "top" ? -1 : 1
         opacity: 0
-        scale: Theme.still ? 1 : 0.94
         transformOrigin: win.where === "left" ? Item.Left : win.where === "right" ? Item.Right : win.where === "bottom" ? Item.Bottom : Item.Top
         transform: Translate {
             id: shift
-
-            x: win.where === "left" ? -frame.away : win.where === "right" ? frame.away : 0
-            y: win.where === "top" ? -frame.away : win.where === "bottom" ? frame.away : 0
-
-            Behavior on x {
-                NumberAnimation {
-                    duration: Theme.d3
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.emph
-                }
-            }
-            Behavior on y {
-                NumberAnimation {
-                    duration: Theme.d3
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.emph
-                }
-            }
-        }
-        Component.onCompleted: {
-            opacity = 1;
-            scale = 1;
-            shift.x = 0;
-            shift.y = 0;
         }
 
-        Behavior on opacity {
+        Connections {
+            target: win
+
+            function onVisibleChanged(): void {
+                if (!win.visible)
+                    return;
+                arrive.restart();
+                panel.play(win.attached);
+            }
+        }
+        ParallelAnimation {
+            id: arrive
+
             NumberAnimation {
+                target: shift
+                property: frame.across ? "y" : "x"
+                from: frame.sign * frame.away
+                to: 0
                 duration: Theme.d3
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.emph
             }
-        }
-        Behavior on scale {
             NumberAnimation {
+                target: frame
+                property: "opacity"
+                from: win.attached || Theme.still ? 1 : 0
+                to: 1
+                duration: Theme.d3
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.emph
+            }
+            NumberAnimation {
+                target: frame
+                property: "scale"
+                from: win.attached || Theme.still ? 1 : 0.94
+                to: 1
                 duration: Theme.d3
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.emph
