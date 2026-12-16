@@ -1,0 +1,250 @@
+# M7 — Dal mockup a Hyprseat: cosa c'è, cosa manca
+
+Il mockup approvato il 16/12 (28 tavole) è il
+contratto di M7. Ogni controllo e ogni informazione che mostra è qui, con da dove arriva.
+M7 è finito quando ogni riga è ✅ e verificata nell'interfaccia vera.
+
+Legenda:
+- **API** — c'è già nel daemon (`op` di `daemon/src/api.rs`) o nella CLI;
+- **UI** — solo interfaccia: il dato c'è, o lo ricava il bridge/QML (file, `hyprctl`, logind, sysfs);
+- **NUOVO** — serve lavoro nel daemon o nel bridge, descritto in «Lavoro nel daemon e nel bridge»;
+- **FIX MOCKUP** — il mockup prometteva una cosa falsa o non fattibile: si implementa la versione
+  corretta indicata.
+
+## Architettura (dal piano rev. 4, confermata)
+
+- `quickshell/hyprseat/`: config Quickshell, istanza separata `qs -c hyprseat` (pannello, finestra,
+  schermata dei passaggi, Mostra).
+- `hyprseat bridge`: processo Rust, JSON a righe su stdin/stdout; inoltra le op, gli eventi `watch`,
+  e i dati che QML non legge da solo (logind, sysfs, `doctor`, account, versioni). Traduce i
+  messaggi del servizio (`i18n::service`).
+- Tray in Rust (`tray.rs`), che apre il pannello con `qs ipc`.
+- Pezzi a runtime con `hyprctl` (sintassi Lua o hyprlang a seconda della config dell'utente).
+
+## Pannello con Caelestia
+
+Superficie layer-shell nostra, non dentro Caelestia (i suoi file non si toccano):
+- bordo della barra da `hyprctl monitors -j` → `reserved[0]` (oggi 60 px su eDP-1), lato dal
+  lato riservato più largo;
+- altezza dal cursore al momento di `Activate` (Caelestia chiama `activate()` senza coordinate);
+- angoli concavi disegnati da noi fuori dal rettangolo, senza sovrapporsi alla barra;
+- colori da `~/.local/state/caelestia/scheme.json`, arrotondamento/spessore/trasparenza da
+  `~/.config/caelestia/shell.json` (`border.rounding`, `border.thickness`,
+  `appearance.transparency`), ricaricati quando cambiano;
+- blur con `layer_rule` a runtime sul namespace `hyprseat`;
+- chiusura con `HyprlandFocusGrab` (clic fuori) ed Esc;
+- con Caelestia l'icona non espone il menu dbusmenu (Caelestia lo mostrerebbe come suo popout
+  al passaggio del mouse, sopra al pannello): clic sinistro pannello, destro finestra.
+  Con le altre barre il menu resta.
+
+## Panoramica
+
+| Elemento | Fonte |
+|---|---|
+| Icona nella barra (tray), apre/chiude il pannello | API (tray.rs) + NUOVO: `qs ipc` e posizione |
+| Finestra flottante, centrata, bordo primario | NUOVO: pezzo a runtime `window_rule` |
+| Finestra in sola lettura per chi non è admin (occhio nell'intestazione, azioni nascoste) | API `policy` |
+| Chi sei: avatar, ruolo, postazione | API `status` + `policy` |
+
+## Fondamenta
+
+| Elemento | Fonte |
+|---|---|
+| Componenti (pulsanti, chip 1–16, stati, switch, seg, volume, campi, menu, conferme, snackbar, avviso servizio fermo) | UI |
+| Colori: sorgenti in ordine Caelestia → matugen → wallust/pywal → accento GTK → bordo Hyprland → Hyprseat | UI (file; `gsettings`, `hyprctl getoption` via bridge) |
+| Ricavare lo schema M3 da 1–2 colori (accento, bordo) | UI (port in JS delle tonalità M3) |
+| 16 colori delle postazioni (OKLCH, angolo aureo dal primario) | UI |
+| Numero stabile per postazione (il chip) e colore scelto | NUOVO: metadati della postazione |
+| Animazioni ricche/misurate; meno movimento se il sistema lo chiede | UI |
+
+## Pannello rapido
+
+Utente a una postazione:
+
+| Elemento | Fonte |
+|---|---|
+| Intestazione: chip, nome postazione, «giulia · Samsung TV», apri finestra | API `status`, `outputs` |
+| Chiavette: nome, dimensione, Apri, Espelli → «Puoi staccarla» → Riapri | API `media`, `eject`, `mount`; NUOVO: dimensione/uso; stato «espulsa» finché è collegata |
+| Chiavetta in uso: nomi dei file aperti, Riprova, Espelli comunque | NUOVO: file aperti; API `eject --force` |
+| Volume e uscita (Samsung TV / DualSense) | UI (Quickshell `Pipewire` nella sessione della postazione) |
+| Su questa postazione: dispositivi, «Controller Xbox, scollegato» | API `status`/`devices`; NUOVO: nome e tipo dei dispositivi rivendicati ma scollegati |
+| Condiviso con te (Blue Yeti, dalla Principale) | API `devices.shared`, `media` |
+| Blocca / Esci | API (`desktop::lock`, `desktop::sign_out`) |
+| Servizio fermo: avviso, Riprova, Cosa fare; Blocca/Esci restano | UI (il bridge segnala il socket assente) |
+
+Admin:
+
+| Elemento | Fonte |
+|---|---|
+| Setup: pillole, applica con attesa, quello in uso | API `setups`, `setup-apply` |
+| Postazioni: utente · schermo, icona di stato solo se non attiva, Mostra, Riavvia, Ferma… | API `status`, `show`, `stop`+`start` (Riavvia = stessi parametri) |
+| I tuoi schermi: Presta / Riprendi | API (`desktop::lend`, `reclaim`) |
+| Schermata di accesso presta gli schermi (switch) | API `login-screen` |
+| Nuova postazione | UI (procedura) |
+| Attaccato alla barra di Caelestia / flottante sotto l'icona con altre barre | UI (vedi sopra) |
+
+## Finestra: Postazioni
+
+| Elemento | Fonte |
+|---|---|
+| Fascia Principale: schermi tuoi, schermo prestato e libero con Riprendi, Apri | API `outputs` + `hyprctl monitors` |
+| Schede/elenco (automatico oltre 6), fino a 16 | UI |
+| Stato: Attiva, Bloccata, Schermata di accesso, Schermo spento, In avvio, Errore | `status.state` (API); bloccata = logind `LockedHint`; schermo spento = `dpms` del connettore in sysfs (bridge); **in più** lo stato `waiting` dell'API: «Aspetta il suo schermo» (manca nel mockup) |
+| Persona: «Entrata alle 20:41», «Schermo bloccato da 12 minuti» | logind `Timestamp` della sessione; minuti da quando il bridge vede `LockedHint` |
+| Dispositivi (tag), scollegati in giallo, condivisi, unità in sola lettura | API `status`, `devices`, `media`; NUOVO: nomi degli scollegati |
+| Apri / Mostra / Riavvia / Ferma | API |
+| Vuoto: «Ancora nessuna postazione», cosa c'è già e cosa manca, Crea la prima | API `outputs`, `devices` |
+| Fermate di recente: Riavvia com'era, Dimentica | UI (`recent.rs` di oggi, portato nel bridge) |
+
+## Finestra: una postazione
+
+| Elemento | Fonte |
+|---|---|
+| Intestazione: avviata alle…, «nel setup Serata»; Mostra / Riavvia / Ferma | API `status`, `setups.current`; logind |
+| Chi + «Cambia persona…» (riavvia con un altro utente) | API `stop`+`start` |
+| Schermi, audio «Con lo schermo / Sulla Principale» | API `outputs`, `audio` |
+| «Aggiungi uno schermo libero» | API `stop`+`start` con un'uscita in più (la UI dice che riavvia) |
+| Chiavette, Espelli… | API `media`, `eject` |
+| Dispositivi ad albero (hub), scollegati, Aggiungi…, Trova premendo un tasto | API `devices`, `assign`, `identify`; NUOVO: scollegati |
+| Condivisi con la postazione, Smetti | API `share` |
+| Dettagli tecnici: seat logind, sessione, compositor, schermi in lease e scheda, log | API `status`, `outputs.card`; logind |
+
+## Finestra: Schermi
+
+| Elemento | Fonte |
+|---|---|
+| Mappa proporzionale colorata per postazione, libero tratteggiato | API `outputs.mode`, `seat` |
+| Nome del produttore leggibile (SAM → Samsung) | UI (`/usr/share/hwdata/pnp.ids`) |
+| Icona portatile / monitor / TV / proiettore | eDP = portatile; NUOVO: dimensione fisica dall'EDID (0 = proiettore, > 80 cm = TV) |
+| Dettaglio: chi lo usa, Presta/Riprendi, audio, Mostra, Mostra su tutti | API |
+| Uscite senza schermo (elenco) | API `outputs.connected` |
+
+## Finestra: Dispositivi
+
+| Elemento | Fonte |
+|---|---|
+| Per postazione / per porta (bus USB 1/2/3, Interni), ricerca | API `devices` |
+| Filtri per tipo con conteggi (tastiere, mouse e touchpad, controller, audio, webcam, hub) | NUOVO: `kind` in `api::Device` |
+| Resta qui (interni), Condiviso con…, Tutto l'hub, Scollegato | API `selectable`, `shared`, `hub`; NUOVO: scollegati |
+| Porta rivendicata senza niente collegato, Tutta la porta, Libera | API `status.devices`, `unassign` |
+| Sposta (menu postazioni), condividi, Dimentica | API `assign`, `share`, `unassign` |
+| Trova premendo un tasto (anche dispositivi già di una postazione) | NUOVO: `identify` con `held: true` |
+
+## Finestra: Unità
+
+| Elemento | Fonte |
+|---|---|
+| Nome, tipo, dimensione, uso, porta | API `media`; NUOVO: `size`, `used` (statvfs) |
+| Chi la tiene: postazione, persona, percorso, permesso | API `media.doors` + `status` |
+| File aperti per ognuno | NUOVO: file aperti per porta (`/proc/*/fd` sotto il mount) |
+| Espelli per me / per <postazione> / Espelli comunque… | API `eject` (le proprie porte); NUOVO: un admin chiude la porta di un altro utente |
+| Condividi… / Condivisioni… / Smetti di condividere | API `share` |
+| Espulsa: «Puoi staccarla», Riapri | NUOVO: stato espulsa finché collegata; API `mount` |
+
+## Finestra: Setup
+
+| Elemento | Fonte |
+|---|---|
+| Schede: nome, In uso, quando parte, postazioni con persone, condivisioni, audio | API `setups` |
+| Applica (spento se in uso), Salva ciò che gira ora | API `setup-apply`, `setup-save` |
+| Modifica: nome, Parte, Postazioni, Insieme a; Elimina/Annulla/Salva | NUOVO: `setup-edit` (definizione completa, anche senza che giri; rinomina) |
+
+## Finestra: Persone
+
+| Elemento | Fonte |
+|---|---|
+| Aggiungi per nome utente con ruolo; account senza ruolo suggeriti | API `policy-edit`; UI (account locali con uid ≥ 1000 e shell valida) |
+| Gruppi: Admin, Utenti delle postazioni, Prestano gli schermi, Schermata di accesso | API `policy` |
+| In sessione / non in sessione, postazione | API `status` |
+| Lucchetto: unico admin, account di sistema | UI + il daemon rifiuta di togliere l'ultimo admin (da verificare) |
+| «Chi siede a una postazione non può»: spegnere/sospendere | API (regola polkit `50-hyprseat.rules`: verificato) |
+| … prendersi dispositivi o schermi, vedere unità e audio altrui, entrare con altri account | API (verificato: `assign`/`share`/`audio` solo admin, `media` solo le proprie porte, PAM) |
+
+## Finestra: Sistema
+
+| Elemento | Fonte |
+|---|---|
+| Controlli del sistema con dettaglio, avvisi con azione | NUOVO: `hyprseat doctor --json`; più il controllo «nessuna tastiera o mouse libero» |
+| Ricontrolla, Copia il rapporto | NUOVO: lo stesso `doctor --json` |
+| Versioni: Hyprseat, Hyprland + patch, Aquamarine + patch, Quickshell | NUOVO: nel `doctor --json` (patch contate al build) |
+| Rimetti a posto | API `recover` |
+| Log: comando, Apri in un terminale | UI (`xdg-terminal-exec` o `$TERMINAL`) |
+
+## Finestra: Impostazioni
+
+| Elemento | Fonte |
+|---|---|
+| Colori automatici/scelti, elenco sorgenti con stato e anteprima | UI |
+| Animazioni, Dimensione, Lingua | UI (`~/.config/hyprseat/app.json`, come oggi) |
+| Pannello: dove si apre, attaccato a Caelestia, volume, dispositivi | UI |
+| Integrazione Hyprland: 4 pezzi con switch, comandi mostrati, scorciatoie Libera/Occupata, Cambia | NUOVO: pezzi a runtime + `hyprseat pieces`; conflitti da `hyprctl binds -j` |
+| Per tutto il computer: schermata dei passaggi, schermata di accesso presta, avvisi alle postazioni | NUOVO: impostazioni globali nel daemon; API `login-screen` |
+| Hyprseat x.y, licenza **BSD-3-Clause**, Guida, Sorgente, Segnala un problema | UI |
+
+## Flussi: Nuova postazione
+
+| Elemento | Fonte |
+|---|---|
+| 1 Schermi: liberi e della Principale si scelgono, gli altri no; Mostra i nomi | API `outputs`, `show`, `lend` |
+| 2 Dispositivi: premi un tasto / muovi il mouse, tutta la porta, scegli da elenco, cuffie e altro | API `identify` (esclude i già trovati), `devices` |
+| 3 Chi: schermata di accesso (consigliata) o una persona che entra subito; chi è già seduto altrove | API `start --user`, `status` |
+| 4 Nome (proposto), colore tra i 16, audio, setup | NUOVO: metadati (colore), `setup-edit`; audio: **FIX MOCKUP** «Nessuno» non esiste → «Con lo schermo / Alla Principale» |
+| 5 Riepilogo con Cambia e comando equivalente | UI |
+| 6 Avvio: passi veri con i tempi; si può chiudere | API `start` + eventi `seats` (`starting` → `running`); NUOVO: fase «accesso pronto» se ottenibile, altrimenti `running` |
+
+## Flussi: dialoghi
+
+| Elemento | Fonte |
+|---|---|
+| Condividi un'unità con più postazioni, sola lettura o lettura e scrittura | API `share` con `:ro`. **FIX MOCKUP**: «Chi scrive la usa da solo» è falso (più scrittori sono ammessi) → «Se più postazioni scrivono, non aprite lo stesso file insieme» |
+| Espelli con file aperti: elenco, Avvisa giulia (aspetta che chiuda), Espelli comunque | NUOVO: file aperti + `eject` con avviso e attesa |
+| Trova premendo un tasto: dispositivo, porta, di chi è, Sposta, Vai al dispositivo | NUOVO: `identify` con `held: true` |
+| Ferma: Chiedi a giulia di uscire (un minuto) / Ferma subito; cosa succede dopo | NUOVO: `stop` con `grace`; API `stop` |
+| Presta: finestre e workspace che si spostano, «tornano dov'erano» | UI (`hyprctl workspaces`); verificare che `reclaim` riporti i workspace, altrimenti NUOVO |
+| Cerca (Ctrl K): postazioni, schermi, dispositivi, persone, azioni | UI |
+
+## Sullo schermo delle postazioni
+
+| Elemento | Fonte |
+|---|---|
+| Schermata con nome e colore quando parte (con persona / per l'accesso) | NUOVO: schermata nel compositor della postazione finché greeter o desktop non disegnano |
+| … quando si chiude («Ciao, giulia») | NUOVO: schermata prima di chiudere la sessione |
+| Mostra: riquadro sopra quello che c'è, 5 s, anello | API `show` (+ nuovo disegno in `show.rs`/overlay) |
+| Avvisi: unità da staccare, admin vuole espellere, postazione che si ferma, dispositivo arriva/parte, unità condivisa | NUOVO: eventi per persona + notifiche dal pannello della postazione |
+
+## Primo avvio
+
+| Elemento | Fonte |
+|---|---|
+| Controlli con dettaglio; servizio spento: comando esatto, Copia, Ricontrolla, Avanti spento | NUOVO: `doctor --json` |
+| Colori trovati, Usa quelli di Hyprseat; aggiunte a Hyprland | UI + pezzi |
+| Persone: account del computer da scegliere, ultimo accesso | API `policy-edit`; UI (`lastlog2`) |
+| «Crea un account nuovo…» | **FIX MOCKUP**: su Hyprland non c'è uno strumento comune → il comando (`sudo useradd -m <nome>`, `sudo passwd <nome>`) con Copia |
+| Pronto: schermo, tastiera o mouse, persona; Crea la prima postazione | API |
+| Salta, lo faccio dopo; non si ripresenta | UI (`app.json`) |
+
+## Lavoro nel daemon e nel bridge (NUOVO)
+
+1. `api::Device.kind`: keyboard, pointer, touchpad, controller, audio, webcam, hub, storage, other.
+2. Dispositivi rivendicati ma scollegati: nome e tipo ricordati dal daemon.
+3. `api::Output.size_mm` dall'EDID.
+4. `api::Media`: `size`, `used`; stato espulsa finché collegata; per porta: file aperti.
+5. `eject` di un admin sulle porte di un altro utente; `eject` con avviso e attesa.
+6. `identify` con `held: true` (dispositivi già di una postazione, senza toglierli).
+7. `stop` con `grace` (secondi): avviso alla postazione, poi stop; `sign-out` lo anticipa.
+8. Eventi per persona (avvisi) e notifiche dal pannello della postazione.
+9. Metadati della postazione: numero stabile e colore (salvati dal daemon, uguali per tutti).
+10. `setup-edit`: salva una definizione completa senza che giri; rinomina.
+11. Impostazioni globali (schermata dei passaggi, avvisi), per gli admin.
+12. `hyprseat doctor --json` con versioni e controllo «input libero».
+13. `hyprseat bridge` (JSON a righe), con logind e sysfs per bloccata/spento/ora d'ingresso.
+14. Pezzi a runtime + `hyprseat pieces`.
+15. Schermata dei passaggi nel compositor della postazione e all'uscita.
+16. Verificare che `reclaim` riporti i workspace e che il daemon rifiuti di togliere l'ultimo admin.
+
+## Correzioni da riportare nel mockup stesso
+
+- Nuova postazione, audio: «Nessuno» → «Alla Principale».
+- Condividi: il testo sui più scrittori.
+- Primo avvio: «Crea un account nuovo…» → comando da copiare.
+- Postazioni: lo stato «Aspetta il suo schermo» (`waiting`).
