@@ -283,6 +283,28 @@ fn spawn(
     Ok(())
 }
 
+/// The compositor of `s` answers on its IPC socket within two seconds (Hyprland's `version`).
+pub fn answers(s: &Session) -> bool {
+    use std::io::Write;
+    let sock = s
+        .runtime
+        .join("hypr")
+        .join(&s.instance)
+        .join(".socket.sock");
+    let Ok(mut c) = std::os::unix::net::UnixStream::connect(&sock) else {
+        return false;
+    };
+    let limit = Some(Duration::from_secs(2));
+    if c.set_read_timeout(limit).is_err() || c.set_write_timeout(limit).is_err() {
+        return false;
+    }
+    if c.write_all(b"j/version").is_err() {
+        return false;
+    }
+    let mut out = [0u8; 64];
+    matches!(c.read(&mut out), Ok(n) if n > 0)
+}
+
 /// The hue (OKLCh, degrees) of Hyprseat's own primary: the seats' colours turn from it when no
 /// admin's desktop has said which palette it shows.
 pub const DEFAULT_HUE: f64 = 242.08;

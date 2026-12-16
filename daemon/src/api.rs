@@ -454,8 +454,9 @@ pub struct SeatStatus {
     pub outputs: Vec<String>,
     pub devices: Vec<String>,
     /// "starting", "running", "greeter" (running, its login screen up: nobody has signed in
-    /// yet), or "waiting" (running without any of its outputs: they are unplugged, or the primary
-    /// session is gone and the seat waits for it to come back).
+    /// yet), "waiting" (running without any of its outputs: they are unplugged, or the primary
+    /// session is gone and the seat waits for it to come back), or "error" (running, but its
+    /// compositor has not answered for about ten seconds: it hangs; restart or stop it).
     pub state: String,
     pub pid: Option<u32>,
     /// The seat's number (2 to 16; 1 is the computer's own desktop) and colour (1 to 16, one of

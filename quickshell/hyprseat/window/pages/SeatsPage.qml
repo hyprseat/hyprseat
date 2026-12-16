@@ -510,6 +510,8 @@ Page {
             return T.tr("Starting…");
         case "waiting":
             return T.tr("Its screen is not there: it comes back with it");
+        case "error":
+            return T.tr("It does not answer: restart it, or stop it");
         case "stopping":
             return T.f("Stops at {time}: time to save", { time: Model.clock(s.stopping) });
         }

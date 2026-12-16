@@ -239,7 +239,9 @@ def answer(req):
     if op == "hello":
         return {**ok, "version": 1, "daemon": "0.2.0", "provider": True, "login_screen": S["login_screen"]}
     if op == "status":
-        return {**ok, "seats": S["seats"]}
+        # HYPRSEAT_SHOT_ERROR=<seat>: that seat's compositor does not answer
+        hung = os.environ.get("HYPRSEAT_SHOT_ERROR")
+        return {**ok, "seats": [{**x, "state": "error"} if x["seat"] == hung else x for x in S["seats"]]}
     if op == "outputs":
         return {**ok, "outputs": S["outputs"]}
     if op == "devices":

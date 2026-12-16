@@ -10,7 +10,7 @@ Singleton {
     id: root
 
     // ---- seats ----
-    // Each running seat, with: view (on, locked, login, off, starting, waiting, stopping), its
+    // Each running seat, with: view (on, locked, login, off, starting, waiting, error, stopping), its
     // session (logind: since, locked), and when it was locked as far as we saw.
     readonly property var seats: Service.seats.map(s => root.enrich(s)).sort((a, b) => a.number - b.number)
     property var _lockedSince: ({})
@@ -27,6 +27,8 @@ Singleton {
             view = "starting";
         else if (s.state === "waiting")
             view = "waiting";
+        else if (s.state === "error")
+            view = "error";
         else if (s.state === "greeter" || !user)
             view = "login";
         else if (sess && sess.locked)
@@ -88,6 +90,8 @@ Singleton {
             return { label: T.tr("Starting"), icon: "progress_activity", kind: "p", spin: true };
         case "waiting":
             return { label: T.tr("Waiting for its screen"), icon: "hourglass_empty", kind: "warn" };
+        case "error":
+            return { label: T.tr("Not responding"), icon: "error", kind: "err" };
         case "stopping":
             return { label: s && s.stopping ? T.f("Stops at {time}", { time: root.clock(s.stopping) }) : T.tr("Stopping"), icon: "timer", kind: "warn" };
         }

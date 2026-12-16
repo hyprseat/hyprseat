@@ -141,6 +141,8 @@ pub struct Daemon {
     stopping: Mutex<BTreeMap<String, u64>>,
     /// Ejects waiting for someone to close their files: (device, uid).
     ejecting: Mutex<BTreeSet<(String, u32)>>,
+    /// Running seats whose compositor has not answered its IPC for a while (`status`: "error").
+    unresponsive: Mutex<BTreeSet<String>>,
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -227,6 +229,7 @@ impl Daemon {
             notices: crate::notices::Notices::default(),
             stopping: Mutex::new(BTreeMap::new()),
             ejecting: Mutex::new(BTreeSet::new()),
+            unresponsive: Mutex::new(BTreeSet::new()),
         });
         if let Some(path) = &d.cfg.memory {
             match crate::memory::load(path) {
@@ -243,7 +246,53 @@ impl Daemon {
         }
         Self::watch(Arc::downgrade(&d));
         Self::describe(Arc::downgrade(&d));
+        Self::health(Arc::downgrade(&d));
         d
+    }
+
+    /// Every 3 s, each running seat's compositor is asked its version on its IPC socket: one that
+    /// has not answered three times running (a compositor that hangs) is "error" in `status`
+    /// until it answers again. Ends with the daemon.
+    fn health(d: std::sync::Weak<Daemon>) {
+        thread::spawn(move || {
+            let mut misses: BTreeMap<String, u32> = BTreeMap::new();
+            loop {
+                thread::sleep(Duration::from_secs(3));
+                let Some(d) = d.upgrade() else { return };
+                if d.quitting.load(Ordering::SeqCst) {
+                    return;
+                }
+                let running: Vec<(String, u32)> = d
+                    .seats
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .filter_map(|e| match &e.state {
+                        State::Running { live, .. } if live.leased.load(Ordering::SeqCst) => {
+                            Some((e.spec.name.clone(), live.pid.load(Ordering::SeqCst)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                misses.retain(|id, _| running.iter().any(|(r, _)| r == id));
+                for (id, pid) in running {
+                    let answers = show::session_of(Path::new("/proc"), Path::new("/run/user"), pid)
+                        .map(|s| show::answers(&s));
+                    // no session (yet, or any more): nothing to say
+                    let Some(answers) = answers else { continue };
+                    let n = misses.entry(id.clone()).or_default();
+                    *n = if answers { 0 } else { *n + 1 };
+                    let mut un = d.unresponsive.lock().unwrap();
+                    if *n >= 3 && un.insert(id.clone()) {
+                        log(format!("{id}: the compositor does not answer"));
+                    } else if *n == 0 && un.remove(&id) {
+                        log(format!("{id}: the compositor answers again"));
+                    }
+                }
+                let mut un = d.unresponsive.lock().unwrap();
+                un.retain(|id| misses.contains_key(id));
+            }
+        });
     }
 
     /// Every 2 s: follows where the outputs' audio is (a monitor plugged, switched on, moved to
@@ -2478,6 +2527,11 @@ impl Daemon {
                     State::Starting => "starting".into(),
                     State::Running { live, .. } if !live.leased.load(Ordering::SeqCst) => {
                         "waiting".into()
+                    }
+                    State::Running { .. }
+                        if self.unresponsive.lock().unwrap().contains(&e.spec.name) =>
+                    {
+                        "error".into()
                     }
                     State::Running { live, .. } if live.greeter.load(Ordering::SeqCst) => {
                         "greeter".into()

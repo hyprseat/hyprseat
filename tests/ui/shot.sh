@@ -85,7 +85,8 @@ export HYPRLAND_INSTANCE_SIGNATURE=$sig WAYLAND_DISPLAY=wayland-1
 
 export HYPRSEAT_SOCKET=$socket HYPRSEAT_BRIDGE=${HYPRSEAT_BRIDGE:-$root/target/debug/hyprseat-app}
 export HYPRSEAT_SETTINGS=$run/app.json HYPRSEAT_AS=${SHOT_AS:-} HYPRSEAT_SEAT=${SHOT_SEAT:+seat-hyprseat-$SHOT_SEAT}
-[[ -n ${SHOT_SETTINGS:-} ]] && cp "$SHOT_SETTINGS" "$run/app.json"
+# past the first start, unless SHOT_SETTINGS says otherwise
+if [[ -n ${SHOT_SETTINGS:-} ]]; then cp "$SHOT_SETTINGS" "$run/app.json"; else echo '{"onboarded": true}' >"$run/app.json"; fi
 config=$root/quickshell/hyprseat
 qs -p "$config" >"$run/qs.log" 2>&1 & pids+=($!)
 sleep 2

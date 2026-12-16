@@ -314,7 +314,9 @@ finestra, una volta sola. Differenze:
   sotto.
 - Splash: in basso a destra il modello dell'EDID dello schermo («QE55Q60…»), non il nome
   dell'interfaccia («Samsung TV»), che il daemon non ricava; senza modello, il connettore.
-- Ancora da fare: lo stato «Errore» di una postazione; «Non risponde».
+- Lo stato «Errore» del mockup è «Non risponde» (`status.state` "error"): il daemon chiede ogni 3 s
+  la versione all'IPC di Hyprland di ogni postazione accesa; tre volte senza risposta (circa 10 s)
+  è "error", finché non risponde di nuovo. Sotto chi c'è: «Non risponde: riavviala, o fermala».
 
 ## Correzioni da riportare nel mockup stesso
 
