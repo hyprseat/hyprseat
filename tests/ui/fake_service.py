@@ -472,10 +472,42 @@ def serve(conn):
         return
 
 
+# Other households, for looking at what the mockup's does not have:
+#   HYPRSEAT_SHOT_SEATS=<n>      n seats: 0, none (the empty page); more than four, the rest on screens
+#                                of their own (up to 16)
+#   HYPRSEAT_SHOT_STATE=<seat>:<state>,...   those seats in that state (starting, waiting, ...)
+NAMES = ["cucina", "sala", "ufficio", "ospiti", "lab", "garage", "soffitta", "veranda", "taverna",
+         "mansarda", "studio2", "camera"]
+
+
+def household():
+    n = os.environ.get("HYPRSEAT_SHOT_SEATS")
+    if n is not None:
+        n = max(0, min(16, int(n)))
+        keep = S["seats"][:n]
+        for o in S["outputs"]:
+            if o["seat"] and o["seat"] not in [x["seat"] for x in keep]:
+                o["seat"], o["enabled"] = None, False
+        for d in S["devices"]:
+            if d["seat"] and d["seat"] not in [x["seat"] for x in keep]:
+                d["seat"] = None
+        for i in range(len(keep), n):
+            name = NAMES[i - 4]
+            S["outputs"].append(out(f"DP-{10 + i}", "DEL", "P2422H", "1920x1080", name))
+            keep.append(seat(name, None, [f"DP-{10 + i}"], [], i + 2, state="greeter"))
+        S["seats"] = keep
+    for pair in filter(None, os.environ.get("HYPRSEAT_SHOT_STATE", "").split(",")):
+        name, state = pair.split(":")
+        for x in S["seats"]:
+            if x["seat"] == name:
+                x["state"] = state
+
+
 def main():
     path = sys.argv[1]
     if os.path.exists(path):
         os.unlink(path)
+    household()
     fixtures()
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     srv.bind(path)

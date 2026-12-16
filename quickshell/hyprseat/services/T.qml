@@ -34,6 +34,12 @@ Singleton {
         return w && w[0] ? w[0] : s;
     }
 
+    // `s` where a language needs to know more (`ctx`: Italian's genders); the same in English
+    function p(ctx: string, s: string): string {
+        const w = root.words[ctx + "\u0004" + s];
+        return w && w[0] ? w[0] : root.tr(s);
+    }
+
     function fill(s: string, args: var): string {
         let out = s;
         for (const k in args)

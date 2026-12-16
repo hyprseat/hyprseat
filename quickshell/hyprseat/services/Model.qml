@@ -288,7 +288,7 @@ Singleton {
         if (!d)
             return "";
         if (d.removable === "fixed")
-            return T.tr("internal");
+            return ["keyboard", "webcam"].includes(kind(d)) ? T.p("feminine", "internal") : T.tr("internal");
         return "USB " + d.id.split(":")[0];
     }
 

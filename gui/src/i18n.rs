@@ -374,7 +374,9 @@ pub fn words() -> (&'static str, BTreeMap<String, Vec<String>>) {
     let words = c
         .entries
         .iter()
-        .filter(|(k, v)| !k.contains('\u{4}') && v.iter().any(|t| !t.is_empty()))
+        .filter(|(k, v)| {
+            !k.starts_with(&format!("{SERVICE}\u{4}")) && v.iter().any(|t| !t.is_empty())
+        })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     (c.lang, words)

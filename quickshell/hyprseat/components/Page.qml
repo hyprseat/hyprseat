@@ -18,6 +18,25 @@ Flickable {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     flickableDirection: Flickable.VerticalFlick
+    // the keys that scroll it, when what has the focus does not take them
+    focus: true
+    Keys.onPressed: e => {
+        const page = height - Theme.px(80);
+        const top = Math.max(0, contentHeight - height);
+        let y = -1;
+        if (e.key === Qt.Key_PageDown)
+            y = contentY + page;
+        else if (e.key === Qt.Key_PageUp)
+            y = contentY - page;
+        else if (e.key === Qt.Key_Home && !(e.modifiers & Qt.ShiftModifier))
+            y = 0;
+        else if (e.key === Qt.Key_End && !(e.modifiers & Qt.ShiftModifier))
+            y = top;
+        if (y < 0 && e.key !== Qt.Key_PageUp && e.key !== Qt.Key_Home)
+            return;
+        contentY = Math.max(0, Math.min(top, y));
+        e.accepted = true;
+    }
 
     ColumnLayout {
         id: column

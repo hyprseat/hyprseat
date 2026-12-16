@@ -84,6 +84,8 @@ FloatingWindow {
                 id: page
 
                 anchors.fill: parent
+                // the page takes the keys (PageDown, End…) when nothing in it does
+                focus: Nav.page !== "welcome"
                 source: {
                     const p = {
                         seats: "pages/SeatsPage.qml",

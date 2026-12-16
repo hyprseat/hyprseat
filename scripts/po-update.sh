@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the app's words (tr in gui/src, the tray icon's menu; tr in overlay/src, the splash's; T.tr, T.f, T.n in the Quickshell interface,
+# Collects the app's words (tr in gui/src, the tray icon's menu; tr in overlay/src, the splash's; T.tr, T.f, T.n, T.p in the Quickshell interface,
 # quickshell/hyprseat) into gui/po/hyprseat.pot and merges them
 # into each gui/po/<lang>.po: new ones come untranslated, gone ones become obsolete (#~).
 # Also the service's messages (hyprseatd's, in daemon/src: what the app shows when it refuses or
@@ -41,6 +41,17 @@ for f in sorted(Path('quickshell/hyprseat').rglob('*.qml')):
             seen[key] = []
             out.append(key)
         seen[key].append(f'{f}:{line}')
+# T.p("context", "…"): a word that needs one (Italian's genders: "internal" of a keyboard, of a touchpad)
+qmlp = re.compile(r'\bT\.p\(\s*' + LIT + r'\s*,\s*' + LIT)
+ctx = {}
+for f in sorted(Path('quickshell/hyprseat').rglob('*.qml')):
+    text = f.read_text()
+    for m in qmlp.finditer(text):
+        key = (m.group(2), None, m.group(1))
+        if key not in seen:
+            seen[key] = []
+            out.append(key)
+        seen[key].append(f'{f}:{text.count(chr(10), 0, m.start()) + 1}')
 # the service's messages: string literals of daemon/src (not its tests, logs or commands)
 def literals(text):
     i, n = 0, len(text)
@@ -95,8 +106,10 @@ for f in sorted(Path('daemon/src').glob('*.rs')):
 po = ['msgid ""', 'msgstr ""', '"Content-Type: text/plain; charset=UTF-8\\n"', '']
 for key in out:
     po.append('#: ' + ' '.join(seen[key]))
-    if any(re.search(r'\{[a-z_]+\}', k or '') for k in key):
+    if any(re.search(r'\{[a-z_]+\}', k or '') for k in key[:2]):
         po.append('#, rust-format')
+    if len(key) > 2:
+        po.append(f'msgctxt "{key[2]}"')
     po.append(f'msgid "{key[0]}"')
     if key[1] is not None:
         po += [f'msgid_plural "{key[1]}"', 'msgstr[0] ""', 'msgstr[1] ""']

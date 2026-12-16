@@ -91,99 +91,99 @@ Admin:
 
 | Elemento | Fonte |
 |---|---|
-| Fascia Principale: schermi tuoi, schermo prestato e libero con Riprendi, Apri | API `outputs` + `hyprctl monitors` |
-| Schede/elenco (automatico oltre 6), fino a 16 | UI |
-| Stato: Attiva, Bloccata, Schermata di accesso, Schermo spento, In avvio, Errore | `status.state` (API); bloccata = logind `LockedHint`; schermo spento = `dpms` del connettore in sysfs (bridge); **in più** lo stato `waiting` dell'API: «Aspetta il suo schermo» (manca nel mockup) |
-| Persona: «Entrata alle 20:41», «Schermo bloccato da 12 minuti» | logind `Timestamp` della sessione; minuti da quando il bridge vede `LockedHint` |
-| Dispositivi (tag), scollegati in giallo, condivisi, unità in sola lettura | API `status`, `devices`, `media`; NUOVO: nomi degli scollegati |
-| Apri / Mostra / Riavvia / Ferma | API |
-| Vuoto: «Ancora nessuna postazione», cosa c'è già e cosa manca, Crea la prima | API `outputs`, `devices` |
-| Fermate di recente: Riavvia com'era, Dimentica | UI (`recent.rs` di oggi, portato nel bridge) |
+| Fascia Principale: schermi tuoi, schermo prestato e libero con Riprendi, Apri | ✅ API `outputs` + `hyprctl monitors` |
+| Schede/elenco (automatico oltre 6), fino a 16 | ✅ UI |
+| Stato: Attiva, Bloccata, Schermata di accesso, Schermo spento, In avvio, Errore | ✅ `status.state` (API); bloccata = logind `LockedHint`; schermo spento = `dpms` del connettore in sysfs (bridge); **in più** lo stato `waiting` dell'API: «Aspetta il suo schermo» (manca nel mockup) |
+| Persona: «Entrata alle 20:41», «Schermo bloccato da 12 minuti» | ✅ logind `Timestamp` della sessione; minuti da quando il bridge vede `LockedHint` |
+| Dispositivi (tag), scollegati in giallo, condivisi, unità in sola lettura | ✅ API `status`, `devices`, `media`; NUOVO: nomi degli scollegati |
+| Apri / Mostra / Riavvia / Ferma | ✅ API |
+| Vuoto: «Ancora nessuna postazione», cosa c'è già e cosa manca, Crea la prima | ✅ API `outputs`, `devices` |
+| Fermate di recente: Riavvia com'era, Dimentica | ✅ UI (`recent.rs` di oggi, portato nel bridge) |
 
 ## Finestra: una postazione
 
 | Elemento | Fonte |
 |---|---|
-| Intestazione: avviata alle…, «nel setup Serata»; Mostra / Riavvia / Ferma | API `status`, `setups.current`; logind |
-| Chi + «Cambia persona…» (riavvia con un altro utente) | API `stop`+`start` |
-| Schermi, audio «Con lo schermo / Sulla Principale» | API `outputs`, `audio` |
-| «Aggiungi uno schermo libero» | API `stop`+`start` con un'uscita in più (la UI dice che riavvia) |
-| Chiavette, Espelli… | API `media`, `eject` |
-| Dispositivi ad albero (hub), scollegati, Aggiungi…, Trova premendo un tasto | API `devices`, `assign`, `identify`; NUOVO: scollegati |
-| Condivisi con la postazione, Smetti | API `share` |
-| Dettagli tecnici: seat logind, sessione, compositor, schermi in lease e scheda, log | API `status`, `outputs.card`; logind |
+| Intestazione: avviata alle…, «nel setup Serata»; Mostra / Riavvia / Ferma | ✅ API `status`, `setups.current`; logind |
+| Chi + «Cambia persona…» (riavvia con un altro utente) | ✅ API `stop`+`start` |
+| Schermi, audio «Con lo schermo / Sulla Principale» | ✅ API `outputs`, `audio` |
+| «Aggiungi uno schermo libero» | ✅ API `stop`+`start` con un'uscita in più (la UI dice che riavvia) |
+| Chiavette, Espelli… | ✅ API `media`, `eject` |
+| Dispositivi ad albero (hub), scollegati, Aggiungi…, Trova premendo un tasto | ✅ API `devices`, `assign`, `identify`; NUOVO: scollegati |
+| Condivisi con la postazione, Smetti | ✅ API `share` |
+| Dettagli tecnici: seat logind, sessione, compositor, schermi in lease e scheda, log | ✅ API `status`, `outputs.card`; logind |
 
 ## Finestra: Schermi
 
 | Elemento | Fonte |
 |---|---|
-| Mappa proporzionale colorata per postazione, libero tratteggiato | API `outputs.mode`, `seat` |
-| Nome del produttore leggibile (SAM → Samsung) | UI (`/usr/share/hwdata/pnp.ids`) |
-| Icona portatile / monitor / TV / proiettore | eDP = portatile; NUOVO: dimensione fisica dall'EDID (0 = proiettore, > 80 cm = TV) |
-| Dettaglio: chi lo usa, Presta/Riprendi, audio, Mostra, Mostra su tutti | API |
-| Uscite senza schermo (elenco) | API `outputs.connected` |
+| Mappa proporzionale colorata per postazione, libero tratteggiato | ✅ API `outputs.mode`, `seat` |
+| Nome del produttore leggibile (SAM → Samsung) | ✅ UI (`/usr/share/hwdata/pnp.ids`) |
+| Icona portatile / monitor / TV / proiettore | ✅ eDP = portatile; NUOVO: dimensione fisica dall'EDID (0 = proiettore, > 80 cm = TV) |
+| Dettaglio: chi lo usa, Presta/Riprendi, audio, Mostra, Mostra su tutti | ✅ API |
+| Uscite senza schermo (elenco) | ✅ API `outputs.connected` |
 
 ## Finestra: Dispositivi
 
 | Elemento | Fonte |
 |---|---|
-| Per postazione / per porta (bus USB 1/2/3, Interni), ricerca | API `devices` |
-| Filtri per tipo con conteggi (tastiere, mouse e touchpad, controller, audio, webcam, hub) | NUOVO: `kind` in `api::Device` |
-| Resta qui (interni), Condiviso con…, Tutto l'hub, Scollegato | API `selectable`, `shared`, `hub`; NUOVO: scollegati |
-| Porta rivendicata senza niente collegato, Tutta la porta, Libera | API `status.devices`, `unassign` |
-| Sposta (menu postazioni), condividi, Dimentica | API `assign`, `share`, `unassign` |
-| Trova premendo un tasto (anche dispositivi già di una postazione) | NUOVO: `identify` con `held: true` |
+| Per postazione / per porta (bus USB 1/2/3, Interni), ricerca | ✅ API `devices` |
+| Filtri per tipo con conteggi (tastiere, mouse e touchpad, controller, audio, webcam, hub) | ✅ NUOVO: `kind` in `api::Device` |
+| Resta qui (interni), Condiviso con…, Tutto l'hub, Scollegato | ✅ API `selectable`, `shared`, `hub`; NUOVO: scollegati |
+| Porta rivendicata senza niente collegato, Tutta la porta, Libera | ✅ API `status.devices`, `unassign` |
+| Sposta (menu postazioni), condividi, Dimentica | ✅ API `assign`, `share`, `unassign` |
+| Trova premendo un tasto (anche dispositivi già di una postazione) | ✅ NUOVO: `identify` con `held: true` |
 
 ## Finestra: Unità
 
 | Elemento | Fonte |
 |---|---|
-| Nome, tipo, dimensione, uso, porta | API `media`; NUOVO: `size`, `used` (statvfs) |
-| Chi la tiene: postazione, persona, percorso, permesso | API `media.doors` + `status` |
-| File aperti per ognuno | NUOVO: file aperti per porta (`/proc/*/fd` sotto il mount) |
-| Espelli per me / per <postazione> / Espelli comunque… | API `eject` (le proprie porte); NUOVO: un admin chiude la porta di un altro utente |
-| Condividi… / Condivisioni… / Smetti di condividere | API `share` |
-| Espulsa: «Puoi staccarla», Riapri | NUOVO: stato espulsa finché collegata; API `mount` |
+| Nome, tipo, dimensione, uso, porta | ✅ API `media`; NUOVO: `size`, `used` (statvfs) |
+| Chi la tiene: postazione, persona, percorso, permesso | ✅ API `media.doors` + `status` |
+| File aperti per ognuno | ✅ NUOVO: file aperti per porta (`/proc/*/fd` sotto il mount) |
+| Espelli per me / per <postazione> / Espelli comunque… | ✅ API `eject` (le proprie porte); NUOVO: un admin chiude la porta di un altro utente |
+| Condividi… / Condivisioni… / Smetti di condividere | ✅ API `share` |
+| Espulsa: «Puoi staccarla», Riapri | ✅ NUOVO: stato espulsa finché collegata; API `mount` |
 
 ## Finestra: Setup
 
 | Elemento | Fonte |
 |---|---|
-| Schede: nome, In uso, quando parte, postazioni con persone, condivisioni, audio | API `setups` |
-| Applica (spento se in uso), Salva ciò che gira ora | API `setup-apply`, `setup-save` |
-| Modifica: nome, Parte, Postazioni, Insieme a; Elimina/Annulla/Salva | NUOVO: `setup-edit` (definizione completa, anche senza che giri; rinomina) |
+| Schede: nome, In uso, quando parte, postazioni con persone, condivisioni, audio | ✅ API `setups` |
+| Applica (spento se in uso), Salva ciò che gira ora | ✅ API `setup-apply`, `setup-save` |
+| Modifica: nome, Parte, Postazioni, Insieme a; Elimina/Annulla/Salva | ✅ NUOVO: `setup-edit` (definizione completa, anche senza che giri; rinomina) |
 
 ## Finestra: Persone
 
 | Elemento | Fonte |
 |---|---|
-| Aggiungi per nome utente con ruolo; account senza ruolo suggeriti | API `policy-edit`; UI (account locali con uid ≥ 1000 e shell valida) |
-| Gruppi: Admin, Utenti delle postazioni, Prestano gli schermi, Schermata di accesso | API `policy` |
-| In sessione / non in sessione, postazione | API `status` |
-| Lucchetto: unico admin, account di sistema | UI + il daemon rifiuta di togliere l'ultimo admin (da verificare) |
-| «Chi siede a una postazione non può»: spegnere/sospendere | API (regola polkit `50-hyprseat.rules`: verificato) |
-| … prendersi dispositivi o schermi, vedere unità e audio altrui, entrare con altri account | API (verificato: `assign`/`share`/`audio` solo admin, `media` solo le proprie porte, PAM) |
+| Aggiungi per nome utente con ruolo; account senza ruolo suggeriti | ✅ API `policy-edit`; UI (account locali con uid ≥ 1000 e shell valida) |
+| Gruppi: Admin, Utenti delle postazioni, Prestano gli schermi, Schermata di accesso | ✅ API `policy` |
+| In sessione / non in sessione, postazione | ✅ API `status` |
+| Lucchetto: unico admin, account di sistema | ✅ UI + il daemon rifiuta di togliere l'ultimo admin (da verificare) |
+| «Chi siede a una postazione non può»: spegnere/sospendere | ✅ API (regola polkit `50-hyprseat.rules`: verificato) |
+| … prendersi dispositivi o schermi, vedere unità e audio altrui, entrare con altri account | ✅ API (verificato: `assign`/`share`/`audio` solo admin, `media` solo le proprie porte, PAM) |
 
 ## Finestra: Sistema
 
 | Elemento | Fonte |
 |---|---|
-| Controlli del sistema con dettaglio, avvisi con azione | NUOVO: `hyprseat doctor --json`; più il controllo «nessuna tastiera o mouse libero» |
-| Ricontrolla, Copia il rapporto | NUOVO: lo stesso `doctor --json` |
-| Versioni: Hyprseat, Hyprland + patch, Aquamarine + patch, Quickshell | NUOVO: nel `doctor --json` (patch contate al build) |
-| Rimetti a posto | API `recover` |
-| Log: comando, Apri in un terminale | UI (`xdg-terminal-exec` o `$TERMINAL`) |
+| Controlli del sistema con dettaglio, avvisi con azione | ✅ NUOVO: `hyprseat doctor --json`; più il controllo «nessuna tastiera o mouse libero» |
+| Ricontrolla, Copia il rapporto | ✅ NUOVO: lo stesso `doctor --json` |
+| Versioni: Hyprseat, Hyprland + patch, Aquamarine + patch, Quickshell | ✅ NUOVO: nel `doctor --json` (patch contate al build) |
+| Rimetti a posto | ✅ API `recover` |
+| Log: comando, Apri in un terminale | ✅ UI (`xdg-terminal-exec` o `$TERMINAL`) |
 
 ## Finestra: Impostazioni
 
 | Elemento | Fonte |
 |---|---|
-| Colori automatici/scelti, elenco sorgenti con stato e anteprima | UI |
-| Animazioni, Dimensione, Lingua | UI (`~/.config/hyprseat/app.json`, come oggi) |
-| Pannello: dove si apre, attaccato a Caelestia, volume, dispositivi | UI |
-| Integrazione Hyprland: 4 pezzi con switch, comandi mostrati, scorciatoie Libera/Occupata, Cambia | NUOVO: pezzi a runtime + `hyprseat pieces`; conflitti da `hyprctl binds -j` |
-| Per tutto il computer: schermata dei passaggi, schermata di accesso presta, avvisi alle postazioni | NUOVO: impostazioni globali nel daemon; API `login-screen` |
-| Hyprseat x.y, licenza **BSD-3-Clause**, Guida, Sorgente, Segnala un problema | UI |
+| Colori automatici/scelti, elenco sorgenti con stato e anteprima | ✅ UI |
+| Animazioni, Dimensione, Lingua | ✅ UI (`~/.config/hyprseat/app.json`, come oggi) |
+| Pannello: dove si apre, attaccato a Caelestia, volume, dispositivi | ✅ UI |
+| Integrazione Hyprland: 4 pezzi con switch, comandi mostrati, scorciatoie Libera/Occupata, Cambia | ✅ NUOVO: pezzi a runtime + `hyprseat pieces`; conflitti da `hyprctl binds -j` |
+| Per tutto il computer: schermata dei passaggi, schermata di accesso presta, avvisi alle postazioni | ✅ NUOVO: impostazioni globali nel daemon; API `login-screen` |
+| Hyprseat x.y, licenza **BSD-3-Clause**, Guida, Sorgente, Segnala un problema | ✅ UI |
 
 ## Flussi: Nuova postazione
 
@@ -293,6 +293,8 @@ finestra, una volta sola. Differenze:
 - Postazioni fermate di recente: «Fermata … da X» solo quando l'ha fermata chi guarda (il bridge
   sa solo le proprie).
 - Unità espulsa: «espulsa da nico», senza l'ora (il daemon non la tiene).
+- Unità: «Apri» solo dove chi guarda ha la sua porta (`/run/media/<lui>/…`); la chiavetta di
+  giulia non si apre dalla finestra di nico, come invece la tavola mostrava.
 - Dispositivi: le azioni stanno in una colonna di larghezza fissa nella vista per porta, così i
   proprietari sono allineati.
 - Setup: il pannello «Modifica» offre le postazioni, condivisioni e audio del setup stesso (l'API

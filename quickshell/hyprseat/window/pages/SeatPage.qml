@@ -393,7 +393,7 @@ Page {
             // drives
             Section {
                 visible: page.drives.length > 0
-                title: T.tr("Drives")
+                title: T.tr("Sticks")
 
                 Repeater {
                     model: page.drives
@@ -604,7 +604,7 @@ Page {
                             visible: page.admin && !page.main
                             kind: "ghost"
                             size: "sm"
-                            text: T.tr("Stop sharing")
+                            text: T.tr("Unshare")
                             onClicked: Actions.unshare(sh.d, Nav.seat)
                         }
                         Btn {
