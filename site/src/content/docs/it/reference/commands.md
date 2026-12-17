@@ -89,7 +89,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `policy` | mostra la policy |
 | `policy add\|remove admin\|user\|greeter\|lender <nome>` | la modifica (admin e root); il servizio scrive `/etc/hyprseat/policy.conf` |
 | `login-screen [on\|off]` | [la schermata d'accesso presta gli schermi](/hyprseat/it/guides/login-screen/). Admin e root. |
-| `settings [transition on\|off] [notices on\|off] [countdown on\|off]` | [ciò che vale per tutto il computer](/hyprseat/it/reference/settings/#per-tutto-il-computer). Tutti leggono; gli admin cambiano. |
+| `settings [transition on\|off] [notices on\|off] [countdown on\|off] [terminal <programma>\|auto]` | [ciò che vale per tutto il computer](/hyprseat/it/reference/settings/#per-tutto-il-computer). Tutti leggono; gli admin cambiano. |
 | `recover` | ridà l'input che nessuna postazione tiene (lasciato da un servizio morto) e riabilita le porte che un ricollegamento ha lasciato spente |
 | `doctor [--json]` | cosa serve a una postazione e cosa manca; non cambia nulla. `--json` per i programmi, con le versioni in uso. |
 | `pieces [--conf]` | stampa [ciò che l'interfaccia aggiunge a Hyprland](/hyprseat/it/reference/runtime-pieces/), in Lua o (`--conf`) per hyprland.conf |

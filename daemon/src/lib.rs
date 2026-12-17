@@ -3,6 +3,7 @@
 
 pub mod about;
 pub mod api;
+pub mod apps;
 pub mod audio;
 pub mod broker;
 pub mod channels;

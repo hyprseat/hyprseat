@@ -54,7 +54,7 @@ impl Out {
 }
 
 /// One request to the service on a connection of its own; the answer even when it is a refusal.
-fn ask(op: Op, wait: Duration) -> Result<Response, String> {
+pub(crate) fn ask(op: Op, wait: Duration) -> Result<Response, String> {
     let sock =
         unix::connect(&socket()).map_err(|_| "Hyprseat's service is not running".to_string())?;
     ask_on(&sock, op, wait)
@@ -119,6 +119,7 @@ fn op_of(kind: &str) -> Option<Op> {
             notices: None,
             countdown: None,
             hue: None,
+            terminal: None,
         },
         _ => return None,
     })

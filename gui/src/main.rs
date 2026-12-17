@@ -5,6 +5,7 @@
 //!   hyprseat-app --panel
 //!   hyprseat-app --background
 //!   hyprseat-app --bridge [--lang <lang>]
+//!   hyprseat-app --launcher | --terminal | --browser
 //!
 //! The first three open the interface at a page of its window (seats, screens, devices, drives,
 //! setups, people, system, settings), at the new seat's steps, at a seat's own page, or its panel:
@@ -12,6 +13,11 @@
 //! opening anything (the session's start, `hyprseat-panel.service`, and the daemon at a seat:
 //! `--panel --background` says the same); if it already runs, nothing. `--bridge` speaks JSON
 //! lines for the interface (bridge.rs), and keeps its icon in the bar's tray (tray.rs).
+//!
+//! The last three are the keys of Hyprseat's desktop for someone without a Hyprland configuration
+//! of their own (`hyprseatd::apps`): the interface's app launcher; the terminal the settings name
+//! (`hyprseat settings terminal`), else the first installed; the user's browser (their default
+//! for https), else the first installed.
 //!
 //! The interface is `$HYPRSEAT_SHELL`, else /etc/xdg/quickshell/hyprseat, else the user's own
 //! `~/.config/quickshell/hyprseat`; Quickshell is `qs`. $HYPRSEAT_SOCKET is the service's socket
@@ -28,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel | --background | --bridge [--lang <lang>] | --version";
+const USAGE: &str = "usage: hyprseat-app [--page <page>] [--new-seat] [--seat <seat>] | --panel | --background | --bridge [--lang <lang>] | --launcher | --terminal | --browser | --version";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -38,6 +44,8 @@ enum Ask {
     /// The interface running, nothing opened.
     Background,
     Bridge(Option<String>),
+    Terminal,
+    Browser,
     Version,
     Help,
 }
@@ -50,6 +58,9 @@ fn parse(args: &[String]) -> Option<Ask> {
         ["--new-seat"] => Ask::Call(vec!["window".into(), "new-seat".into()]),
         ["--seat", seat] => Ask::Call(vec!["seat".into(), seat.into()]),
         ["--panel"] => Ask::Call(vec!["panel".into()]),
+        ["--launcher"] => Ask::Call(vec!["launcher".into()]),
+        ["--terminal"] => Ask::Terminal,
+        ["--browser"] => Ask::Browser,
         ["--background"] | ["--panel", "--background"] => Ask::Background,
         ["--bridge"] => Ask::Bridge(None),
         ["--bridge", "--lang", lang] => Ask::Bridge(Some(lang.into())),
@@ -94,6 +105,11 @@ fn quickshell(shell: &Path) -> Command {
     c
 }
 
+/// The user's home, where a program started from a key begins.
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
 fn installed() -> Result<PathBuf, ExitCode> {
     shell().ok_or_else(|| {
         eprintln!(
@@ -114,6 +130,45 @@ fn main() -> ExitCode {
             // the interface's language, for the service's messages and the icon's menu
             i18n::choose(lang.as_deref());
             bridge::run()
+        }
+        Ask::Terminal => {
+            // the settings' choice (the service may be away: then the first installed)
+            let chosen = bridge::ask(
+                hyprseatd::api::Op::Settings {
+                    transition: None,
+                    notices: None,
+                    countdown: None,
+                    hue: None,
+                    terminal: None,
+                },
+                Duration::from_secs(3),
+            )
+            .ok()
+            .and_then(|r| r.settings)
+            .and_then(|s| s.terminal);
+            let Some(t) = hyprseatd::apps::terminal(chosen.as_deref()) else {
+                eprintln!("hyprseat-app: no terminal is installed");
+                return ExitCode::FAILURE;
+            };
+            let e = Command::new(t).current_dir(home()).exec();
+            eprintln!("hyprseat-app: terminal: {e}");
+            ExitCode::FAILURE
+        }
+        Ask::Browser => {
+            use gio::prelude::AppInfoExt;
+            if let Some(a) = gio::AppInfo::default_for_uri_scheme("https") {
+                match a.launch(&[], gio::AppLaunchContext::NONE) {
+                    Ok(()) => return ExitCode::SUCCESS,
+                    Err(e) => eprintln!("hyprseat-app: {}: {e}", a.name()),
+                }
+            }
+            let Some(b) = hyprseatd::apps::browser() else {
+                eprintln!("hyprseat-app: no browser is installed");
+                return ExitCode::FAILURE;
+            };
+            let e = Command::new(b).current_dir(home()).exec();
+            eprintln!("hyprseat-app: browser: {e}");
+            ExitCode::FAILURE
         }
         Ask::Version => {
             println!("hyprseat-app {}", env!("CARGO_PKG_VERSION"));
@@ -197,6 +252,10 @@ mod tests {
             Some(Ask::Call(vec!["seat".into(), "tv".into()]))
         );
         assert_eq!(p(&["--panel"]), Some(Ask::Call(vec!["panel".into()])));
+        assert_eq!(p(&["--launcher"]), Some(Ask::Call(vec!["launcher".into()])));
+        assert_eq!(p(&["--terminal"]), Some(Ask::Terminal));
+        assert_eq!(p(&["--browser"]), Some(Ask::Browser));
+        assert_eq!(p(&["--terminal", "foot"]), None);
         assert_eq!(p(&["--panel", "--background"]), Some(Ask::Background));
         assert_eq!(
             p(&["--bridge", "--lang", "it"]),

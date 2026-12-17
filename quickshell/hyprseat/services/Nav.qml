@@ -15,6 +15,8 @@ Singleton {
         panelAlive = true
     // "Bye, giulia" on the seat's screens, while it signs out
     property bool bye: false
+    // the app launcher (Super+Space in Hyprseat's desktop for someone without their own)
+    property bool launcher: false
     // seats, seat, layout (the seat's screens), screens, devices, drives, setups, people, system,
     // settings, welcome
     property string page: "seats"

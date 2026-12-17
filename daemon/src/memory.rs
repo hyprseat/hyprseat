@@ -63,6 +63,10 @@ pub struct Settings {
     /// colours turn from: the same colours on every screen. None: Hyprseat's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hue: Option<u16>,
+    /// The terminal of Hyprseat's desktop (for someone without a Hyprland configuration of their
+    /// own): a program's name. None: the first one installed (`apps::TERMINALS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 fn yes() -> bool {
@@ -76,6 +80,7 @@ impl Default for Settings {
             notices: true,
             countdown: true,
             hue: None,
+            terminal: None,
         }
     }
 }

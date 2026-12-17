@@ -92,6 +92,22 @@ pub struct Config {
     pub login_screen: Option<crate::greeter::LoginScreen>,
 }
 
+/// Hyprseat's desktop (`apps::desktop_config`) for a user without a Hyprland configuration of
+/// their own, written for this seat: its path; None when they have one, or without Hyprseat's
+/// interface (its launcher is the desktop's).
+fn default_desktop(cfg: &Config, seat: &str, u: &User) -> Result<Option<PathBuf>> {
+    let Some(app) = &cfg.panel else {
+        return Ok(None);
+    };
+    if crate::apps::has_own_config(&u.home) {
+        return Ok(None);
+    }
+    let lua = crate::apps::desktop_config(app, &crate::apps::Keyboard::system());
+    let path = cfg.run_dir.join(format!("{seat}.desktop.lua"));
+    write_root_file(&path, &lua, 0o644).map_err(failed("desktop config"))?;
+    Ok(Some(path))
+}
+
 /// The PAM service of logins from the login screen (`hyprseat`, without authentication, is the
 /// one of sessions the policy authorizes by itself).
 pub const LOGIN_SERVICE: &str = "hyprseat-login";
@@ -1423,6 +1439,8 @@ fn spawn_with_login(
     }
     cmd.arg("--").arg(&cfg.hyprland);
     if let Role::Greeter(config) = &role {
+        cmd.arg("--config").arg(config);
+    } else if let Some(config) = default_desktop(cfg, seat, u)? {
         cmd.arg("--config").arg(config);
     }
     cmd.env_clear()

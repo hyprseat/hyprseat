@@ -29,6 +29,7 @@
 //!                                   [--audio <output>]...|--no-audio
 //!   hyprseat [--socket PATH] setup apply|delete <name>
 //!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off] [countdown on|off]
+//!                                     [terminal <program>|auto]
 //!   hyprseat [--socket PATH] colour <seat> <1-16>
 //!   hyprseat [--socket PATH] layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S]
 //!                                   [--rotate 0|90|180|270] | <output> --forget]
@@ -1020,7 +1021,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
     ("setups", "setups", "the saved setups (*: the one running)"),
     ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
-    ("settings", "settings [transition on|off] [notices on|off] [countdown on|off]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop"),
+    ("settings", "settings [transition on|off] [notices on|off] [countdown on|off] [terminal <program>|auto]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop, the terminal of Hyprseat's desktop"),
     ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
     ("layout", "layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S] [--rotate 0|90|180|270] | <output> --forget]", "where the seat's screens go on its desktop (its user's own configuration wins for a screen it places); for admins and the user signed in there"),
     ("watch", "watch", "a line each time something changes"),
@@ -1570,7 +1571,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         "settings" => {
             let (mut transition, mut notices, mut countdown) = (None, None, None);
+            let mut terminal = None;
             while let Some(k) = args.next() {
+                if k == "terminal" {
+                    let t = args.next().ok_or("terminal needs a program, or auto")?;
+                    terminal = Some(if t == "auto" { String::new() } else { t });
+                    continue;
+                }
                 let v = match args.next().as_deref() {
                     Some("on") => true,
                     Some("off") => false,
@@ -1582,26 +1589,34 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     "countdown" => countdown = Some(v),
                     _ => {
                         return Err(format!(
-                            "unknown setting {k} (transition, notices, countdown)"
+                            "unknown setting {k} (transition, notices, countdown, terminal)"
                         ))
                     }
                 }
             }
-            let s = call(
+            let r = call(
                 &socket,
                 Op::Settings {
                     transition,
                     notices,
                     countdown,
                     hue: None,
+                    terminal,
                 },
-            )?
-            .settings
-            .unwrap_or_default();
+            )?;
+            let s = r.settings.unwrap_or_default();
             let on = |b: bool| if b { "on" } else { "off" };
             println!("transition\t{}", on(s.transition));
             println!("notices\t{}", on(s.notices));
             println!("countdown\t{}", on(s.countdown));
+            let installed = r.terminals.unwrap_or_default();
+            match s.terminal {
+                Some(t) => println!("terminal\t{t}"),
+                None => println!(
+                    "terminal\tauto ({})",
+                    installed.first().map_or("none installed", String::as_str)
+                ),
+            }
         }
         "layout" => {
             let seat = args.next().ok_or("layout needs a seat")?;

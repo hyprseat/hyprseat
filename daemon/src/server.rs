@@ -947,7 +947,8 @@ impl Daemon {
                 notices,
                 countdown,
                 hue,
-            } => self.settings(peer, [transition, notices, countdown], hue),
+                terminal,
+            } => self.settings(peer, [transition, notices, countdown], hue, terminal),
             Op::SeatColour { seat, colour } => self.seat_colour(peer, &seat, colour),
             Op::Layout {
                 seat,
@@ -2111,11 +2112,22 @@ impl Daemon {
         peer: unix::Peer,
         [transition, notices, countdown]: [Option<bool>; 3],
         hue: Option<u16>,
+        terminal: Option<String>,
     ) -> Response {
         if hue.is_some_and(|h| h >= 360) {
             return Response::err(ErrorKind::Refused, "hue: 0 to 359");
         }
-        if transition.is_some() || notices.is_some() || countdown.is_some() || hue.is_some() {
+        if let Some(t) = terminal.as_deref().filter(|t| !t.is_empty()) {
+            if crate::apps::installed(t).is_none() {
+                return Response::err(ErrorKind::Refused, format!("no program {t} is installed"));
+            }
+        }
+        if transition.is_some()
+            || notices.is_some()
+            || countdown.is_some()
+            || hue.is_some()
+            || terminal.is_some()
+        {
             if peer.uid != 0 {
                 if let Err(m) = self.is_admin(peer) {
                     return Response::err(ErrorKind::Refused, m);
@@ -2132,6 +2144,10 @@ impl Daemon {
                         .map(|v| format!(" countdown {v}"))
                         .unwrap_or_default()
                     + &hue.map(|v| format!(" hue {v}")).unwrap_or_default()
+                    + &terminal
+                        .as_ref()
+                        .map(|v| format!(" terminal {v:?}"))
+                        .unwrap_or_default()
             ));
         }
         let now = self.remember(|m| {
@@ -2148,6 +2164,9 @@ impl Daemon {
             if hue.is_some() {
                 m.settings.hue = hue;
             }
+            if let Some(t) = &terminal {
+                m.settings.terminal = Some(t.clone()).filter(|t| !t.is_empty());
+            }
             let changed = m.settings != before;
             (m.settings.clone(), changed)
         });
@@ -2156,6 +2175,7 @@ impl Daemon {
         self.sync_splash();
         Response {
             settings: Some(now),
+            terminals: Some(crate::apps::terminals()),
             ..Response::ok()
         }
     }

@@ -28,6 +28,8 @@ Singleton {
     property string currentSetup: ""
     property var notices: []
     property var settings: ({ transition: true, notices: true })
+    // the known terminals installed, in the order tried (Hyprseat's desktop starts the first)
+    property var terminals: []
     // logind: who is signed in where; each connector's power
     property var sessions: []
     property var dpms: ({})
@@ -169,6 +171,8 @@ Singleton {
         case "settings":
             if (data && data.settings)
                 root.settings = data.settings;
+            if (data && data.terminals)
+                root.terminals = data.terminals;
             break;
         case "sessions":
             root.sessions = data || [];

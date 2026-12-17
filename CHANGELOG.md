@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A desktop for someone without their own**
+- Whoever signs in at a seat without a Hyprland configuration gets Hyprseat's desktop, barebone:
+  Super+Space the apps (a launcher of the interface's, open at sign-in), Super+Enter a terminal
+  (Settings → Terminal, `hyprseat settings terminal`; else the first installed), Super+B their
+  browser, the usual window and workspace keys, Super+Shift+E to sign out. Hyprland's example
+  configuration (kitty, dolphin, hyprlauncher) is no longer written in their home.
+- The login screen and that desktop type with the computer's keyboard layout (localectl), not
+  always US: a password is typed as on the console.
+
 **A seat's layout at its login screen**
 - A seat's kept layout (scale, rotation, place, mode) is put at its login screen too, not only once
   someone signs in: a rotated or scaled screen shows the login screen the way it will show the

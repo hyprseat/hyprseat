@@ -119,10 +119,12 @@ hl.config({{
     ecosystem = {{ no_update_news = true, no_donation_nag = true }},
     xwayland = {{ enabled = false }},
 }})
-hl.on("hyprland.start", function()
+{keyboard}hl.on("hyprland.start", function()
     hl.exec_cmd([==[{line}]==])
 end)
-"#
+"#,
+        // the computer's keyboard: a password typed as on the console
+        keyboard = crate::apps::Keyboard::system().lua()
     ))
 }
 

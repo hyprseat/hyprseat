@@ -33,6 +33,11 @@ ShellRoot {
         Bye {}
     }
 
+    LazyLoader {
+        active: Nav.launcher
+        Launcher {}
+    }
+
     ShowOverlay {}
     LeaveOverlay {}
 
@@ -76,6 +81,10 @@ ShellRoot {
         // "Bye, …" on the screens as at Sign out, without signing out: shows it, or hides it
         function bye(): void {
             Nav.bye = !Nav.bye;
+        }
+        // the app launcher, on the screen in focus: opens it, or closes it if open
+        function launcher(): void {
+            Nav.launcher = !Nav.launcher;
         }
         // the panel by the bar: opens it, or closes it if open
         function panel(): void {

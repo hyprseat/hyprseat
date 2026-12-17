@@ -36,4 +36,5 @@ Chiunque le può leggere. Il servizio le tiene in `/var/lib/hyprseat/memory.json
 | Schermata con il nome nei passaggi | `settings transition on\|off` | gli schermi di una postazione mostrano numero, nome e colore mentre il suo desktop parte e si chiude, invece del nero |
 | Avvisi alle postazioni | `settings notices on\|off` | gli avvisi del servizio alle postazioni (una chiavetta che si può staccare…) |
 | Conto alla rovescia quando una postazione viene chiusa | `settings countdown on\|off` | con `stop --grace`, gli schermi della postazione mostrano il tempo che resta ed **Esci davvero** |
+| Terminale | `settings terminal <programma>\|auto` | il terminale del [desktop di Hyprseat](/hyprseat/it/guides/seats/#chi-non-ha-un-desktop-suo) (<kbd>Super</kbd> <kbd>Invio</kbd>); automatico: il primo installato tra foot, kitty, alacritty, ghostty, wezterm, konsole, gnome-terminal, kgx, xfce4-terminal, xterm |
 | La schermata di accesso presta gli schermi | `login-screen on\|off` | [la schermata d'accesso](/hyprseat/it/guides/login-screen/) |

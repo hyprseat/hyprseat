@@ -39,6 +39,8 @@ BROKER = "hyprseat-audio"
 CLI = ROOT / "target/debug/hyprseat"
 OVERLAY = ROOT / "target/debug/hyprseat-overlay"
 APP = ROOT / "target/debug/hyprseat-app"
+# the terminals Hyprseat's desktop tries, in order (daemon/src/apps.rs)
+TERMINALS = ["foot", "kitty", "alacritty", "ghostty", "wezterm", "konsole", "gnome-terminal", "kgx", "xfce4-terminal", "xterm"]
 SESSION = ROOT / "target/debug/hyprseat-session"
 # the service file the daemon's helper opens B's session with (installed: /etc/pam.d/hyprseat)
 PAM_SERVICE = """account required pam_unix.so
@@ -1066,6 +1068,40 @@ class DaemonSeat(unittest.TestCase):
         self.seats.remove("e2e")
         self.assert_nothing_left()
 
+    def test_someone_without_a_hyprland_configuration_gets_hyprseats_desktop(self):
+        if not APP.exists():
+            self.skipTest("hyprseat-app is not built")
+        # mslab14 without a configuration of their own (put back after the test)
+        conf = Path(pwd.getpwnam("mslab14").pw_dir) / ".config/hypr/hyprland.lua"
+        aside = conf.with_name("hyprland.lua.e2e-aside")
+        conf.rename(aside)
+        self.addCleanup(lambda: aside.exists() and aside.replace(conf))
+        self.restart_daemon(panel=True)
+        self.start_a()
+        b = self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B to show Virtual-2")
+        args = Path(f"/proc/{b}/cmdline").read_bytes().split(b"\0")
+        self.assertIn(b"--config", args)
+        desk = Path(args[args.index(b"--config") + 1].decode())
+        self.assertTrue(desk.name.endswith(".desktop.lua"), desk)
+        self.assertEqual(desk.stat().st_uid, 0, "root's: the user cannot change what the daemon wrote")
+        # its keys, and the computer's keyboard
+        binds = {b.get("description") for b in json.loads(self.b_hyprctl("-j", "binds") or "[]")}
+        self.assertTrue({"Apps", "Terminal", "Browser", "Sign out"} <= binds, binds)
+        layout = next((l.split("=", 1)[1].strip().strip('"') for l in Path("/etc/vconsole.conf").read_text().splitlines()
+                       if l.startswith("XKBLAYOUT=")), "")
+        if layout:
+            got = json.loads(self.b_hyprctl("-j", "getoption", "input:kb_layout") or "{}")
+            self.assertEqual(got.get("str"), layout)
+        # Hyprland wrote no example configuration in their home
+        self.assertFalse(conf.exists(), "Hyprland's example was written")
+        # the launcher at the start, with an interface that has it
+        if Path("/etc/xdg/quickshell/hyprseat/window/Launcher.qml").exists():
+            wait_for(lambda: "hyprseat-launcher" in (self.b_hyprctl("layers") or ""), 20, "the launcher at the start")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        self.assert_nothing_left()
+
     def test_a_screen_its_users_configuration_places_is_left_to_it(self):
         # mslab14's configuration names Virtual-2 (put back as it was after the test)
         conf = Path(pwd.getpwnam("mslab14").pw_dir) / ".config/hypr/hyprland.lua"
@@ -1452,10 +1488,17 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn("is not an admin", self.cli("colour", "e2e", "3", user=ids("mslab15")).stderr)
         self.assertIn("1 to 16", self.cli("colour", "e2e", "17").stderr)
         # what holds for the whole computer: anyone reads it, admins change it
-        self.assertEqual(self.cli("settings", user=ids("mslab15")).stdout, "transition\ton\nnotices\ton\ncountdown\ton\n")
+        auto = "terminal\tauto (" + next((t for t in TERMINALS if Path("/usr/bin", t).exists()), "none installed") + ")\n"
+        self.assertEqual(self.cli("settings", user=ids("mslab15")).stdout, "transition\ton\nnotices\ton\ncountdown\ton\n" + auto)
         self.assertIn("is not an admin", self.cli("settings", "notices", "off", user=ids("mslab15")).stderr)
         r = self.cli("settings", "notices", "off")
-        self.assertEqual(r.stdout, "transition\ton\nnotices\toff\ncountdown\ton\n", r.stderr)
+        self.assertEqual(r.stdout, "transition\ton\nnotices\toff\ncountdown\ton\n" + auto, r.stderr)
+        # the terminal of Hyprseat's desktop: an installed program, by name
+        self.assertIn("no program", self.cli("settings", "terminal", "no-such-terminal").stderr)
+        self.assertNotEqual(self.cli("settings", "terminal", "../bin/sh").returncode, 0)
+        self.assertIn("terminal\tsh\n", self.cli("settings", "terminal", "sh").stdout)
+        self.assertIn("is not an admin", self.cli("settings", "terminal", "auto", user=ids("mslab15")).stderr)
+        self.assertEqual(self.cli("settings", "terminal", "auto").stdout.splitlines()[-1] + "\n", auto)
         # no notices: a stop with grace still waits, and tells nobody
         self.assertEqual(self.cli("stop", "--grace", "1", "e2e").returncode, 0)
         wait_for(lambda: "e2e" not in self.cli("status").stdout, 10, "the seat to stop")
@@ -1463,7 +1506,7 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.cli("notices", user=ids("mslab14")).stdout, "")
         # all of it kept across a restart
         self.restart_daemon()
-        self.assertEqual(self.cli("settings").stdout, "transition\ton\nnotices\toff\ncountdown\ton\n")
+        self.assertEqual(self.cli("settings").stdout, "transition\ton\nnotices\toff\ncountdown\ton\n" + auto)
         self.provider.stop()
         self.provider = self.spawn(Provider("provider-again", self.workdir, self.cli_path, self.socket,
                                             self.a_env(), self.user))

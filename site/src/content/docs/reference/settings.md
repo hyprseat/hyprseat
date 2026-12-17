@@ -36,4 +36,5 @@ can read them. The service keeps them in `/var/lib/hyprseat/memory.json`.
 | A screen with the name during the passages | `settings transition on\|off` | a seat's screens show its number, name and colour while its desktop starts and ends, instead of black |
 | Notices to the seats | `settings notices on\|off` | the service's notices at the seats (a stick that can be unplugged…) |
 | Countdown when a seat is stopped | `settings countdown on\|off` | with `stop --grace`, the seat's screens show the time left and **Sign out now** |
+| Terminal | `settings terminal <program>\|auto` | the terminal of [Hyprseat's desktop](/hyprseat/guides/seats/#someone-without-a-desktop-of-their-own) (<kbd>Super</kbd> <kbd>Enter</kbd>); automatic: the first installed of foot, kitty, alacritty, ghostty, wezterm, konsole, gnome-terminal, kgx, xfce4-terminal, xterm |
 | The login screen lends the screens | `login-screen on\|off` | [the login screen](/hyprseat/guides/login-screen/) |

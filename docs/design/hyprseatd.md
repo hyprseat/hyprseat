@@ -205,6 +205,22 @@ configuration, no monitor rules): the layout is put there the same way, through 
 sockets (SO_PEERCRED: the greeter account), so the login screen is already where the seat's
 screens are.
 
+## A desktop for someone without their own
+
+A seat's compositor is Hyprland with the user's own configuration. Without one
+(`~/.config/hypr/hyprland.lua`, or an older `hyprland.conf`), Hyprland would write its example in
+their home, which starts kitty, dolphin and hyprlauncher whether installed or not. Instead the
+daemon writes Hyprseat's desktop (`apps::desktop_config`, root's, 0644, `<seat>.desktop.lua` in its
+runtime directory) and starts Hyprland with `--config` on it: the keyboard of the computer
+(localectl: `/etc/vconsole.conf`, else Xorg's `00-keyboard.conf`), the usual window and
+workspace keys, and three keys through `hyprseat-app`: `--launcher` (the interface's app launcher,
+also opened at the start), `--terminal` (the setting `terminal`, else the first of
+`apps::TERMINALS` installed in /usr/local/bin or /usr/bin) and `--browser` (the user's default for
+https through GIO, else the first of `apps::BROWSERS`). Only with Hyprseat's interface (`--panel`):
+without it there is no launcher, and Hyprland keeps its own behaviour. The setting holds a
+program's name (letters, digits, `.`, `_`, `+`, `-`), installed when set; the user's session runs
+it as them. The login screen's compositor gets the same keyboard.
+
 ## Devices that come back
 A seat's udev rules match the port and the kind of device, so a device of the seat unplugged and
 plugged again on the same port (or re-enumerated by a resume) is isolated for the seat again. Each

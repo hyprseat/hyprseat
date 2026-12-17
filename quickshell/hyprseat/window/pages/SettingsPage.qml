@@ -479,6 +479,19 @@ Page {
                 onToggled: on => page.setting("countdown", on)
             }
         }
+        Line {
+            label: T.tr("Terminal")
+            hint: Service.terminals.length ? T.tr("Of Hyprseat's desktop, for whoever has no Hyprland configuration of their own (Super+Return)") : T.tr("No terminal is installed: Hyprseat's desktop has none to open")
+
+            Seg {
+                visible: Service.terminals.length > 0
+                label: T.tr("Terminal")
+                value: Service.settings.terminal || ""
+                // automatic: the first installed
+                options: [{ value: "", label: T.f("Automatic ({name})", { name: Service.terminals[0] || "" }) }].concat(Service.terminals.concat(Service.settings.terminal && !Service.terminals.includes(Service.settings.terminal) ? [Service.settings.terminal] : []).map(t => ({ value: t, label: t })))
+                onPicked: v => Service.act("settings", { terminal: v })
+            }
+        }
     }
 
     // ---- about ----

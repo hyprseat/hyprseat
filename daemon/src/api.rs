@@ -183,6 +183,10 @@ pub enum Op {
         /// The hue the seats' colours turn from (0 to 359): what an admin's interface shows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hue: Option<u16>,
+        /// The terminal of Hyprseat's desktop: an installed program's name; "": the first one
+        /// installed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal: Option<String>,
     },
     /// Gives a seat (running or not yet) one of the 16 seat colours; its number stays. For
     /// admins and root. `status` says each seat's.
@@ -661,6 +665,9 @@ pub struct Response {
     /// `settings`: the settings for the whole computer now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<crate::memory::Settings>,
+    /// `settings`: the known terminals installed here, in the order tried (`apps::TERMINALS`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminals: Option<Vec<String>>,
     /// `layout`: the seat's layout now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,

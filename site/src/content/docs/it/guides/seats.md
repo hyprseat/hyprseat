@@ -52,6 +52,24 @@ hyprseat sign-out   # chiude il desktop; la postazione torna alla schermata d'ac
 
 Il pannello della postazione li ha entrambi come pulsanti.
 
+### Chi non ha un desktop suo
+
+Chi non ha una configurazione di Hyprland (`~/.config/hypr/hyprland.lua`) riceve il desktop di
+Hyprseat, essenziale di proposito, con il layout di tastiera del computer:
+
+| Tasti | Cosa |
+|---|---|
+| <kbd>Super</kbd> <kbd>Spazio</kbd> | le app: scrivi per trovarne una, <kbd>Invio</kbd> la avvia (si apre anche all'accesso) |
+| <kbd>Super</kbd> <kbd>Invio</kbd> | un terminale: quello scelto in **Impostazioni → Terminale** (`hyprseat settings terminal foot`), altrimenti il primo installato |
+| <kbd>Super</kbd> <kbd>B</kbd> | il suo browser (quello predefinito per i link web), altrimenti il primo installato |
+| <kbd>Super</kbd> <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>V</kbd> | chiude la finestra / schermo intero / mobile |
+| <kbd>Super</kbd> <kbd>1</kbd>…<kbd>0</kbd>, con <kbd>Shift</kbd> | va a uno spazio di lavoro / ci sposta la finestra |
+| <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | esce |
+
+Per avere un desktop suo, scrive `~/.config/hypr/hyprland.lua`: dall'accesso successivo viene usato
+quello, e quello di Hyprseat non viene più toccato. La configurazione d'esempio di Hyprland non
+viene mai scritta nella sua home.
+
 ## Dove vanno i suoi schermi
 
 Una postazione con più schermi li ha affiancati come li mette lo Hyprland del suo desktop. Per
