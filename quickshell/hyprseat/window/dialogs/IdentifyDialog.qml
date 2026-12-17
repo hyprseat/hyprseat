@@ -100,7 +100,7 @@ Dialog {
                             text: {
                                 if (!root.d)
                                     return "";
-                                const hub = Service.devices.find(h => h.hub && h !== root.d && Model.portOf(root.d).startsWith(Model.portOf(h) + "."));
+                                const hub = Model.hubOf(root.d);
                                 return hub && hub.seat ? T.f("in the hub of {seat}", { seat: hub.seat }) : "";
                             }
                         }

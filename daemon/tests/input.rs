@@ -862,3 +862,37 @@ fn ports_a_dead_replug_left_disabled_are_enabled_again() {
     assert_eq!(fs::read_dir(&host.rules_dir).unwrap().count(), 0);
     assert!(enable_pending_ports(&host).unwrap().is_empty());
 }
+
+#[test]
+fn a_usb3_hub_is_one_box_with_two_halves() {
+    let f = Fixture::new("hubpeers");
+    f.port("usb3", "3-7", "hotplug");
+    f.port("usb4", "4-5", "hotplug");
+    let root = f.root.join("sys/devices/pci0000:00/0000:00:14.0");
+    symlink(
+        root.join("usb4/4-0:1.0/usb4-port5"),
+        root.join("usb3/3-0:1.0/usb3-port7/peer"),
+    )
+    .unwrap();
+    symlink(
+        root.join("usb3/3-0:1.0/usb3-port7"),
+        root.join("usb4/4-0:1.0/usb4-port5/peer"),
+    )
+    .unwrap();
+    f.device("usb3", "3-7", "2109", "2815", "removable", "09", (189, 300));
+    f.device("usb4", "4-5", "2109", "0815", "removable", "09", (189, 301));
+    let h = f.host();
+    let usb2 = id("3-7", "2109", "2815");
+    let usb3 = id("4-5", "2109", "0815");
+    // either half's claim holds the other, and with it what is plugged into either
+    assert_eq!(with_peer(&h, &usb2), [usb2.clone(), usb3.clone()]);
+    assert_eq!(with_peer(&h, &usb3), [usb3.clone(), usb2.clone()]);
+    assert_eq!(with_peers(&h, &[usb2.clone(), usb3.clone()]).len(), 2);
+    let d = resolve(&h, &usb2).unwrap();
+    assert_eq!(peer_hub(&h, &d).map(|p| p.id.port), Some("4-5".into()));
+    // a claim of another kind than what is there holds nothing more
+    assert_eq!(
+        with_peer(&h, &id("3-7", "1532", "0098")),
+        [id("3-7", "1532", "0098")]
+    );
+}

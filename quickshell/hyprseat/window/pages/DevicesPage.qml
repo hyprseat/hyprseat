@@ -32,7 +32,7 @@ Page {
         return d.removable === "fixed" && !d.selectable;
     }
     function under(h: var, d: var): bool {
-        return h !== d && Model.portOf(d).startsWith(Model.portOf(h) + ".");
+        return Model.hangs(h, d);
     }
     function hubOf(d: var): var {
         return page.all.find(h => h.hub && page.under(h, d)) || null;
@@ -99,7 +99,8 @@ Page {
         } else {
             const buses = {};
             for (const d of shown) {
-                const b = d.removable === "fixed" ? "internal" : Model.portOf(d).split("-")[0];
+                // under its hub, on the hub's bus (a USB 3 hub's USB 2 half is on another)
+                const b = d.removable === "fixed" ? "internal" : Model.portOf(page.hubOf(d) || d).split("-")[0];
                 (buses[b] = buses[b] || []).push(d);
             }
             const keys = Object.keys(buses).filter(k => k !== "internal").sort((a, b) => Number(a) - Number(b));

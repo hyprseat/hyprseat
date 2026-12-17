@@ -470,7 +470,7 @@ Singleton {
             return "";
         if (d.removable === "fixed")
             return ["keyboard", "webcam"].includes(kind(d)) ? T.p("feminine", "internal") : T.tr("internal");
-        return "USB " + d.id.split(":")[0];
+        return "USB " + (d.ports || [d.id.split(":")[0]]).join(" · ");
     }
 
     // the devices a seat holds (its claims, present or not), hubs before what hangs from them
@@ -482,13 +482,20 @@ Singleton {
     function portOf(d: var): string {
         return d ? d.id.split(":")[0] : "";
     }
+    // `d` hangs from hub `h` (from either half of a USB 3 hub)
+    function hangs(h: var, d: var): bool {
+        return !!h && h !== d && (h.ports || [portOf(h)]).some(p => portOf(d).startsWith(p + "."));
+    }
+    function hubOf(d: var): var {
+        return Service.devices.find(h => h.hub && hangs(h, d)) || null;
+    }
 
     // a seat's devices as a tree: each hub with what hangs from it, then the rest, the unplugged
     // last. [{device, children: [device]}]. `seat` "" is the main seat: what no seat holds.
     function treeOf(seat: string): var {
         const mine = Service.devices.filter(d => (d.seat || "") === seat && !(d.kinds || []).includes("storage"));
         const hubs = mine.filter(d => d.hub);
-        const under = (h, d) => d !== h && portOf(d).startsWith(portOf(h) + ".");
+        const under = hangs;
         const top = mine.filter(d => !hubs.some(h => under(h, d)));
         const rank = d => (d.present ? 0 : 4) + (d.hub ? 0 : 1) + (d.removable === "fixed" ? 0 : 1);
         top.sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));

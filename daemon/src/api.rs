@@ -311,6 +311,10 @@ pub struct Device {
     /// More about it, from what the kernel shows (plugged devices only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<About>,
+    /// A USB 3 hub's other half (its USB 2 hub, or the other way round): one box, listed twice
+    /// by the kernel. Moving either moves both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 /// More about a device than its name (see `about`): only what it reports.

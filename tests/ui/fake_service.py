@@ -84,6 +84,11 @@ S = {
         dev("3-7:090c:1000", "Samsung Flash Drive", ["storage"]),
         dev("4-1:1a2c:4c5e", "USB Keyboard", ["keyboard"]),
         dev("4-2:093a:2510", "Optical Mouse", ["pointer"]),
+        # a USB 3 hub: two hubs to the kernel, on the two ports of one connector
+        dict(dev("4-3:2109:2815", "USB2.0 Hub", ["hub"], hub=True, about={"speed": 480}), peer="5-3:2109:0815"),
+        dict(dev("5-3:2109:0815", "USB3.0 Hub", ["hub"], hub=True, about={"speed": 5000}), peer="4-3:2109:2815"),
+        dev("4-3.4:1532:0098", "Razer DeathAdder Essential", ["pointer"], about={"speed": 12, "power": 500}),
+        dev("5-3.2:0951:1666", "DataTraveler 3.0", ["storage"], about={"speed": 5000, "power": 144}),
     ],
     "seats": [
         seat("tv", "giulia", ["HDMI-A-1"], ["1-4", "1-2:045e:0b12"], 2),

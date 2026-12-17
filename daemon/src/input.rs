@@ -355,15 +355,35 @@ pub fn peer_port(host: &Host, port: &str) -> Option<String> {
     valid_port(&p).then_some(p)
 }
 
-/// A claim and what else it means: a port claim holds its connector, so its peer port too.
+/// The other half of a USB 3 hub: one is a USB 3 hub and one a USB 2 hub, on the two ports of
+/// one connector, and they are one box (what is plugged into it shows up on either).
+pub fn peer_hub(host: &Host, dev: &UsbDevice) -> Option<UsbDevice> {
+    if !dev.hub {
+        return None;
+    }
+    device_at(host, &peer_port(host, &dev.id.port)?).filter(|p| p.hub)
+}
+
+/// A claim and what else it means: a port claim holds its connector, so its peer port too; a
+/// hub's claim, its other half.
 pub fn with_peer(host: &Host, c: &Claim) -> Vec<Claim> {
     let mut out = vec![c.clone()];
-    if c.kind.is_none() {
-        if let Some(p) = peer_port(host, &c.port) {
-            out.push(Claim {
-                port: p,
-                kind: None,
-            });
+    match &c.kind {
+        None => {
+            if let Some(p) = peer_port(host, &c.port) {
+                out.push(Claim {
+                    port: p,
+                    kind: None,
+                });
+            }
+        }
+        Some(_) => {
+            if let Some(h) = device_at(host, &c.port)
+                .filter(|d| c.matches(d))
+                .and_then(|d| peer_hub(host, &d))
+            {
+                out.push(Claim::device(&h.id));
+            }
         }
     }
     out

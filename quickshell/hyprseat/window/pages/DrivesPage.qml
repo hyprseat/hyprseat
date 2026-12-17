@@ -29,7 +29,7 @@ Page {
         const d = devOf(m);
         const parts = [page.big(m) ? T.tr("Disk") : T.tr("Stick")];
         if (d) {
-            const hub = Service.devices.find(h => h.hub && Model.portOf(d).startsWith(Model.portOf(h) + "."));
+            const hub = Model.hubOf(d);
             parts.push(hub && hub.seat ? T.f("{port}, on the hub of {seat}", { port: Model.port(d), seat: hub.seat }) : Model.port(d));
         }
         if ((m.ejected || []).length && !(m.doors || []).length)

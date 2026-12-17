@@ -2437,6 +2437,7 @@ impl Daemon {
                         .collect(),
                     present: true,
                     about: crate::about::about(d),
+                    peer: input::peer_hub(host, d).map(|h| device_string(&Claim::device(&h.id))),
                     id,
                 }
             })
@@ -2487,6 +2488,7 @@ impl Daemon {
                         },
                         present: false,
                         about: None,
+                        peer: None,
                         id,
                     }
                 })

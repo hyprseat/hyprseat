@@ -50,6 +50,32 @@ Singleton {
     signal noticeArrived(var notice)
     // the icon in the bar's tray was clicked: `{do: "panel"|"window"|"settings", x, y}`
     signal trayAsked(var what)
+    // a USB 3 hub is two to the kernel (a USB 3 hub and a USB 2 one, on one connector): one row
+    // here, the faster half with `ports` both halves' ports, so what hangs from either is its
+    function oneBox(list: var): var {
+        const byId = {};
+        for (const d of list)
+            byId[d.id] = d;
+        const port = d => d.id.split(":")[0];
+        const speed = d => d.about && d.about.speed || 0;
+        const out = [];
+        for (const d of list) {
+            const p = d.peer && byId[d.peer];
+            if (!p || !p.hub) {
+                out.push(d);
+                continue;
+            }
+            if (speed(p) > speed(d) || (speed(p) === speed(d) && port(p) < port(d)))
+                continue;
+            out.push(Object.assign({}, d, {
+                ports: [port(d), port(p)],
+                seat: d.seat || p.seat || null,
+                kinds: d.kinds
+            }));
+        }
+        return out;
+    }
+
     // what Apple devices tell, when usbmuxd says one came, went or was trusted (the bridge's)
     signal phonesTold(var phones)
 
@@ -116,7 +142,7 @@ Singleton {
             root.ask("recent", null, a => root.recent = a.recent || []);
             break;
         case "devices":
-            root.devices = data ? data.devices || [] : [];
+            root.devices = root.oneBox(data ? data.devices || [] : []);
             break;
         case "outputs":
             root.outputs = data ? data.outputs || [] : [];
