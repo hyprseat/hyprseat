@@ -1911,6 +1911,9 @@ impl Daemon {
             let changed = m.settings != before;
             (m.settings.clone(), changed)
         });
+        // the seats' look (none with the transition off) at once, not at the next tick: a seat
+        // stopped right after says Bye or not as the setting says now
+        self.sync_splash();
         Response {
             settings: Some(now),
             ..Response::ok()
