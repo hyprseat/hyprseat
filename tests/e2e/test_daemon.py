@@ -1169,6 +1169,32 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: a.monitors().get("Virtual-3"), 10, "Virtual-3 back on A's desktop")
         self.assertEqual(place(), before, "Virtual-3 came back elsewhere")
 
+    def test_screens_lent_and_taken_back_come_back_in_order_as_they_were(self):
+        """Three screens the configuration places itself (`auto`), the first and the last lent, then
+        taken back in the same order: each where it was, and the one in the middle (set by a rule
+        naming it by description) keeps what that rule says, not the compositor's defaults."""
+        a = self.start_a(outputs=3, leasable=False,
+                         config='hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })\n')
+        wait_for(lambda: all(a.monitors().get(f"Virtual-{i}") for i in (1, 2, 3)), 10, "three screens on A")
+        mons = lambda: {m["name"]: m for m in a.hyprctl("monitors", "all")}
+        desc = mons()["Virtual-2"]["description"]
+        a.eval(f'hl.monitor({{ output = "desc:{desc}", mode = "preferred", position = "auto", scale = 1, '
+               f'cm = "wide", supports_wide_color = 1 }})')
+        wait_for(lambda: mons()["Virtual-2"]["colorManagementPreset"] == "wide", 10, "Virtual-2 wide")
+        where = lambda: {n: m["x"] for n, m in mons().items() if not m["disabled"]}
+        before = where()
+        self.assertEqual(sorted(before, key=before.get), ["Virtual-1", "Virtual-2", "Virtual-3"], before)
+        for o in ("Virtual-3", "Virtual-1"):
+            r = self.cli("lend", o)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            wait_for(lambda: not a.monitors().get(o), 10, f"{o} lent")
+        for o in ("Virtual-3", "Virtual-1"):
+            r = self.cli("reclaim", o)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            wait_for(lambda: a.monitors().get(o), 10, f"{o} back")
+        wait_for(lambda: where() == before, 10, f"the screens where they were: {before}, not {where()}")
+        self.assertEqual(mons()["Virtual-2"]["colorManagementPreset"], "wide")
+
     def test_show_puts_a_seats_name_on_its_screen(self):
         self.start_a()
         self.start_seat()

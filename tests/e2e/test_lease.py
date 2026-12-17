@@ -154,6 +154,35 @@ hl.monitor({ output = "desc:Nobody Such", position = "0x0" })
 
 
 @unittest.skipIf(SKIP, SKIP)
+class InheritedRule(Case):
+    """`inherit = true` (Hyprland 0010): a rule given at runtime for one screen starts as the one
+    the screen has, so that what it leaves out stays (Hyprseat moving a screen keeps its scale,
+    its bit depth, its colours)."""
+
+    CONFIG = """
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 2, transform = 1 })
+"""
+
+    def test_what_the_rule_leaves_out_stays_as_it_was(self):
+        fd, _ = self.lease_v2()
+        b = self.spawn(self.compositor("B", self.CONFIG))
+        self.assertEqual(b.give_drm(fd), 0)
+        os.close(fd)
+        b.wait_ready()
+        wait_for(lambda: b.monitors().get("Virtual-2"), 10, "B to show Virtual-2")
+
+        def mon():
+            return next(m for m in b.hyprctl("monitors") if m["name"] == "Virtual-2")
+
+        wait_for(lambda: mon()["scale"] == 2, 10, "the configuration's scale")
+        b.eval('hl.monitor({ output = "Virtual-2", inherit = true, position = "100x50" })')
+        wait_for(lambda: (mon()["x"], mon()["y"]) == (100, 50), 10, "Virtual-2 to move")
+        self.assertEqual((mon()["scale"], mon()["transform"]), (2, 1), "the rest stays")
+        rules = {r["output"]: r for r in b.hyprctl("monitorrules")}
+        self.assertEqual(rules["Virtual-2"]["config"], False, "a runtime rule, gone with a reload")
+
+
+@unittest.skipIf(SKIP, SKIP)
 class LeasableOutput(Case):
     """A offers Virtual-2 (leasable monitor rule), the agent leases it for B."""
 

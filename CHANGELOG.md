@@ -16,6 +16,11 @@
   place. Taken back, they go back where they were, and it comes back where it was; only if
   something else is there now does Hyprland place it. Before, it came back on top of another
   screen (Hyprland's overlap warning), or in another order.
+- Taking back a screen no longer pushes the screens Hyprland places itself after it (a laptop panel
+  ended right of every other screen), and the screens Hyprseat moves keep everything their own
+  rule says: bit depth, colours, VRR, not only mode, position, scale and turn. Hyprland patch 0010
+  adds `inherit = true` to `hl.monitor`: a rule given at runtime starts as the one the screen has.
+  Seats' layouts use it too.
 
 **Seats on two graphics cards**
 - A seat's screens can be on different graphics cards: on a hybrid laptop, one on Intel's ports and

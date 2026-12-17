@@ -176,11 +176,18 @@ socket that answers as that user (SO_PEERCRED), and reads at most 1 MiB of each 
 layout when the desktop starts, when a screen comes (`monitoradded`), when the configuration is
 reloaded (`configreloaded`: a reload drops runtime rules) and when the layout changes.
 
-Each rule says all of the screen's place, what the layout leaves out as the desktop has it now: a
-rule naming a screen replaces the configuration's rule for every screen (`output = ""`), and what
-it left out would be the compositor's default, not what that one said (a laptop's panel would get
-scale 1.6 where the configuration said 1). A screen not there gets its rule when it comes. The
-same holds for the screens of the main desktop that `reclaim` moves back.
+A rule naming a screen replaces, for that screen, the rule it had (the configuration's for every
+screen, `output = ""`, or one naming it by `desc:`): what it leaves out would be the compositor's
+default, not what that one said (a laptop's panel would get scale 1.6 where the configuration said
+1, and lose its 10-bit colour). So each rule says `inherit = true` (Hyprland patch 0010: the rule
+starts as the one the screen has now) and all of the screen's place, what the layout leaves out as
+the desktop has it now. A compositor without 0010 refuses `inherit`: the rule is given again
+without it. A screen not there gets its rule when it comes.
+
+The same holds for the main desktop's screens: `lend`, `reclaim`, and the screens `reclaim` moves
+back. A screen taken back at a position of its own would push the screens the compositor places
+itself (`auto`) after it, so `reclaim` first keeps the desktop's other screens where they are
+(only with 0010: a rule without `inherit` would lose what their own rule says).
 
 A screen the user's own configuration places is theirs. `hyprctl monitorrules` (Hyprland patch 0009)
 lists the monitor rules with whether the configuration said each: a rule of the configuration that

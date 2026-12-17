@@ -313,6 +313,26 @@ fn eval(lua: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `rule` (an `hl.monitor`) starting as the rule the screen has now (Hyprland 0010): what it does
+/// not say stays as it was, its bit depth and colours too, not the compositor's defaults.
+pub fn inheriting(rule: &str) -> String {
+    rule.replacen("hl.monitor({ ", "hl.monitor({ inherit = true, ", 1)
+}
+
+/// Whether the compositor refused a rule for not knowing `inherit` (one without 0010).
+pub fn no_inherit(said: &str) -> bool {
+    said.contains("inherit")
+}
+
+/// `rule`, inheriting (see `inheriting`) where the compositor can: else as it is, which says all
+/// that matters (mode, position, scale, turn).
+fn put(rule: &str) -> Result<(), String> {
+    match eval(&inheriting(rule)) {
+        Err(e) if no_inherit(&e) => eval(rule),
+        r => r,
+    }
+}
+
 /// The rule that lends `output`.
 pub fn lend_rule(output: &str) -> String {
     format!("hl.monitor({{ output = \"{output}\", leasable = true }})")
@@ -327,6 +347,16 @@ pub fn place_rule(output: &str, p: &Placement) -> String {
         p.position,
         p.scale,
         p.transform
+    )
+}
+
+/// The rule that keeps a screen of the desktop where it is now (inheriting: the rest as it is).
+pub fn pin_rule(output: &str, m: &Monitor) -> String {
+    format!(
+        "hl.monitor({{ output = {}, position = \"{}x{}\" }})",
+        lua_str(output),
+        m.x,
+        m.y
     )
 }
 
@@ -407,7 +437,7 @@ pub fn lend(output: &str) -> Result<(), String> {
         );
         keep(&all)?;
     }
-    eval(&lend_rule(output))
+    put(&lend_rule(output))
 }
 
 /// Makes `output` leasable because a seat holds it and asks for it (the daemon's request to this
@@ -433,7 +463,7 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
         );
         let _ = keep(&all);
     }
-    eval(&lend_rule(output))
+    put(&lend_rule(output))
 }
 
 /// Puts `output` back on your desktop, where it was before it was lent, with the workspaces it
@@ -451,10 +481,26 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         }
         None => (None, Vec::new()),
     };
-    for (other, place) in &moves {
-        eval(&place_rule(other, place))?;
+    // a compositor that inherits: the screen is lent, so saying so again changes nothing
+    let inherits = match eval(&inheriting(&lend_rule(output))) {
+        Ok(()) => true,
+        Err(e) if no_inherit(&e) => false,
+        Err(e) => return Err(e),
+    };
+    let rule = |r: String| if inherits { inheriting(&r) } else { r };
+    // the other screens stay where they are, those that moved up go back: the compositor places
+    // those it places itself (`auto`) after the one that comes back, where it is put
+    if inherits && at.as_ref().is_some_and(|p| p.position != "auto") {
+        for m in mons.iter().filter(|m| m.name != output && !m.disabled) {
+            if !moves.iter().any(|(o, _)| o == &m.name) {
+                eval(&rule(pin_rule(&m.name, m)))?;
+            }
+        }
     }
-    eval(&back_rule(output, at.as_ref()))?;
+    for (other, place) in &moves {
+        eval(&rule(place_rule(other, place)))?;
+    }
+    eval(&rule(back_rule(output, at.as_ref())))?;
     if all.remove(output).is_some() {
         keep(&all)?;
     }
@@ -683,6 +729,26 @@ mod tests {
         turned.transform = 1;
         assert!(!turned.overlaps("DP-2", &[mon("HDMI-A-1", 1440, 3840, 1.0)]));
         assert!(turned.overlaps("DP-2", &[mon("HDMI-A-1", 1439, 3840, 1.0)]));
+    }
+
+    #[test]
+    fn a_rule_inherits_what_it_does_not_say_where_the_compositor_can() {
+        assert_eq!(
+            inheriting(&lend_rule("DP-2")),
+            "hl.monitor({ inherit = true, output = \"DP-2\", leasable = true })"
+        );
+        let m: Monitor = serde_json::from_str(
+            r#"{"name":"eDP-1","x":3840,"y":0,"width":2560,"height":1600,"refreshRate":240.0,"scale":1.0,"transform":0,"disabled":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            inheriting(&pin_rule("eDP-1", &m)),
+            "hl.monitor({ inherit = true, output = \"eDP-1\", position = \"3840x0\" })"
+        );
+        assert!(no_inherit(
+            "your compositor refused: hl.monitor: unknown field 'inherit'"
+        ));
+        assert!(!no_inherit("your compositor refused: bad mode"));
     }
 
     #[test]

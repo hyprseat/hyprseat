@@ -282,7 +282,12 @@ impl Instance {
             let Some(screen) = now.iter().find(|s| &s.name == output && !s.disabled) else {
                 continue;
             };
-            self.eval(&rule(output, place, Some(screen)))?;
+            // inheriting, where the compositor can: its bit depth and colours stay
+            let r = rule(output, place, Some(screen));
+            match self.eval(&crate::desktop::inheriting(&r)) {
+                Err(e) if crate::desktop::no_inherit(&e.to_string()) => self.eval(&r)?,
+                r => r?,
+            }
             put.push(output.clone());
         }
         Ok(put)
