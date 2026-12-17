@@ -26,6 +26,9 @@ pub struct Memory {
     pub seats: BTreeMap<String, SeatLook>,
     #[serde(default)]
     pub settings: Settings,
+    /// By seat name, then output: where each screen goes on the seat's desktop.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layouts: BTreeMap<String, BTreeMap<String, crate::api::Place>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

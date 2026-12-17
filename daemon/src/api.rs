@@ -191,11 +191,82 @@ pub enum Op {
         seat: String,
         colour: u32,
     },
+    /// Where a seat's screens go on its desktop, kept under its name and put in the desktop of
+    /// whoever is signed in there (see `Layout`). With `output` and `place`, first keeps that
+    /// screen's place; with `output` and `forget`, forgets it (its compositor places it again).
+    /// For admins, root and the user signed in at the seat.
+    Layout {
+        seat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forget: bool,
+    },
     /// Releases input that no seat holds (left by a daemon that died) and enables ports a replug
     /// left disabled; what the daemon also does when it starts.
     Recover,
     /// The caller's notices of the last ten minutes (see `Notice`).
     Notices,
+}
+
+/// Where a screen goes on a seat's desktop. A field absent: what the seat's compositor picks (the
+/// monitor's preferred mode, a place next to the others, a scale for its size, not turned).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    /// `WIDTHxHEIGHT` or `WIDTHxHEIGHT@HZ`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// `XxY`, in the desktop's layout (pixels divided by the scale).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    /// 0.25 to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<String>,
+    /// Hyprland's: 0 as it is, 1 turned 90 degrees, 2 180, 3 270; 4 to 7 the same, mirrored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<u8>,
+}
+
+/// A screen as a seat's desktop has it now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// `WIDTHxHEIGHT@HZ`.
+    pub mode: String,
+    pub position: String,
+    pub scale: String,
+    pub transform: u8,
+    /// The modes the monitor offers, `WIDTHxHEIGHT@HZ`.
+    #[serde(default)]
+    pub modes: Vec<String>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+/// `layout`: a seat's layout, kept and as its desktop has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layout {
+    pub seat: String,
+    /// What Hyprseat keeps, by output.
+    #[serde(default)]
+    pub saved: std::collections::BTreeMap<String, Place>,
+    /// The seat's screens as its desktop has them now; none while nobody is signed in there.
+    #[serde(default)]
+    pub screens: Vec<Screen>,
+    /// Whether someone is signed in at the seat, whose desktop takes the layout.
+    #[serde(default)]
+    pub live: bool,
+    /// The outputs the signed-in user's own configuration places: theirs, left alone.
+    #[serde(default)]
+    pub configured: Vec<String>,
+    /// Whether their desktop says which those are (false: it cannot, and gets the whole layout).
+    #[serde(default)]
+    pub known: bool,
 }
 
 /// Something a person at a seat should know, from `notices`. Which fields are there depends on
@@ -229,7 +300,8 @@ pub struct Notice {
 }
 
 /// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
-/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`, `settings`).
+/// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`, `settings`;
+/// `layouts`: a seat's `layout` kept).
 /// Events of one kind that come close together may arrive as one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -238,8 +310,9 @@ pub struct Event {
 }
 
 /// The kinds of `Event`.
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 10] = [
     "seats", "devices", "outputs", "media", "audio", "policy", "setups", "notices", "settings",
+    "layouts",
 ];
 
 /// `{"v": 1, "op": ..., <the op's fields>}`. Any other field is refused.
@@ -588,6 +661,9 @@ pub struct Response {
     /// `settings`: the settings for the whole computer now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<crate::memory::Settings>,
+    /// `layout`: the seat's layout now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
 }
 
 impl Response {

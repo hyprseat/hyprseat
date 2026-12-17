@@ -1,0 +1,97 @@
+From 2bf84a2f1cb4d1c92ea703c175ae0847a836f7a4 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 13:12:31 +0100
+Subject: [PATCH] hyprctl: monitorrules, and whether the configuration said
+ each
+
+A program that arranges monitors at runtime (hl.monitor through hyprctl eval) cannot tell which
+monitors the user's configuration places itself, to leave those alone: hyprctl lists workspace
+rules, not monitor rules. A monitor rule now remembers whether it came from the configuration
+(a merge into one keeps it so), and `hyprctl monitorrules` lists them in order: the selector, that
+flag, and the monitors the selector matches now (a name, or desc:; the catch-all "" none).
+---
+ .../lua/bindings/LuaBindingsConfigRules.cpp   |  2 ++
+ src/config/shared/monitor/MonitorRule.hpp     |  1 +
+ src/ipc/s1/Commands.cpp                       | 33 +++++++++++++++++++
+ 3 files changed, 36 insertions(+)
+
+diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+index 234ffb5fb..474866762 100644
+--- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
++++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+@@ -1105,6 +1105,8 @@ static int hlMonitor(lua_State* L) {
+     const auto         existing = std::ranges::find_if(Config::monitorRuleMgr()->all(), [&output](const auto& rule) { return rule.m_name == output; });
+     if (existing != Config::monitorRuleMgr()->all().end())
+         parser.rule() = *existing;
++    if (!self->isDynamicParse())
++        parser.rule().m_fromConfig = true;
+ 
+     lua_pushnil(L);
+     while (lua_next(L, 1) != 0) {
+diff --git a/src/config/shared/monitor/MonitorRule.hpp b/src/config/shared/monitor/MonitorRule.hpp
+index 0452eccea..b5b68ec29 100644
+--- a/src/config/shared/monitor/MonitorRule.hpp
++++ b/src/config/shared/monitor/MonitorRule.hpp
+@@ -50,6 +50,7 @@ namespace Config {
+         float                        m_refreshRate   = 60; // Hz
+         bool                         m_disabled      = false;
+         bool                         m_leasable      = false; // not used by the desktop: offered to wp_drm_lease_v1 clients
++        bool                         m_fromConfig    = false; // said by the configuration, not at runtime (hyprctl eval)
+         wl_output_transform          m_transform     = WL_OUTPUT_TRANSFORM_NORMAL;
+         std::string                  m_mirrorOf      = "";
+         bool                         m_enable10bit   = false;
+diff --git a/src/ipc/s1/Commands.cpp b/src/ipc/s1/Commands.cpp
+index fb12ee225..099504820 100644
+--- a/src/ipc/s1/Commands.cpp
++++ b/src/ipc/s1/Commands.cpp
+@@ -748,6 +748,38 @@ static std::string workspaceRulesRequest(eHyprCtlOutputFormat format, std::strin
+     return result;
+ }
+ 
++// the monitor rules, in order: what each names, whether the configuration said it (or hyprctl eval, at
++// runtime), and the monitors it names now (a name or a description; the catch-all "" names none)
++static std::string monitorRulesRequest(eHyprCtlOutputFormat format, std::string request) {
++    std::string result = format == eHyprCtlOutputFormat::FORMAT_JSON ? "[" : "";
++    for (auto const& r : Config::monitorRuleMgr()->all()) {
++        std::vector<std::string> names;
++        if (!r.m_name.empty()) {
++            for (auto const& m : State::monitorState()->allMonitors()) {
++                if (m->matchesStaticSelector(r.m_name))
++                    names.emplace_back(m->m_name);
++            }
++        }
++        if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
++            std::string list;
++            for (auto const& n : names)
++                list += std::format("\"{}\",", escapeJSONStrings(n));
++            trimTrailingComma(list);
++            result += std::format(R"#({{"output": "{}", "config": {}, "monitors": [{}]}},)#", escapeJSONStrings(r.m_name), r.m_fromConfig ? "true" : "false", list);
++        } else {
++            std::string list;
++            for (auto const& n : names)
++                list += (list.empty() ? "" : ", ") + n;
++            result += std::format("Monitor rule {}:\n\tconfig: {}\n\tmonitors: {}\n\n", r.m_name.empty() ? "(every monitor)" : r.m_name, r.m_fromConfig ? "yes" : "no", list);
++        }
++    }
++    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
++        trimTrailingComma(result);
++        result += "]";
++    }
++    return result;
++}
++
+ static std::string activeWindowRequest(eHyprCtlOutputFormat format, std::string request) {
+     const auto PWINDOW = Desktop::focusState()->window();
+ 
+@@ -2083,6 +2115,7 @@ static SCommand legacyCommand(std::string name, eCommandMatch match, F handler)
+ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
+     socket.registerCommand(legacyCommand("workspaces", COMMAND_MATCH_EXACT, workspacesRequest));
+     socket.registerCommand(legacyCommand("workspacerules", COMMAND_MATCH_EXACT, workspaceRulesRequest));
++    socket.registerCommand(legacyCommand("monitorrules", COMMAND_MATCH_EXACT, monitorRulesRequest));
+     socket.registerCommand(legacyCommand("activeworkspace", COMMAND_MATCH_EXACT, activeWorkspaceRequest));
+     socket.registerCommand(SCommand{.name = "clients", .match = COMMAND_MATCH_EXACT, .handler = [](const SRequest& request) { return clientsRequest(request); }});
+     socket.registerCommand(legacyCommand("kill", COMMAND_MATCH_EXACT, killRequest));
+-- 
+2.56.1
+

@@ -116,6 +116,44 @@ A_CONFIG = 'hl.monitor({ output = "Virtual-2", leasable = true })\n'
 
 
 @unittest.skipIf(SKIP, SKIP)
+class MonitorRules(Case):
+    """`hyprctl monitorrules` (Hyprland 0009): which monitors the configuration places itself, so
+    that a seat's layout from Hyprseat leaves those alone."""
+
+    CONFIG = """
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+hl.monitor({ output = "Virtual-2", position = "0x0", scale = 1 })
+hl.monitor({ output = "desc:Nobody Such", position = "0x0" })
+"""
+
+    def test_rules_say_whether_the_configuration_set_them(self):
+        fd, _ = self.lease_v2()
+        b = self.spawn(self.compositor("B", self.CONFIG))
+        self.assertEqual(b.give_drm(fd), 0)
+        os.close(fd)
+        b.wait_ready()
+        wait_for(lambda: b.monitors().get("Virtual-2"), 10, "B to show Virtual-2")
+        # at runtime, as Hyprseat places a screen the configuration does not name
+        b.eval('hl.monitor({ output = "Virtual-7", position = "1024x0", scale = 1 })')
+        # and into one it names: the rule stays the configuration's
+        b.eval('hl.monitor({ output = "Virtual-2", scale = 1 })')
+        rules = {r["output"]: r for r in b.hyprctl("monitorrules")}
+        self.assertEqual(rules[""]["config"], True)
+        self.assertEqual(rules[""]["monitors"], [], "the catch-all names no monitor")
+        self.assertEqual(rules["Virtual-2"]["config"], True)
+        self.assertEqual(rules["Virtual-2"]["monitors"], ["Virtual-2"])
+        self.assertEqual(rules["desc:Nobody Such"]["monitors"], [])
+        self.assertEqual(rules["Virtual-7"]["config"], False)
+        # a reload: the configuration's again, and only those
+        b.hyprctl("reload", as_json=False)
+        wait_for(lambda: "Virtual-7" not in {r["output"] for r in b.hyprctl("monitorrules") or [{"output": "Virtual-7"}]},
+                 10, "the runtime rule to go with a reload")
+        text = b.hyprctl("monitorrules", as_json=False)
+        self.assertIn("Monitor rule Virtual-2:", text)
+        self.assertIn("config: yes", text)
+
+
+@unittest.skipIf(SKIP, SKIP)
 class LeasableOutput(Case):
     """A offers Virtual-2 (leasable monitor rule), the agent leases it for B."""
 

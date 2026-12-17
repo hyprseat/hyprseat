@@ -30,6 +30,8 @@
 //!   hyprseat [--socket PATH] setup apply|delete <name>
 //!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off] [countdown on|off]
 //!   hyprseat [--socket PATH] colour <seat> <1-16>
+//!   hyprseat [--socket PATH] layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S]
+//!                                   [--rotate 0|90|180|270] | <output> --forget]
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor [--json]
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter|lender> <name>]
@@ -944,6 +946,57 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
 }
 
 /// Each command: its words, and what it does in a line (`hyprseat help`; man 1 hyprseat says more).
+/// `layout`: a line per screen, kept and as the seat's desktop has it now.
+fn print_layout(l: &api::Layout) {
+    let place = |mode: &str, position: &str, scale: &str, transform: u8| {
+        format!(
+            "{mode} at {position}, scale {scale}, rotated {}",
+            u32::from(transform % 4) * 90
+        )
+    };
+    let mut names: Vec<&String> = l
+        .saved
+        .keys()
+        .chain(l.screens.iter().map(|s| &s.name))
+        .collect();
+    names.sort();
+    names.dedup();
+    if !l.live {
+        println!(
+            "nobody is signed in at {}: the layout is put when someone is",
+            l.seat
+        );
+    } else if !l.known {
+        println!(
+            "{}'s desktop cannot say which screens its configuration places",
+            l.seat
+        );
+    }
+    for name in names {
+        let kept = l.saved.get(name).map_or("-".to_string(), |p| {
+            place(
+                p.mode.as_deref().unwrap_or("preferred"),
+                p.position.as_deref().unwrap_or("auto"),
+                p.scale.as_deref().unwrap_or("auto"),
+                p.transform.unwrap_or(0),
+            )
+        });
+        let now = l
+            .screens
+            .iter()
+            .find(|s| &s.name == name)
+            .map_or("-".to_string(), |s| {
+                place(&s.mode, &s.position, &s.scale, s.transform)
+            });
+        let theirs = if l.configured.contains(name) {
+            "\tits user's configuration places it"
+        } else {
+            ""
+        };
+        println!("{name}\tkept: {kept}\tnow: {now}{theirs}");
+    }
+}
+
 const HELP: &[(&str, &str, &str)] = &[
     ("status", "status", "the seats: state, screens, user, devices"),
     ("devices", "devices", "USB devices, hubs and ports, and who holds them"),
@@ -969,6 +1022,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
     ("settings", "settings [transition on|off] [notices on|off] [countdown on|off]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop"),
     ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
+    ("layout", "layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S] [--rotate 0|90|180|270] | <output> --forget]", "where the seat's screens go on its desktop (its user's own configuration wins for a screen it places); for admins and the user signed in there"),
     ("watch", "watch", "a line each time something changes"),
     ("provide", "provide", "lend this session's screens to the seats (for the session's whole life)"),
     ("policy", "policy [add|remove <admin|user|greeter|lender> <name>]", "who may do what"),
@@ -1548,6 +1602,51 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("transition\t{}", on(s.transition));
             println!("notices\t{}", on(s.notices));
             println!("countdown\t{}", on(s.countdown));
+        }
+        "layout" => {
+            let seat = args.next().ok_or("layout needs a seat")?;
+            let layout = |output, place, forget| Op::Layout {
+                seat: seat.clone(),
+                output,
+                place,
+                forget,
+            };
+            let l = match args.next() {
+                None => call(&socket, layout(None, None, false))?.layout,
+                Some(output) => {
+                    let now = call(&socket, layout(None, None, false))?.layout;
+                    let mut place = now
+                        .and_then(|l| l.saved.get(&output).cloned())
+                        .unwrap_or_default();
+                    let mut forget = false;
+                    while let Some(a) = args.next() {
+                        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+                        match a.as_str() {
+                            "--mode" => place.mode = Some(value()?),
+                            "--at" => place.position = Some(value()?),
+                            "--scale" => place.scale = Some(value()?),
+                            "--rotate" => {
+                                let v = value()?;
+                                place.transform = Some(match v.as_str() {
+                                    "0" => 0,
+                                    "90" => 1,
+                                    "180" => 2,
+                                    "270" => 3,
+                                    _ => {
+                                        return Err(format!("bad --rotate {v}: 0, 90, 180 or 270"))
+                                    }
+                                })
+                            }
+                            "--forget" => forget = true,
+                            _ => return Err(format!("unknown argument {a}")),
+                        }
+                    }
+                    let place = (!forget).then_some(place);
+                    call(&socket, layout(Some(output), place, forget))?.layout
+                }
+            }
+            .unwrap_or_default();
+            print_layout(&l);
         }
         "colour" => {
             let seat = args.next().ok_or("colour needs a seat")?;

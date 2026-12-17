@@ -134,6 +134,8 @@ pub struct Daemon {
     outputs_seen: Mutex<BTreeSet<String>>,
     /// The seat panels started: by seat, for which user's compositor (uid, display).
     panels: Mutex<BTreeMap<String, (u32, String)>>,
+    /// The desktops whose layout is followed (`sync_layouts`): by seat name, which desktop.
+    following: Mutex<BTreeMap<String, String>>,
     /// What is remembered between runs (`memory`): written to `cfg.memory` on each change.
     memory: Mutex<crate::memory::Memory>,
     notices: crate::notices::Notices,
@@ -225,6 +227,7 @@ impl Daemon {
             applying: Mutex::new(()),
             outputs_seen: Mutex::new(BTreeSet::new()),
             panels: Mutex::new(BTreeMap::new()),
+            following: Mutex::new(BTreeMap::new()),
             memory: Mutex::new(crate::memory::Memory::default()),
             notices: crate::notices::Notices::default(),
             stopping: Mutex::new(BTreeMap::new()),
@@ -338,6 +341,7 @@ impl Daemon {
                 }
                 d.setups_on_outputs();
                 d.sync_panels();
+                d.sync_layouts();
                 d.sync_splash();
                 drop(d);
                 thread::sleep(Duration::from_secs(2));
@@ -381,8 +385,12 @@ impl Daemon {
         self.events.update("policy", &*self.policy.read().unwrap());
         self.events.update("setups", &self.setups_now());
         self.events.update("notices", &self.notices.last());
-        let settings = self.memory.lock().unwrap().settings.clone();
+        let (settings, layouts) = {
+            let m = self.memory.lock().unwrap();
+            (m.settings.clone(), m.layouts.clone())
+        };
         self.events.update("settings", &settings);
+        self.events.update("layouts", &layouts);
     }
 
     /// The doors seats and shares should have now: a seat's devices for its user, a share's for
@@ -741,6 +749,7 @@ impl Daemon {
                                 | Op::Setups
                                 | Op::Show { .. }
                                 | Op::Audio { output: None, .. }
+                                | Op::Layout { output: None, .. }
                         );
                         self.handle(peer, r.op, d.fds)
                     }
@@ -940,6 +949,12 @@ impl Daemon {
                 hue,
             } => self.settings(peer, [transition, notices, countdown], hue),
             Op::SeatColour { seat, colour } => self.seat_colour(peer, &seat, colour),
+            Op::Layout {
+                seat,
+                output,
+                place,
+                forget,
+            } => self.layout(peer, &seat, output.as_deref(), place, forget),
             Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
                 Ok(()) => Response::ok(),
                 Err((kind, m)) => Response::err(kind, m),
@@ -1655,6 +1670,198 @@ impl Daemon {
                 }
                 Err(e) => log(format!("{seat}: panel: {}: {e}", app.display())),
             }
+        }
+    }
+
+    /// The desktop of whoever is signed in at `seat` (its name), if anyone is: their compositor.
+    fn seat_desktop(&self, seat: &str) -> Option<crate::layout::Instance> {
+        let (uid, helper) = {
+            let seats = self.seats.lock().unwrap();
+            let e = seats
+                .values()
+                .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)?;
+            match &e.state {
+                State::Running { live, .. } => (
+                    User::by_name(e.user()?.as_str())?.uid,
+                    live.pid.load(Ordering::SeqCst),
+                ),
+                State::Starting => return None,
+            }
+        };
+        let s = show::session_of(Path::new("/proc"), Path::new("/run/user"), helper)?;
+        if s.uid != uid {
+            return None;
+        }
+        crate::layout::Instance::new(&s.runtime, &s.instance, s.uid)
+    }
+
+    /// Puts `seat`'s layout in the desktop signed in there, if any; `forget`: a screen's place was
+    /// just forgotten (the desktop's configuration places it again).
+    fn put_layout(&self, seat: &str, forget: bool) {
+        let Some(desk) = self.seat_desktop(seat) else {
+            return;
+        };
+        let saved = self
+            .memory
+            .lock()
+            .unwrap()
+            .layouts
+            .get(seat)
+            .cloned()
+            .unwrap_or_default();
+        if saved.is_empty() && !forget {
+            return;
+        }
+        match desk.apply(&saved, forget) {
+            Ok(put) if !put.is_empty() => log(format!("{seat}: layout of {} put", put.join(", "))),
+            Ok(_) => {}
+            Err(e) => log(format!("{seat}: layout: {e}")),
+        }
+    }
+
+    /// Follows the desktop of whoever signed in at each seat, until it ends: its layout is put
+    /// as it starts, when a screen comes and when its configuration is reloaded (which drops
+    /// what was put).
+    fn sync_layouts(self: &Arc<Self>) {
+        let seats: Vec<String> = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|e| matches!(e.state, State::Running { .. }) && e.user().is_some())
+            .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-").to_string())
+            .collect();
+        for seat in seats {
+            let Some(desk) = self.seat_desktop(&seat) else {
+                continue;
+            };
+            let id = desk.id();
+            {
+                let mut following = self.following.lock().unwrap();
+                if following.get(&seat) == Some(&id) {
+                    continue;
+                }
+                following.insert(seat.clone(), id.clone());
+            }
+            let d = Arc::downgrade(self);
+            thread::spawn(move || {
+                // its events first, then the layout: a screen that comes meanwhile is not missed
+                if let Ok(lines) = desk.events() {
+                    if let Some(d) = d.upgrade() {
+                        d.put_layout(&seat, false);
+                    }
+                    for line in lines {
+                        let Ok(line) = line else { break };
+                        if !crate::layout::wants(&line) {
+                            continue;
+                        }
+                        let Some(d) = d.upgrade() else { return };
+                        d.put_layout(&seat, false);
+                    }
+                }
+                // ended, or not answering yet: the next round looks again
+                if let Some(d) = d.upgrade() {
+                    let mut following = d.following.lock().unwrap();
+                    if following.get(&seat) == Some(&id) {
+                        following.remove(&seat);
+                    }
+                }
+            });
+        }
+    }
+
+    /// `seat`'s layout: kept, and as the desktop signed in there has it.
+    fn layout_of(&self, seat: &str) -> api::Layout {
+        let saved = self
+            .memory
+            .lock()
+            .unwrap()
+            .layouts
+            .get(seat)
+            .cloned()
+            .unwrap_or_default();
+        let mut l = api::Layout {
+            seat: seat.to_string(),
+            saved,
+            ..Default::default()
+        };
+        if let Some(desk) = self.seat_desktop(seat) {
+            l.live = true;
+            l.screens = desk.screens().unwrap_or_default();
+            if let Some(theirs) = desk.configured() {
+                l.known = true;
+                l.configured = theirs.into_iter().collect();
+            }
+        }
+        l
+    }
+
+    /// `layout` (see `Op::Layout`).
+    fn layout(
+        &self,
+        peer: unix::Peer,
+        seat: &str,
+        output: Option<&str>,
+        place: Option<api::Place>,
+        forget: bool,
+    ) -> Response {
+        let refused = |m: String| Response::err(ErrorKind::Refused, m);
+        if seat::seat_id(seat).is_none() {
+            return refused(format!("bad seat name {seat:?}"));
+        }
+        if peer.uid != 0 && self.is_admin(peer).is_err() {
+            let user = self
+                .seats
+                .lock()
+                .unwrap()
+                .values()
+                .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)
+                .and_then(|e| e.user());
+            let me = User::name_of(peer.uid);
+            if me.is_none() || me != user {
+                return refused(format!("{seat} is not your seat"));
+            }
+        }
+        if let Some(output) = output {
+            if let Err(m) = seat::check_outputs(&[output.to_string()]) {
+                return refused(m);
+            }
+            match (place, forget) {
+                (Some(p), false) => {
+                    let p = match crate::layout::normal(&p) {
+                        Ok(p) => p,
+                        Err(m) => return refused(m),
+                    };
+                    self.remember(|m| {
+                        let l = m.layouts.entry(seat.to_string()).or_default();
+                        let same = l.get(output) == Some(&p);
+                        l.insert(output.to_string(), p);
+                        ((), !same)
+                    });
+                    log(format!("{seat}: {output} placed, by uid {}", peer.uid));
+                    self.put_layout(seat, false);
+                }
+                (None, true) => {
+                    self.remember(|m| {
+                        let gone = m
+                            .layouts
+                            .get_mut(seat)
+                            .is_some_and(|l| l.remove(output).is_some());
+                        m.layouts.retain(|_, l| !l.is_empty());
+                        ((), gone)
+                    });
+                    log(format!(
+                        "{seat}: {output}'s place forgotten, by uid {}",
+                        peer.uid
+                    ));
+                    self.put_layout(seat, true);
+                }
+                _ => return refused("an output takes a place, or forget".into()),
+            }
+        }
+        Response {
+            layout: Some(self.layout_of(seat)),
+            ..Response::ok()
         }
     }
 

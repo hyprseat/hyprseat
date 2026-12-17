@@ -990,6 +990,55 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: master2.lessees() == [], 10, "the second card's lease to end")
         self.assert_nothing_left()
 
+    def test_a_seats_layout_is_put_in_its_desktop_and_kept(self):
+        self.start_a()
+        b = self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B to show Virtual-2")
+        expect = self.watcher()
+
+        def v2():
+            mons = json.loads(self.b_hyprctl("-j", "monitors") or "[]")
+            m = next((m for m in mons if m["name"] == "Virtual-2"), None)
+            return m and (m["x"], m["y"], m["scale"], m["transform"])
+        theirs = v2()  # where mslab14's configuration puts it
+
+        # an admin places the seat's screen: in B at once
+        r = self.cli("layout", "e2e", "Virtual-2", "--at", "500x300", "--scale", "2", "--rotate", "90")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("kept: preferred at 500x300, scale 2, rotated 90", r.stdout)
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"B to put Virtual-2 there (it has {v2()})")
+        expect("layouts")
+        # B's configuration reloaded drops runtime rules: the daemon puts it again
+        self.b_hyprctl("reload")
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"the layout back after a reload (B has {v2()})")
+        # the user signed in there changes their own seat's; someone else may not
+        self.assertEqual(self.as_seat_user("mslab14", "layout", "e2e", "Virtual-2", "--scale", "1").returncode, 0)
+        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, f"B to take the seat user's change (it has {v2()})")
+        other = pwd.getpwnam("mslab15")
+        r = self.cli("layout", "e2e", "Virtual-2", "--at", "0x0", user=(other.pw_uid, other.pw_gid))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not your seat", r.stderr)
+        self.assertNotEqual(self.cli("layout", "e2e", "Virtual-2", "--mode", "800x600\" }").returncode, 0)
+        # whether B can say which screens its configuration places (Hyprland 0009) is said
+        status = self.cli("layout", "e2e").stdout
+        if (self.b_hyprctl("-j", "monitorrules") or "").strip().startswith("["):
+            self.assertNotIn("cannot say", status)
+        else:
+            self.assertIn("cannot say which screens its configuration places", status)
+        # forgotten: where B's configuration puts it again
+        self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--forget").returncode, 0)
+        wait_for(lambda: v2() == theirs, 10, f"B to place Virtual-2 as its configuration says, {theirs} (it has {v2()})")
+        self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--at", "100x0").returncode, 0)
+        wait_for(lambda: v2() and v2()[0] == 100, 10, "placed again")
+        self.assertEqual(self.b_proc(), b, "B lives through it all")
+        # kept when the seat stops, for the next time
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        out = self.cli("layout", "e2e").stdout
+        self.assertIn("nobody is signed in at e2e", out)
+        self.assertIn("Virtual-2\tkept: preferred at 100x0, scale auto, rotated 0\tnow: -", out)
+        self.assert_nothing_left()
+
     def b_log(self, user="mslab14"):
         runtime = Path(f"/run/user/{pwd.getpwnam(user).pw_uid}")
         logs = sorted(runtime.glob("hypr/*/hyprland.log"), key=lambda p: p.stat().st_mtime)

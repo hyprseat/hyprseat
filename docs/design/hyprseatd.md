@@ -159,6 +159,7 @@ credentials, the policy.
 | `setup-edit` | an admin | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named |
 | `settings` | anyone reads; admins and root change | `{transition?, notices?, hue?}`: what holds for the whole computer (`memory.json`); `hue` (0–359), the main desktop's palette the seats' colours turn from, as an admin's interface says it |
 | `seat-colour` | an admin, or root | `{seat, colour}`: one of the 16 seat colours, for a seat running or not yet |
+| `layout` | an admin, root, the user signed in at the seat | `{seat, output?, place?, forget?}`: where the seat's screens go on its desktop (`place`: `mode`, `position`, `scale`, `transform`; a field absent is the compositor's choice), kept in `memory.json`; answers with what is kept, the screens as the desktop has them, and those its user's configuration places (see below) |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves
@@ -166,6 +167,20 @@ it waiting for its outputs (`status` says `waiting`). `SIGTERM` stops every seat
 is left for recovery.
 
 Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`.
+
+## A seat's layout
+`layout` keeps, by seat name and output, where each screen goes; the daemon puts it in the desktop of
+whoever is signed in at the seat, as runtime monitor rules (`hl.monitor` by `eval`), through that
+compositor's own sockets in their runtime directory (`daemon/src/layout.rs`). It talks only to a
+socket that answers as that user (SO_PEERCRED), and reads at most 1 MiB of each answer. It puts the
+layout when the desktop starts, when a screen comes (`monitoradded`), when the configuration is
+reloaded (`configreloaded`: a reload drops runtime rules) and when the layout changes.
+
+A screen the user's own configuration places is theirs. `hyprctl monitorrules` (Hyprland patch 0009)
+lists the monitor rules with whether the configuration said each: a rule of the configuration that
+names an output (or matches one by `desc:`) keeps Hyprseat away from it; the catch-all `""` does
+not. A compositor without the command gets the whole layout (`known: false`). Nothing is put while
+the seat shows its login screen.
 
 ## Devices that come back
 A seat's udev rules match the port and the kind of device, so a device of the seat unplugged and

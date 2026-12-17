@@ -99,6 +99,46 @@ fn m7_ops() {
 }
 
 #[test]
+fn layout_ops() {
+    // read, keep a place, forget one
+    assert!(matches!(
+        parse(r#"{"v":1,"op":"layout","seat":"studio"}"#)
+            .unwrap()
+            .op,
+        Op::Layout {
+            output: None,
+            place: None,
+            forget: false,
+            ..
+        }
+    ));
+    let r = parse(
+        r#"{"v":1,"op":"layout","seat":"studio","output":"DP-2","place":{"position":"0x0","transform":1}}"#,
+    )
+    .unwrap();
+    let Op::Layout { place: Some(p), .. } = &r.op else {
+        panic!("{r:?}")
+    };
+    assert_eq!(p.position.as_deref(), Some("0x0"));
+    assert_eq!((p.mode.as_deref(), p.transform), (None, Some(1)));
+    assert_eq!(
+        serde_json::to_string(&r).unwrap(),
+        r#"{"v":1,"op":"layout","seat":"studio","output":"DP-2","place":{"position":"0x0","transform":1}}"#
+    );
+    assert!(matches!(
+        parse(r#"{"v":1,"op":"layout","seat":"studio","output":"DP-2","forget":true}"#)
+            .unwrap()
+            .op,
+        Op::Layout { forget: true, .. }
+    ));
+    // a place says only what it knows
+    assert!(parse(
+        r#"{"v":1,"op":"layout","seat":"studio","output":"DP-2","place":{"rotate":90}}"#
+    )
+    .is_err());
+}
+
+#[test]
 fn m5_ops() {
     // watch is a stream of its own, like provide
     assert_eq!(parse(r#"{"v":1,"op":"watch"}"#).unwrap().op, Op::Watch);
