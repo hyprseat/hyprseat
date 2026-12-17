@@ -46,6 +46,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `lock` | a una postazione: blocca il tuo schermo (hyprlock, o logind) |
 | `sign-out` | a una postazione: chiude il tuo desktop; la postazione torna alla schermata d'accesso |
 | `colour <postazione> <n>` | dà a una postazione uno dei 16 colori. Admin. |
+| `layout <postazione> [<schermo> [--mode LxA[@HZ]] [--at XxY] [--scale S] [--rotate 0\|90\|180\|270] \| <schermo> --forget]` | dove vanno gli schermi della postazione sul suo desktop, tenuto e applicato a ogni accesso; uno schermo che la configurazione del suo utente dispone resta suo. Admin, e chi ha fatto l'accesso alla postazione. |
 
 ## Dispositivi
 

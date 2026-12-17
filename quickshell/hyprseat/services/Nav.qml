@@ -15,7 +15,8 @@ Singleton {
         panelAlive = true
     // "Bye, giulia" on the seat's screens, while it signs out
     property bool bye: false
-    // seats, seat, screens, devices, drives, setups, people, system, settings, welcome
+    // seats, seat, layout (the seat's screens), screens, devices, drives, setups, people, system,
+    // settings, welcome
     property string page: "seats"
     // the seat the seat page shows ("" is the computer's own, the main seat)
     property string seat: ""
@@ -36,7 +37,7 @@ Singleton {
             ask("new-seat", { output: arg || "" });
             return;
         }
-        if (page === "seat")
+        if (page === "seat" || page === "layout")
             root.seat = arg || "";
         else if (arg)
             root.focus = arg;

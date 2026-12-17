@@ -32,6 +32,8 @@ FloatingWindow {
                 Nav.dialog = "";
             else if (Nav.page === "seat")
                 Nav.page = "seats";
+            else if (Nav.page === "layout")
+                Nav.page = "seat";
         }
     }
 
@@ -99,6 +101,7 @@ FloatingWindow {
                     const p = {
                         seats: "pages/SeatsPage.qml",
                         seat: "pages/SeatPage.qml",
+                        layout: "pages/LayoutPage.qml",
                         screens: "pages/ScreensPage.qml",
                         devices: "pages/DevicesPage.qml",
                         drives: "pages/DrivesPage.qml",

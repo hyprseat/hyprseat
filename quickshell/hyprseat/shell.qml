@@ -89,12 +89,14 @@ ShellRoot {
         function where(): string {
             return [Nav.windowOpen ? Nav.page : "closed", Nav.seat, Nav.dialog].join(" ").trim();
         }
-        // back from a dialog, or from a seat's page to the seats
+        // back from a dialog, from a seat's page to the seats, from its layout to the seat
         function back(): void {
             if (Nav.dialog)
                 Nav.dialog = "";
             else if (Nav.page === "seat")
                 Nav.open("seats", "");
+            else if (Nav.page === "layout")
+                Nav.open("seat", Nav.seat);
         }
         function dialog(name: string, arg: string): void {
             Nav.ask(name, arg ? JSON.parse(arg) : {});

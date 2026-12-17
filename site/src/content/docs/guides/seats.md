@@ -50,6 +50,27 @@ hyprseat sign-out   # end the desktop; the seat shows its login screen again
 
 The seat's panel has both as buttons.
 
+## Where its screens go
+
+A seat with several screens has them side by side as its desktop's Hyprland puts them. To place
+them yourself, open **Layout…** in the Screens card of the seat's page: drag them where they are on
+the desk, and pick each one's scale, rotation (where its bottom edge is: a screen on its side, one
+upside down), resolution and refresh rate, then **Apply**. Hyprseat keeps it for that seat and
+applies it whenever someone signs in there, when a screen is plugged in again, and when their
+Hyprland configuration is reloaded. The same from a terminal:
+
+```sh
+hyprseat layout studio                                        # what is kept, and the screens now
+hyprseat layout studio DP-2 --at 0x0 --mode 2560x1440@144
+hyprseat layout studio DP-3 --at 2560x-240 --rotate 90 --scale 1.25
+hyprseat layout studio DP-3 --forget                          # Hyprland places it again
+```
+
+Admins and whoever is signed in at the seat may change it. A screen the user's own Hyprland
+configuration places (an `hl.monitor` rule that names it) is theirs: Hyprseat leaves it alone, and
+the page shows it locked. A rule for every screen (`output = ""`) does not count. This needs the
+Hyprland Hyprseat installs; another one gets the whole layout.
+
 ## Number and colour
 
 Each seat has a number and one of 16 colours, kept between runs. An admin changes the colour with

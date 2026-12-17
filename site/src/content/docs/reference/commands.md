@@ -45,6 +45,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `lock` | at a seat: locks your screen (hyprlock, or logind) |
 | `sign-out` | at a seat: ends your desktop; the seat shows its login screen again |
 | `colour <seat> <n>` | gives a seat one of the 16 seat colours. Admins. |
+| `layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S] [--rotate 0\|90\|180\|270] \| <output> --forget]` | where the seat's screens go on its desktop, kept and applied whenever someone signs in there; a screen its user's own configuration places stays theirs. Admins, and the user signed in at the seat. |
 
 ## Devices
 

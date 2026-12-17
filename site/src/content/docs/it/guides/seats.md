@@ -52,6 +52,28 @@ hyprseat sign-out   # chiude il desktop; la postazione torna alla schermata d'ac
 
 Il pannello della postazione li ha entrambi come pulsanti.
 
+## Dove vanno i suoi schermi
+
+Una postazione con più schermi li ha affiancati come li mette lo Hyprland del suo desktop. Per
+disporli tu, apri **Disposizione…** nella scheda Schermi della pagina della postazione: trascinali
+dove stanno sulla scrivania e scegli per ognuno scala, rotazione (dov'è il suo bordo in basso: uno
+schermo in verticale, uno capovolto), risoluzione e frequenza, poi **Applica**. Hyprseat la tiene
+per quella postazione e la applica ogni volta che qualcuno vi accede, quando uno schermo viene
+ricollegato e quando la sua configurazione di Hyprland viene ricaricata. Lo stesso da terminale:
+
+```sh
+hyprseat layout studio                                        # cosa è tenuto, e gli schermi ora
+hyprseat layout studio DP-2 --at 0x0 --mode 2560x1440@144
+hyprseat layout studio DP-3 --at 2560x-240 --rotate 90 --scale 1.25
+hyprseat layout studio DP-3 --forget                          # lo dispone di nuovo Hyprland
+```
+
+Possono cambiarla gli admin e chi ha fatto l'accesso alla postazione. Uno schermo che la
+configurazione Hyprland dell'utente dispone da sé (una regola `hl.monitor` che lo nomina) è suo:
+Hyprseat non lo tocca, e la pagina lo mostra bloccato. Una regola per tutti gli schermi
+(`output = ""`) non conta. Serve lo Hyprland che installa Hyprseat; un altro riceve tutta la
+disposizione.
+
 ## Numero e colore
 
 Ogni postazione ha un numero e uno di 16 colori, che restano tra un avvio e l'altro. Un admin

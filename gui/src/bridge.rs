@@ -10,7 +10,8 @@
 //! language (`error.message`; as the service said it in `error.raw`).
 //!
 //! Out, besides the answers, `{"event": <kind>, "data": <answer>}` whenever it changes: each kind of
-//! the API's `watch` with the answer of its op (`seats` with `status`'s, ...), `sessions` (logind:
+//! the API's `watch` with the answer of its op (`seats` with `status`'s, ...; `layouts` with none:
+//! the interface asks `layout` of the seat it shows), `sessions` (logind:
 //! who is signed in where, since when, locked or not), `dpms` (each connector: on or off), and
 //! `service` (`{"up": bool}`: the service went away or came back; on coming back every kind is
 //! sent again), `tray` (`{"do": "panel", "x", "y"}`, `"window"` or `"settings"`: what the icon
@@ -123,8 +124,13 @@ fn op_of(kind: &str) -> Option<Op> {
     })
 }
 
-/// Sends `kind`'s answer as an event; a refusal (audio, for someone not an admin) as null.
+/// Sends `kind`'s answer as an event; a refusal (audio, for someone not an admin) as null. Kinds
+/// whose op asks of one thing (`layouts`: of a seat) are sent with no data: what shows one asks.
 fn send_event(out: &Out, kind: &str, last_seats: &Mutex<Option<Vec<api::SeatStatus>>>) {
+    if kind == "layouts" {
+        out.line(&json!({"event": kind, "data": null}));
+        return;
+    }
     let Some(op) = op_of(kind) else { return };
     let Ok(r) = ask(op, Duration::from_secs(10)) else {
         return;

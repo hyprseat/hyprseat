@@ -31,6 +31,8 @@ Singleton {
     // logind: who is signed in where; each connector's power
     property var sessions: []
     property var dpms: ({})
+    // counts the daemon's word that a seat's layout changed: what shows one asks again
+    property int layouts: 0
     // the seats stopped lately (`recent`)
     property var recent: []
 
@@ -173,6 +175,9 @@ Singleton {
             break;
         case "dpms":
             root.dpms = data || {};
+            break;
+        case "layouts":
+            root.layouts++;
             break;
         case "phones":
             root.phonesTold((data && data.phones) || []);

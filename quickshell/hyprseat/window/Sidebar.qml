@@ -141,7 +141,7 @@ Item {
 
                 icon: modelData.icon
                 label: modelData.label
-                current: Nav.page === modelData.id || (modelData.id === "seats" && Nav.page === "seat")
+                current: Nav.page === modelData.id || (modelData.id === "seats" && (Nav.page === "seat" || Nav.page === "layout"))
                 count: modelData.count
                 warn: !!modelData.warn
                 onClicked: Nav.open(modelData.id)

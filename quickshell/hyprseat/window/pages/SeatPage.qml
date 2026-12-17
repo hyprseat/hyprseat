@@ -223,6 +223,17 @@ Page {
                 title: T.tr("Screens")
                 gap: 12
 
+                Btn {
+                    Layout.alignment: Qt.AlignRight
+                    Layout.topMargin: -Theme.px(36)
+                    visible: !page.main && (page.admin || page.s.seat === Service.mySeat)
+                    kind: "text"
+                    size: "sm"
+                    icon: "dashboard"
+                    text: T.tr("Layout…")
+                    onClicked: Nav.open("layout", page.s.seat)
+                }
+
                 Repeater {
                     model: page.s ? page.s.outputs : []
 

@@ -254,9 +254,56 @@ def stop(name):
     return {"ok": True}
 
 
+# a seat's layout (`layout`): studio's desktop, marco signed in; his Hyprland places DP-8 itself
+LAYOUTS = {
+    "studio": {
+        "saved": {"DP-2": {"position": "0x0"}, "HDMI-A-3": {"mode": "1920x1080@60", "position": "-1280x0", "scale": "1.5"}},
+        "screens": [
+            {"name": "DP-2", "description": "LG Electronics 27GL850", "mode": "2560x1440@143.97", "position": "0x0",
+             "scale": "1", "transform": 0,
+             "modes": ["2560x1440@143.97", "2560x1440@120.00", "2560x1440@59.95", "1920x1080@143.86", "1920x1080@120.00",
+                       "1920x1080@60.00", "1280x720@60.00"]},
+            {"name": "DP-8", "description": "Dell P2419H", "mode": "1920x1080@60.00", "position": "2560x-240",
+             "scale": "1", "transform": 1, "modes": ["1920x1080@60.00", "1920x1080@50.00", "1680x1050@59.95", "1280x720@60.00"]},
+        ],
+        "live": True, "configured": ["DP-8"], "known": True,
+    },
+}
+
+
+def layout(req):
+    name = req["seat"]
+    s = next((x for x in S["seats"] if x["seat"] == name), None)
+    if not is_admin() and not (s and s["user"] == ME):
+        return refuse(f"not your seat: {name}")
+    lay = LAYOUTS.setdefault(name, {"saved": {}, "screens": [], "live": bool(s and s["user"] != "-"),
+                                     "configured": [], "known": True})
+    out = req.get("output")
+    if out:
+        if req.get("forget"):
+            lay["saved"].pop(out, None)
+        else:
+            p = req["place"]
+            lay["saved"][out] = p
+            for sc in lay["screens"]:
+                if sc["name"] == out:
+                    if "position" in p:
+                        sc["position"] = p["position"]
+                    if "scale" in p:
+                        sc["scale"] = p["scale"]
+                    if "transform" in p:
+                        sc["transform"] = p["transform"]
+                    if "mode" in p:
+                        sc["mode"] = p["mode"] if "@" in p["mode"] else p["mode"] + "@60.00"
+        changed("layouts")
+    return {"ok": True, "layout": {"seat": name, **lay}}
+
+
 def answer(req):
     op = req.get("op")
     ok = {"ok": True}
+    if op == "layout":
+        return layout(req)
     if op == "hello":
         return {**ok, "version": 1, "daemon": "0.2.0", "provider": True, "login_screen": S["login_screen"]}
     if op == "status":

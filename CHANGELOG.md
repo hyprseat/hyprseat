@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Where a seat's screens go**
+- `hyprseat layout`, and **Layout…** on a seat's page: drag a seat's screens where they are on the
+  desk, and pick each one's scale, rotation, resolution and refresh rate. Kept by seat; applied in
+  the desktop of whoever signs in there, again when a screen is plugged in and when their Hyprland
+  configuration is reloaded. Admins and the seat's own user may change it.
+- A screen the user's own Hyprland configuration places stays theirs, shown locked. Hyprland
+  patch 0009 adds `hyprctl monitorrules`: the monitor rules, whether the configuration said each,
+  and the monitors each matches.
+
 **Seats on two graphics cards**
 - A seat's screens can be on different graphics cards: on a hybrid laptop, one on Intel's ports and
   one on NVIDIA's. The desktop lends each card's screens in a lease of that card; the seat's

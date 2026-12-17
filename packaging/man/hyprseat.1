@@ -217,6 +217,18 @@ time running out, and Sign out now). Anyone reads them; admins change them.
 .BI colour " seat n"
 Gives a seat one of the 16 seat colours (1 to 16), wherever it shows; its number stays. For admins.
 .TP
+.BI layout " seat " "\fR[\fIoutput\fR [\fB\-\-mode \fIW\fBx\fIH\fR[\fB@\fIHZ\fR]] [\fB\-\-at \fIX\fBx\fIY\fR] [\fB\-\-scale \fIs\fR] [\fB\-\-rotate 0\fR|\fB90\fR|\fB180\fR|\fB270\fR] | \fIoutput \fB\-\-forget\fR]"
+Where the seat's screens go on its desktop. Kept by seat and output, and applied in the desktop
+of whoever is signed in there: when it starts, when a screen comes, when its Hyprland
+configuration is reloaded. What a place does not say, Hyprland picks.
+.B \-\-rotate
+is where the screen's bottom edge goes;
+.B \-\-forget
+gives the screen back to Hyprland. Without an output it says what is kept and the screens as the
+desktop has them. A screen the user's own configuration places (a monitor rule naming it, not the
+one for every output) is theirs and left alone. For admins, root and the user signed in at the
+seat.
+.TP
 .BR doctor " [" \-\-json ]
 Reports what a seat needs and what is missing. Changes nothing.
 .B \-\-json
