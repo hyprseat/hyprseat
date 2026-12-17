@@ -1,0 +1,132 @@
+From 7d3a8dbb39b8159d545d098651d714b102f431b9 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 05:03:26 +0100
+Subject: [PATCH] output: space out retries when commits keep being refused
+
+A commit the kernel keeps refusing (an output that may no longer be driven, as for a lessor's
+CRTC that the console took over across a suspend) made the failure path schedule a full repaint
+right away, again and again: a render loop at full speed, the GPU at 100% and the rest of the
+session at 1 FPS. After three refusals in a row, retries are now spaced out (32 ms doubling up to
+1 s) and logged; the first commit that goes through resets it.
+---
+ src/output/OutputCommitCoordinator.cpp | 32 ++++++++++++++++++++++++++
+ src/output/OutputCommitCoordinator.hpp |  7 ++++++
+ src/render/Renderer.cpp                |  5 ++++
+ 3 files changed, 44 insertions(+)
+
+diff --git a/src/output/OutputCommitCoordinator.cpp b/src/output/OutputCommitCoordinator.cpp
+index 1338270..e77cf63 100644
+--- a/src/output/OutputCommitCoordinator.cpp
++++ b/src/output/OutputCommitCoordinator.cpp
+@@ -3,6 +3,7 @@
+ #include "Monitor.hpp"
+ #include "../config/ConfigValue.hpp"
+ #include "../managers/eventLoop/EventLoopManager.hpp"
++#include "../managers/eventLoop/EventLoopTimer.hpp"
+ #include "../managers/screenshare/ScreenshareManager.hpp"
+ #include "../protocols/PresentationTime.hpp"
+ #include "../render/Renderer.hpp"
+@@ -21,6 +22,8 @@ COutputCommitCoordinator::COutputCommitCoordinator(CMonitor* monitor) : m_monito
+ 
+ COutputCommitCoordinator::~COutputCommitCoordinator() {
+     cancelPending();
++    if (m_retryTimer && g_pEventLoopManager)
++        g_pEventLoopManager->removeTimer(m_retryTimer);
+ }
+ 
+ bool COutputCommitCoordinator::asyncEnabled() const {
+@@ -169,6 +172,10 @@ void COutputCommitCoordinator::onCommitResult(const Aquamarine::IOutput::SCommit
+ void COutputCommitCoordinator::submitted(SFrame& frame, bool async) {
+     LOG(Log::TRACE, "COutputCommitCoordinator: submitted {}, async={}", m_monitor->m_name, async);
+ 
++    if (m_failedInARow > 3)
++        LOG(Log::INFO, "COutputCommitCoordinator: {} commits again after {} refusals", m_monitor->m_name, m_failedInARow);
++    m_failedInARow = 0;
++
+     if (frame.damage)
+         frame.damage->commit();
+ 
+@@ -242,7 +249,32 @@ void COutputCommitCoordinator::failed(SFrame&& frame, bool rollbackSwapchain) {
+     scheduleRecovery();
+ }
+ 
++bool COutputCommitCoordinator::backingOff() const {
++    return m_failedInARow > 3 && m_retryTimer && m_retryTimer->armed();
++}
++
+ void COutputCommitCoordinator::scheduleRecovery() {
++    // a commit the kernel keeps refusing (an output it no longer lets us drive) must not become a
++    // render loop at full speed: after a few refusals in a row, retries are spaced out, up to 1 s
++    if (++m_failedInARow > 3) {
++        const auto DELAY = std::chrono::milliseconds(std::min<uint64_t>(1000, 16ULL << std::min<uint32_t>(m_failedInARow - 3, 6)));
++        if (m_failedInARow == 4 || m_failedInARow % 60 == 0)
++            LOG(Log::WARN, "COutputCommitCoordinator: {} commits refused in a row for {}, retrying in {} ms", m_failedInARow, m_monitor->m_name, DELAY.count());
++        if (!m_retryTimer) {
++            m_retryTimer = makeShared<CEventLoopTimer>(
++                std::nullopt,
++                [monitor = m_monitor->m_self](SP<CEventLoopTimer> self, void* data) {
++                    if (monitor)
++                        monitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_RENDER_MONITOR);
++                },
++                nullptr);
++            g_pEventLoopManager->addTimer(m_retryTimer);
++        }
++        if (!m_retryTimer->armed())
++            m_retryTimer->updateTimeout(DELAY);
++        return;
++    }
++
+     g_pEventLoopManager->doLater([monitor = m_monitor->m_self] {
+         if (monitor)
+             monitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_RENDER_MONITOR);
+diff --git a/src/output/OutputCommitCoordinator.hpp b/src/output/OutputCommitCoordinator.hpp
+index 8c50171..01b3ae3 100644
+--- a/src/output/OutputCommitCoordinator.hpp
++++ b/src/output/OutputCommitCoordinator.hpp
+@@ -7,6 +7,8 @@
+ #include <aquamarine/output/Output.hpp>
+ #include <optional>
+ 
++class CEventLoopTimer;
++
+ namespace Monitor {
+     class CMonitor;
+ 
+@@ -56,6 +58,8 @@ namespace Monitor {
+         void                         onCommitResult(const Aquamarine::IOutput::SCommitResult& result);
+         void                         onPresented(uint64_t id, bool presented);
+         void                         cancelPending();
++        // commits keep being refused and a spaced-out retry is waiting: do not render until then
++        bool                         backingOff() const;
+ 
+       private:
+         bool                         canSubmitAsync(const SFrame& frame) const;
+@@ -69,5 +73,8 @@ namespace Monitor {
+         std::optional<SFrame>        m_pending;
+         std::optional<SStagedRender> m_stagedRender;
+         bool                         m_stateCommitPending = false;
++        // commits refused in a row, and the timer that spaces out the retries once there are many
++        uint32_t                     m_failedInARow = 0;
++        SP<CEventLoopTimer>          m_retryTimer;
+     };
+ }
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index a748a54..8fef5ec 100644
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -2254,6 +2254,11 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+     if (m_renderingMonitor || m_context.active() || !pMonitor)
+         return;
+ 
++    // the kernel keeps refusing this monitor's commits: wait for the spaced-out retry rather than
++    // render a frame that will be thrown away (damage stays, the retry repaints it all)
++    if (commit && pMonitor->m_commitCoordinator && pMonitor->m_commitCoordinator->backingOff())
++        return;
++
+     // Hooks outside a render session must not re-enter monitor orchestration.
+     m_renderingMonitor = true;
+     const CScopeGuard                                     monitorRenderGuard([this] { m_renderingMonitor = false; });
+-- 
+2.56.1
+

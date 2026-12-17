@@ -1,0 +1,51 @@
+From 047759473615be4fb85626a41e85ba21427d28bb Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 05:06:30 +0100
+Subject: [PATCH] drm: no frame loop on commits the kernel keeps refusing
+
+A failed async commit asked for the next frame right away, which renders and commits again: while
+the kernel refuses every commit (a lessee whose lessor is away on another VT, EACCES), that is a
+loop at full speed. After three refusals in a row the next frame now waits for whatever asks for
+one (damage, the consumer's own retry); the first commit that goes through resets it.
+---
+ src/backend/drm/DRM.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 0ece2d4..dbcfd89 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -45,6 +45,9 @@ extern "C" {
+ using Hyprutils::Utils::CScopeGuard;
+ 
+ using namespace Aquamarine;
++
++// async commits refused in a row, per output (kept out of the public headers: no ABI change)
++static std::unordered_map<const void*, uint32_t> refusedInARow;
+ using namespace Hyprutils::Memory;
+ using namespace Hyprutils::Math;
+ #define SP CSharedPointer
+@@ -567,10 +570,18 @@ void Aquamarine::CDRMBackend::dispatchCommitResults() {
+             if (CONNECTOR)
+                 CONNECTOR->sched.onFrameComplete();
+             OUTPUT->events.commitResult.emit(commitResult);
+-            OUTPUT->scheduleFrame(IOutput::AQ_SCHEDULE_NEEDS_FRAME);
++            // a commit the kernel keeps refusing (we are not the master right now: our lessor
++            // is away on another VT) must not turn into a frame loop at full speed; after a few,
++            // the next frame waits for whatever asks for one (damage, the consumer's retry)
++            if (++refusedInARow[OUTPUT.get()] <= 3)
++                OUTPUT->scheduleFrame(IOutput::AQ_SCHEDULE_NEEDS_FRAME);
++            else if (refusedInARow[OUTPUT.get()] == 4)
++                log(AQ_LOG_WARNING, std::format("drm: commits for {} keep being refused ({}), no longer asking for frames right away", OUTPUT->name, strerror(result.error)));
+             continue;
+         }
+ 
++        refusedInARow.erase(OUTPUT.get());
++
+         if (!CRTC || CRTC->pendingFlip.commitID != result.request->id) {
+             OUTPUT->pendingAsyncCommit = 0;
+             OUTPUT->events.commitResult.emit(commitResult);
+-- 
+2.56.1
+
