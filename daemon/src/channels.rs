@@ -26,6 +26,9 @@ impl Supervisor {
     pub const INPUT_REMOVE: u16 = 0x04;
     /// Back from a suspend: restore the outputs, as after a VT switch (patch 0010).
     pub const RESUMED: u16 = 0x05;
+    /// HELLO's feature bit: DRM_DEVICE and DRM_REVOKED name a card's slot (patch 0012), so the
+    /// compositor drives several cards.
+    pub const FEATURE_DRM_SLOTS: u32 = 1 << 0;
     pub const HELLO: u16 = 0x80;
     pub const ACK: u16 = 0x81;
     const SIZE: usize = 20;
@@ -49,8 +52,9 @@ impl Supervisor {
         m
     }
 
-    /// (type, seq, status) of one message from the compositor, which must carry no descriptor.
-    fn receive(&self, timeout: Duration) -> io::Result<(u16, u32, i32)> {
+    /// (type, seq, device, status) of one message from the compositor, which must carry no
+    /// descriptor.
+    fn receive(&self, timeout: Duration) -> io::Result<(u16, u32, u32, i32)> {
         let d = unix::recv(&self.sock, 64, Some(timeout))?;
         if d.hangup() {
             return Err(io::Error::new(
@@ -73,15 +77,17 @@ impl Supervisor {
         Ok((
             u16::from_le_bytes([d.data[6], d.data[7]]),
             u32_at(8),
+            u32_at(12),
             u32_at(16) as i32,
         ))
     }
 
-    /// Waits for the compositor's HELLO.
-    pub fn hello(&self, timeout: Duration) -> io::Result<()> {
+    /// Waits for the compositor's HELLO; its feature bits (`FEATURE_*`: 0 from a compositor
+    /// older than them).
+    pub fn hello(&self, timeout: Duration) -> io::Result<u32> {
         match self.receive(timeout)? {
-            (Self::HELLO, _, _) => Ok(()),
-            (kind, _, _) => Err(proto(format!("expected HELLO, got {kind:#x}"))),
+            (Self::HELLO, _, features, _) => Ok(features),
+            (kind, ..) => Err(proto(format!("expected HELLO, got {kind:#x}"))),
         }
     }
 
@@ -91,14 +97,14 @@ impl Supervisor {
         let fds: Vec<_> = fd.iter().map(|f| f.as_raw_fd()).collect();
         unix::send(&self.sock, &Self::encode(kind, self.seq, device, 0), &fds)?;
         match self.receive(Duration::from_secs(10))? {
-            (Self::ACK, seq, status) if seq == self.seq => {
+            (Self::ACK, seq, _, status) if seq == self.seq => {
                 if status == 0 {
                     Ok(())
                 } else {
                     Err(io::Error::from_raw_os_error(-status))
                 }
             }
-            (kind, seq, _) => Err(proto(format!(
+            (kind, seq, ..) => Err(proto(format!(
                 "expected ACK {}, got {kind:#x}/{seq}",
                 self.seq
             ))),
@@ -109,13 +115,16 @@ impl Supervisor {
 /// What the agent tells us.
 #[derive(Debug)]
 pub enum AgentEvent {
-    /// A lease of the requested output: its DRM fd.
-    Granted(OwnedFd),
-    /// The lease ended (revoked by A, or the output went away).
-    Finished,
-    /// A refused the lease (permission denied, output not offered).
-    Denied,
+    /// A lease of the requested outputs on a card: its DRM fd.
+    Granted(Card, OwnedFd),
+    /// The card's lease ended (revoked by A, or the outputs went away).
+    Finished(Card),
+    /// A refused a lease (permission denied, output not offered).
+    Denied(Card),
 }
+
+/// A graphics card, as the agent names it: the device number of its primary node.
+pub type Card = u64;
 
 /// Our end of the agent's `HYPRSEAT_AGENT_FD`.
 pub struct Agent {
@@ -138,8 +147,11 @@ impl Agent {
         &self.sock
     }
 
+    const SIZE: usize = 16;
+
+    /// The supervisor's requests are for every card (0).
     fn send(&self, kind: u32) -> io::Result<()> {
-        let mut m = [0u8; 8];
+        let mut m = [0u8; Self::SIZE];
         m[0..4].copy_from_slice(&Self::MAGIC.to_ne_bytes());
         m[4..8].copy_from_slice(&kind.to_ne_bytes());
         unix::send(&self.sock, &m, &[])
@@ -166,19 +178,20 @@ impl Agent {
                 "the agent is gone",
             ));
         }
-        if d.truncated || d.data.len() != 8 {
+        if d.truncated || d.data.len() != Self::SIZE {
             return Err(proto("malformed message from the agent".into()));
         }
         let magic = u32::from_ne_bytes(d.data[0..4].try_into().unwrap());
         let kind = u32::from_ne_bytes(d.data[4..8].try_into().unwrap());
+        let card = u64::from_ne_bytes(d.data[8..16].try_into().unwrap());
         if magic != Self::MAGIC {
             return Err(proto(format!("bad agent magic {magic:#x}")));
         }
         let mut fds = d.fds.into_iter();
         let ev = match (kind, fds.next(), fds.next()) {
-            (Self::GRANTED, Some(fd), None) => AgentEvent::Granted(fd),
-            (Self::FINISHED, None, None) => AgentEvent::Finished,
-            (Self::DENIED, None, None) => AgentEvent::Denied,
+            (Self::GRANTED, Some(fd), None) => AgentEvent::Granted(card, fd),
+            (Self::FINISHED, None, None) => AgentEvent::Finished(card),
+            (Self::DENIED, None, None) => AgentEvent::Denied(card),
             _ => return Err(proto(format!("unexpected agent message {kind:#x}"))),
         };
         Ok(Some(ev))

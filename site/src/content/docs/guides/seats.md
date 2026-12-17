@@ -14,8 +14,10 @@ user, never root or an admin). The screens must be free: lent by your desktop
 (`hyprseat lend`, or **Screens → Lend** in the app) and held by no other seat.
 
 A seat with **several screens** runs on those connected and takes the others as they are
-connected. Its screens all come from one graphics card: on a laptop with two, `hyprseat outputs`
-shows which port is on which.
+connected. Its screens can be on different graphics cards: on a laptop with two (Intel and
+NVIDIA) the ports are split between them, and a seat can have one of each. One card draws, the
+one with most of the seat's screens, and the others show its picture through a copy (`hyprseat
+outputs` shows which port is on which card).
 
 ## While it starts and ends
 

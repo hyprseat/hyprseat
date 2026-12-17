@@ -36,12 +36,6 @@ hyprseat reclaim HDMI-A-1
 - È l'ultimo schermo del tuo desktop: quello resta sempre tuo.
 - Lo tiene già una postazione: `hyprseat outputs`.
 
-## Una postazione rifiuta i suoi schermi
-
-"are on different graphics cards": gli schermi di una postazione vengono tutti da una scheda. Su un
-portatile con due (Intel e NVIDIA) le porte sono divise tra le due; `hyprseat outputs` mostra quale
-è quale.
-
 ## Un dispositivo non funziona da nessuna parte
 
 Dopo un crash del servizio, un dispositivo può restare isolato senza che nessuna postazione lo

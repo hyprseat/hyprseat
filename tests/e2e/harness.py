@@ -66,11 +66,14 @@ class Supervisor:
     MAGIC, VERSION = 0x56535141, 1
     DRM_DEVICE, DRM_REVOKED, INPUT_ADD, INPUT_REMOVE, RESUMED = 0x01, 0x02, 0x03, 0x04, 0x05
     HELLO, ACK = 0x80, 0x81
+    DRM_MORE = 1 << 31  # DRM_DEVICE at startup: another card follows
+    FEATURE_DRM_SLOTS = 1 << 0  # HELLO: the compositor drives several cards
     _FMT = "<IHHIIi"
 
     def __init__(self):
         self.sock, self.child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.seq = 0
+        self.device = 0  # the device field of the last message (HELLO: the features)
 
     def close(self):
         self.sock.close()
@@ -81,6 +84,7 @@ class Supervisor:
             raise EOFError("compositor closed the supervisor socket")
         magic, version, kind, seq, device, status = struct.unpack(self._FMT, data)
         assert (magic, version) == (self.MAGIC, self.VERSION), data
+        self.device = device
         if fd >= 0:
             os.close(fd)
         return kind, seq, status
@@ -104,16 +108,17 @@ class AgentChannel:
 
     def __init__(self):
         self.sock, self.child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.card = None  # the card the last event named
 
     def send(self, kind):
-        self.sock.send(struct.pack("<II", self.MAGIC, kind))
+        self.sock.send(struct.pack("=IIQ", self.MAGIC, kind, 0))
 
     def receive(self, timeout=10.0):
-        """(event, fd or -1)."""
-        data, fd = _recv_with_fd(self.sock, 16, timeout)
+        """(event, fd or -1); the card it names in `card` (its primary node's device number)."""
+        data, fd = _recv_with_fd(self.sock, 32, timeout)
         if not data:
             raise EOFError("agent closed its channel")
-        magic, kind = struct.unpack("<II", data)
+        magic, kind, self.card = struct.unpack("=IIQ", data)
         assert magic == self.MAGIC, data
         return kind, fd
 
@@ -200,12 +205,13 @@ hl.config({
             kind, _, _ = self.supervisor.receive(timeout=10)
             assert kind == Supervisor.HELLO, kind
 
-    def give_drm(self, fd):
-        """Sends the DRM device (startup or replacement); returns the ACK status."""
-        return self.supervisor.request(Supervisor.DRM_DEVICE, fd=fd)
+    def give_drm(self, fd, slot=0, more=False):
+        """Sends a card's DRM device (startup, another card, or a replacement) in `slot`; `more`
+        at startup: another card follows. Returns the ACK status."""
+        return self.supervisor.request(Supervisor.DRM_DEVICE, fd=fd, device=slot | (Supervisor.DRM_MORE if more else 0))
 
-    def revoke_drm(self):
-        return self.supervisor.request(Supervisor.DRM_REVOKED)
+    def revoke_drm(self, slot=0):
+        return self.supervisor.request(Supervisor.DRM_REVOKED, device=slot)
 
     def signature(self):
         hypr = self.runtime / "hypr"
@@ -252,12 +258,12 @@ hl.config({
 
 
 class Agent(Process):
-    """agent/lease-agent.c, connected to a compositor."""
+    """agent/lease-agent.c, connected to a compositor, for one connector or several."""
 
-    def __init__(self, workdir, compositor, connector):
+    def __init__(self, workdir, compositor, *connectors):
         super().__init__("agent", workdir)
         self.compositor = compositor
-        self.connector = connector
+        self.connectors = list(connectors)
         self.channel = None
 
     def start(self):
@@ -265,7 +271,7 @@ class Agent(Process):
         env = dict(os.environ, XDG_RUNTIME_DIR=str(self.compositor.runtime), WAYLAND_DISPLAY=self.compositor.wayland_display(),
                    HYPRSEAT_AGENT_FD=str(self.channel.child.fileno()))
         with open(self.log, "ab") as log:
-            self.proc = subprocess.Popen([str(AGENT), self.connector], env=env, pass_fds=(self.channel.child.fileno(),),
+            self.proc = subprocess.Popen([str(AGENT), *self.connectors], env=env, pass_fds=(self.channel.child.fileno(),),
                                          stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.channel.child.close()
 

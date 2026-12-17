@@ -235,8 +235,8 @@ for whatever is plugged in there.
 - [x] **M9**: [a documentation site](https://hyprseat.github.io/hyprseat/), in English and Italian.
 - [x] **M10**: packages (AUR); a daily check that the patches still apply and build on
   Hyprland's and Aquamarine's new releases. More hardware (other GPUs, desktops) comes with use.
-- [ ] **M11**: a seat with screens on two graphics cards (a hybrid laptop's ports are split
-  between them).
+- [x] **M11**: a seat with screens on two graphics cards (a hybrid laptop's ports are split
+  between them): a lease of each, one card drawing for the other.
 
 ## Repository
 

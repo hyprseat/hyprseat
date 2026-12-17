@@ -6,12 +6,14 @@
 // While a lease is wanted, the agent (re)requests it by itself, so a re-offered output, or one whose
 // lease ended with its user, is picked up again without the supervisor polling.
 //
-// A seat may have several outputs: one lease holds those of them offered now. When another one is
-// offered, the agent gives the lease back and asks for all of them in a new one; when one goes
-// away, the compositor ends the lease and the agent asks again for those left. The supervisor sees
-// FINISHED, then GRANTED with the new lease.
+// A seat may have several outputs, on one graphics card or on several. A lease is one card's: the
+// agent holds one per card, each with those of the seat's outputs offered on it now. When another
+// one is offered, the agent gives that card's lease back and asks for all of them in a new one;
+// when one goes away, the compositor ends the lease and the agent asks again for those left. The
+// supervisor sees FINISHED, then GRANTED with the new lease, both naming the card.
 //
-// Message: 8 bytes, native endianness: u32 magic "HSAG", u32 type.
+// Message: 16 bytes, native endianness: u32 magic "HSAG", u32 type, u64 card (the dev_t of its
+// primary node; 0 in the supervisor's requests, which are for every card).
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -23,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -31,6 +34,7 @@
 
 #define AGENT_MAGIC 0x47415348u /* "HSAG" */
 #define MAX_TARGETS 16
+#define MAX_CARDS   8
 // after a lease ends, how long offers may take to settle before asking again: the compositor
 // offers the connectors a lease gave back one by one, and asking at the first one would lease
 // that one alone, then again for the others
@@ -47,11 +51,22 @@ enum {
 struct message {
     uint32_t magic;
     uint32_t type;
+    uint64_t card;
+};
+
+// one graphics card, as the compositor offers it (a wp_drm_lease_device_v1)
+struct card {
+    struct wp_drm_lease_device_v1* obj;
+    uint64_t                       dev; // st_rdev of its primary node; 0 until its drm_fd came
+    struct wp_drm_lease_v1*        lease;
+    bool                           granted;
+    bool                           held[MAX_TARGETS]; // in its current lease
+    int64_t                        settle_until;      // ms, CLOCK_MONOTONIC; 0: not settling
 };
 
 struct connector {
     struct wp_drm_lease_connector_v1* obj;
-    struct wp_drm_lease_device_v1*    device;
+    struct card*                      card;
     char*                             name;
     bool                              done;
     bool                              withdrawn;
@@ -59,16 +74,14 @@ struct connector {
 };
 
 static struct {
-    const char*             targets[MAX_TARGETS];
-    int                     ntargets;
-    bool                    held[MAX_TARGETS]; // in the current lease
-    int                     control;
-    struct wl_display*      display;
-    struct connector*       connectors;
-    struct wp_drm_lease_v1* lease;
-    bool                    wanted;
-    bool                    granted;
-    int64_t                 settle_until; // ms, CLOCK_MONOTONIC; 0: not settling
+    const char*        targets[MAX_TARGETS];
+    int                ntargets;
+    int                control;
+    struct wl_display* display;
+    struct connector*  connectors;
+    struct card        cards[MAX_CARDS];
+    int                ncards;
+    bool               wanted;
 } agent = {.control = -1};
 
 static int64_t now_ms(void) {
@@ -86,8 +99,8 @@ __attribute__((format(printf, 1, 2))) static void say(const char* fmt, ...) {
     va_end(ap);
 }
 
-static void send_message(uint32_t type, int fd) {
-    struct message msg = {.magic = AGENT_MAGIC, .type = type};
+static void send_message(uint32_t type, uint64_t card, int fd) {
+    struct message msg = {.magic = AGENT_MAGIC, .type = type, .card = card};
     struct iovec   iov = {.iov_base = &msg, .iov_len = sizeof(msg)};
     union {
         char           buf[CMSG_SPACE(sizeof(int))];
@@ -114,28 +127,28 @@ static void send_message(uint32_t type, int fd) {
 
 // ---------------------------------------------------------------- lease
 
-static void try_lease(void);
-
 static void lease_fd(void* data, struct wp_drm_lease_v1* lease, int32_t fd) {
-    say("lease granted");
-    agent.granted = true;
-    send_message(MSG_GRANTED, fd);
+    struct card* card = data;
+    say("lease granted (card %llx)", (unsigned long long)card->dev);
+    card->granted = true;
+    send_message(MSG_GRANTED, card->dev, fd);
     close(fd);
 }
 
 static void lease_finished(void* data, struct wp_drm_lease_v1* lease) {
-    say("lease finished");
+    struct card* card = data;
+    say("lease finished (card %llx)", (unsigned long long)card->dev);
     wp_drm_lease_v1_destroy(lease);
-    agent.lease = NULL;
+    card->lease = NULL;
     // a lease that never produced an fd was refused
-    const bool was_granted = agent.granted;
-    send_message(was_granted ? MSG_FINISHED : MSG_DENIED, -1);
-    agent.granted = false;
-    memset(agent.held, 0, sizeof(agent.held));
+    const bool was_granted = card->granted;
+    send_message(was_granted ? MSG_FINISHED : MSG_DENIED, card->dev, -1);
+    card->granted = false;
+    memset(card->held, 0, sizeof(card->held));
     // its user went away, one of its outputs did, or the compositor revoked it: ask again for what
     // is offered once the offers settle. A refusal is not retried until a connector is offered anew.
     if (was_granted)
-        agent.settle_until = now_ms() + SETTLE_MS;
+        card->settle_until = now_ms() + SETTLE_MS;
 }
 
 static const struct wp_drm_lease_v1_listener lease_listener = {
@@ -151,60 +164,111 @@ static struct connector* offered(const char* name) {
     return NULL;
 }
 
-static void release_lease(void) {
-    if (!agent.lease)
+static void release_lease(struct card* card) {
+    if (!card->lease)
         return;
 
-    wp_drm_lease_v1_destroy(agent.lease); // revokes it
-    agent.lease = NULL;
-    if (agent.granted)
-        send_message(MSG_FINISHED, -1);
-    agent.granted = false;
-    memset(agent.held, 0, sizeof(agent.held));
+    wp_drm_lease_v1_destroy(card->lease); // revokes it
+    card->lease = NULL;
+    if (card->granted)
+        send_message(MSG_FINISHED, card->dev, -1);
+    card->granted = false;
+    memset(card->held, 0, sizeof(card->held));
 }
 
-static void try_lease(void) {
+static void try_lease(struct card* card) {
     if (!agent.wanted) {
-        agent.settle_until = 0;
+        card->settle_until = 0;
         return;
     }
+    if (!card->dev)
+        return; // its drm_fd has not come yet: the supervisor could not tell the cards apart
 
-    if (agent.lease) {
-        // another of the seat's outputs is offered: give the lease back, ask for all of them
+    if (card->lease) {
+        // another of the seat's outputs is offered on this card: give the lease back, ask for all
         for (int i = 0; i < agent.ntargets; i++) {
-            if (!agent.held[i] && offered(agent.targets[i])) {
+            const struct connector* c = offered(agent.targets[i]);
+            if (!card->held[i] && c && c->card == card) {
                 say("%s offered: leasing again", agent.targets[i]);
-                release_lease();
-                agent.settle_until = now_ms() + SETTLE_MS;
+                release_lease(card);
+                card->settle_until = now_ms() + SETTLE_MS;
                 return;
             }
         }
         return;
     }
-    if (agent.settle_until && now_ms() < agent.settle_until)
+    if (card->settle_until && now_ms() < card->settle_until)
         return; // asked once the offers settle
-    agent.settle_until = 0;
+    card->settle_until = 0;
 
-    // one lease is on one device: the first offered output's
-    struct wp_drm_lease_device_v1*  device = NULL;
-    struct wp_drm_lease_request_v1* req    = NULL;
+    struct wp_drm_lease_request_v1* req = NULL;
     for (int i = 0; i < agent.ntargets; i++) {
         struct connector* c = offered(agent.targets[i]);
-        if (!c || (device && c->device != device))
+        if (!c || c->card != card)
             continue;
-        if (!req) {
-            device = c->device;
-            req    = wp_drm_lease_device_v1_create_lease_request(device);
-        }
+        if (!req)
+            req = wp_drm_lease_device_v1_create_lease_request(card->obj);
         wp_drm_lease_request_v1_request_connector(req, c->obj);
-        agent.held[i] = true;
+        card->held[i] = true;
         say("requesting %s", c->name);
     }
     if (!req)
         return; // asked again once one is offered
 
-    agent.lease = wp_drm_lease_request_v1_submit(req);
-    wp_drm_lease_v1_add_listener(agent.lease, &lease_listener, NULL);
+    card->lease = wp_drm_lease_request_v1_submit(req);
+    wp_drm_lease_v1_add_listener(card->lease, &lease_listener, card);
+}
+
+// How many of the seat's outputs `card` offers now, the first-named one counting a little more:
+// the card asked first is likely the first granted, and the seat's first card draws for the others.
+static int weight(const struct card* card) {
+    int w = 0;
+    for (int i = 0; i < agent.ntargets; i++) {
+        const struct connector* c = offered(agent.targets[i]);
+        if (c && c->card == card)
+            w += i == 0 ? 3 : 2;
+    }
+    return w;
+}
+
+static void try_leases(void) {
+    bool done[MAX_CARDS] = {false};
+    for (int n = 0; n < agent.ncards; n++) {
+        int best = -1;
+        for (int i = 0; i < agent.ncards; i++) {
+            if (!done[i] && (best < 0 || weight(&agent.cards[i]) > weight(&agent.cards[best])))
+                best = i;
+        }
+        done[best] = true;
+        try_lease(&agent.cards[best]);
+    }
+}
+
+static void release_leases(void) {
+    for (int i = 0; i < agent.ncards; i++)
+        release_lease(&agent.cards[i]);
+}
+
+static bool any_lease(void) {
+    for (int i = 0; i < agent.ncards; i++) {
+        if (agent.cards[i].lease)
+            return true;
+    }
+    return false;
+}
+
+// ms until the next card's offers settle, -1 if none is settling
+static int settle_timeout(void) {
+    int64_t next = 0;
+    for (int i = 0; i < agent.ncards; i++) {
+        const int64_t t = agent.cards[i].settle_until;
+        if (t && (!next || t < next))
+            next = t;
+    }
+    if (!next)
+        return -1;
+    const int64_t left = next - now_ms();
+    return left > 0 ? (int)left : 0;
 }
 
 // ---------------------------------------------------------------- connectors
@@ -249,10 +313,17 @@ static void prune_withdrawn(void) {
     }
 }
 
-// ---------------------------------------------------------------- device
+// ---------------------------------------------------------------- cards
 
 static void device_drm_fd(void* data, struct wp_drm_lease_device_v1* dev, int32_t fd) {
-    close(fd); // not needed: the supervisor only gets the lease
+    // only to tell the cards apart: the supervisor gets the leases
+    struct card* card = data;
+    struct stat  st;
+    if (fstat(fd, &st) == 0)
+        card->dev = st.st_rdev;
+    else
+        say("cannot tell which card a lease device is (%s)", strerror(errno));
+    close(fd);
 }
 
 static void device_connector(void* data, struct wp_drm_lease_device_v1* dev, struct wp_drm_lease_connector_v1* obj) {
@@ -260,7 +331,7 @@ static void device_connector(void* data, struct wp_drm_lease_device_v1* dev, str
     if (!c)
         abort();
     c->obj           = obj;
-    c->device        = dev;
+    c->card          = data;
     c->next          = agent.connectors;
     agent.connectors = c;
     wp_drm_lease_connector_v1_add_listener(obj, &connector_listener, c);
@@ -268,7 +339,7 @@ static void device_connector(void* data, struct wp_drm_lease_device_v1* dev, str
 
 static void device_done(void* data, struct wp_drm_lease_device_v1* dev) {
     prune_withdrawn();
-    try_lease();
+    try_leases();
 }
 
 static void device_released(void* data, struct wp_drm_lease_device_v1* dev) {}
@@ -283,9 +354,14 @@ static const struct wp_drm_lease_device_v1_listener device_listener = {
 static void registry_global(void* data, struct wl_registry* registry, uint32_t name, const char* iface, uint32_t version) {
     if (strcmp(iface, wp_drm_lease_device_v1_interface.name) != 0)
         return;
+    if (agent.ncards == MAX_CARDS) {
+        say("more than %d graphics cards: ignoring the others", MAX_CARDS);
+        return;
+    }
 
-    struct wp_drm_lease_device_v1* dev = wl_registry_bind(registry, name, &wp_drm_lease_device_v1_interface, 1);
-    wp_drm_lease_device_v1_add_listener(dev, &device_listener, NULL);
+    struct card* card = &agent.cards[agent.ncards++];
+    card->obj         = wl_registry_bind(registry, name, &wp_drm_lease_device_v1_interface, 1);
+    wp_drm_lease_device_v1_add_listener(card->obj, &device_listener, card);
 }
 
 static void registry_global_remove(void* data, struct wl_registry* registry, uint32_t name) {}
@@ -304,7 +380,7 @@ static void handle_control(void) {
         return;
     if (n <= 0) {
         say("supervisor closed the channel");
-        exit(0); // our lease dies with us
+        exit(0); // our leases die with us
     }
     if (n != sizeof(msg) || msg.magic != AGENT_MAGIC) {
         say("malformed supervisor message");
@@ -314,13 +390,13 @@ static void handle_control(void) {
     switch (msg.type) {
         case MSG_REQUEST:
             agent.wanted = true;
-            try_lease();
-            if (!agent.lease)
+            try_leases();
+            if (!any_lease())
                 say("none of the outputs offered yet, waiting");
             break;
         case MSG_RELEASE:
             agent.wanted = false;
-            release_lease();
+            release_leases();
             break;
         default: say("unknown supervisor message %u", msg.type); exit(1);
     }
@@ -355,7 +431,7 @@ int main(int argc, char** argv) {
     struct wl_registry* registry = wl_display_get_registry(agent.display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(agent.display);
-    say("ready, %d output(s), first %s", agent.ntargets, agent.targets[0]);
+    say("ready, %d output(s), first %s, %d card(s)", agent.ntargets, agent.targets[0], agent.ncards);
 
     struct pollfd fds[2] = {
         {.fd = wl_display_get_fd(agent.display), .events = POLLIN},
@@ -372,12 +448,7 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        int timeout = -1;
-        if (agent.settle_until) {
-            int64_t left = agent.settle_until - now_ms();
-            timeout      = left > 0 ? (int)left : 0;
-        }
-        if (poll(fds, 2, timeout) < 0) {
+        if (poll(fds, 2, settle_timeout()) < 0) {
             wl_display_cancel_read(agent.display);
             if (errno == EINTR)
                 continue;
@@ -405,8 +476,11 @@ int main(int argc, char** argv) {
         if (fds[1].revents & (POLLIN | POLLHUP | POLLERR))
             handle_control();
 
-        if (agent.settle_until && now_ms() >= agent.settle_until)
-            try_lease();
+        for (int i = 0; i < agent.ncards; i++) {
+            struct card* card = &agent.cards[i];
+            if (card->settle_until && now_ms() >= card->settle_until)
+                try_lease(card);
+        }
 
         wl_display_flush(agent.display);
     }

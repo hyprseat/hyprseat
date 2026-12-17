@@ -7,7 +7,7 @@
 //! and ends the seat when a stop request (or a compositor that cannot be replaced) says so.
 //! `Seat::stop` undoes everything, in the reverse order of `start`.
 
-use crate::channels::{Agent, AgentEvent, Supervisor};
+use crate::channels::{Agent, AgentEvent, Card, Supervisor};
 use crate::greeter::{self, SddmConfig};
 use crate::input::{self, Claim, Host, NodeIdentity};
 use crate::sddm::{self, DaemonMessage, GreeterMessage};
@@ -219,6 +219,11 @@ struct Compositor {
     next_input: u32,
     /// Nodes it ignored (libinput declined them): not offered again.
     declined: Vec<NodeIdentity>,
+    /// What it understands beyond the base protocol (its HELLO).
+    features: u32,
+    /// The cards it was given a lease of, by slot (the protocol's number for a card: the first
+    /// one draws for the others), and whether it holds that lease now.
+    cards: Vec<(Card, bool)>,
 }
 
 /// What the daemon asks of a running seat, answered on the channel that comes with it.
@@ -293,15 +298,17 @@ pub struct Seat {
 
 const EVIOCREVOKE: libc::c_ulong = 0x4004_4591; // _IOW('E', 0x91, int)
 
-fn is_drm(fd: &OwnedFd) -> bool {
+/// The card a DRM descriptor is of (its device number), None if it is not one.
+fn drm_card(fd: &OwnedFd) -> Option<Card> {
     // SAFETY: stat is plain data, fstat fills it.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: fd is open.
-    unsafe {
+    let ok = unsafe {
         libc::fstat(fd.as_raw_fd(), &mut st) == 0
             && st.st_mode & libc::S_IFMT == libc::S_IFCHR
             && libc::major(st.st_rdev) == 226
-    }
+    };
+    ok.then_some(st.st_rdev)
 }
 
 /// The steps of a start and how long each took.
@@ -469,7 +476,8 @@ impl Seat {
         self.live.pid.store(c.child.id(), Ordering::SeqCst);
         self.compositor = Some(c);
         let c = self.compositor.as_mut().unwrap();
-        c.supervisor
+        c.features = c
+            .supervisor
             .hello(Duration::from_secs(10))
             .map_err(failed("the compositor did not start"))?;
         // the session helper, PAM (and the user's systemd), the compositor's own start
@@ -486,20 +494,21 @@ impl Seat {
             let left = deadline.saturating_duration_since(Instant::now());
             let agent = self.agent.as_ref().unwrap();
             match agent.next(Some(left)).map_err(failed("the agent"))? {
-                Some(AgentEvent::Granted(lease)) => {
+                // the first card's lease; another card's comes while the seat runs (`agent_event`)
+                Some(AgentEvent::Granted(card, lease)) => {
                     // the primary session's side: its screens off, the lease made
                     self.phases.mark("lease");
-                    self.give_lease(lease)?;
+                    self.give_lease(card, lease)?;
                     self.phases.mark("handed");
                     break;
                 }
-                Some(AgentEvent::Denied) => {
+                Some(AgentEvent::Denied(_)) => {
                     return Err(Error::Refused(format!(
                         "the primary session refused to lease {}",
                         self.spec.outputs.join(",")
                     )))
                 }
-                Some(AgentEvent::Finished) => continue,
+                Some(AgentEvent::Finished(_)) => continue,
                 None => {
                     return Err(Error::Failed(format!(
                         "no lease of {} within 15 s",
@@ -514,18 +523,36 @@ impl Seat {
         Ok(())
     }
 
-    fn give_lease(&mut self, lease: OwnedFd) -> Result<()> {
-        if !is_drm(&lease) {
+    /// Hands the compositor the lease of `card`: in the card's slot, a new one for a card it has
+    /// not had yet.
+    fn give_lease(&mut self, card: Card, lease: OwnedFd) -> Result<()> {
+        if drm_card(&lease) != Some(card) {
             return Err(Error::Failed(
-                "the agent sent something that is not a DRM device".into(),
+                "the agent sent something that is not the DRM device it named".into(),
             ));
         }
         let Some(c) = &mut self.compositor else {
             return Ok(()); // nobody to show it: the agent keeps it until asked
         };
+        let slot = match c.cards.iter().position(|(k, _)| *k == card) {
+            Some(slot) => slot,
+            None if c.cards.is_empty() || c.features & Supervisor::FEATURE_DRM_SLOTS != 0 => {
+                c.cards.push((card, false));
+                c.cards.len() - 1
+            }
+            None => {
+                // an older compositor: the outputs of the other card stay off
+                eprintln!(
+                    "hyprseatd: {}: the compositor drives one graphics card: the outputs on another stay dark",
+                    self.spec.name
+                );
+                return Ok(());
+            }
+        };
         c.supervisor
-            .request(Supervisor::DRM_DEVICE, Some(&lease), 0)
+            .request(Supervisor::DRM_DEVICE, Some(&lease), slot as u32)
             .map_err(failed("the compositor refused the lease"))?;
+        c.cards[slot].1 = true;
         self.live.leased.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -608,11 +635,23 @@ impl Seat {
         if self.live.leased.swap(false, Ordering::SeqCst) {
             if let Some(agent) = &self.agent {
                 let _ = agent.release();
+                // every card's lease ends
+                let mut held: Vec<Card> = c
+                    .cards
+                    .iter()
+                    .filter(|(_, h)| *h)
+                    .map(|(k, _)| *k)
+                    .collect();
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     let left = deadline.saturating_duration_since(Instant::now());
                     match agent.next(Some(left)) {
-                        Ok(Some(AgentEvent::Finished)) => break,
+                        Ok(Some(AgentEvent::Finished(card))) => {
+                            held.retain(|k| *k != card);
+                            if held.is_empty() {
+                                break;
+                            }
+                        }
                         Ok(Some(_)) => continue,
                         Ok(None) | Err(_) => {
                             eprintln!(
@@ -770,16 +809,23 @@ impl Seat {
         }
     }
 
-    /// The compositor loses its output (the lease ended, or its agent is gone): it runs headless
-    /// meanwhile.
-    fn lose_output(&mut self) -> std::result::Result<(), String> {
-        if self.live.leased.swap(false, Ordering::SeqCst) {
-            if let Some(c) = &mut self.compositor {
+    /// The compositor loses the outputs on `card`, or on every card (the lease ended, or its
+    /// agent is gone): it runs without them meanwhile, headless if it has none left.
+    fn lose_output(&mut self, card: Option<Card>) -> std::result::Result<(), String> {
+        let Some(c) = &mut self.compositor else {
+            self.live.leased.store(false, Ordering::SeqCst);
+            return Ok(());
+        };
+        for (slot, (k, held)) in c.cards.iter_mut().enumerate() {
+            if *held && card.is_none_or(|x| x == *k) {
+                *held = false;
                 c.supervisor
-                    .request(Supervisor::DRM_REVOKED, None, 0)
+                    .request(Supervisor::DRM_REVOKED, None, slot as u32)
                     .map_err(|e| format!("the compositor: {e}"))?;
             }
         }
+        let any = c.cards.iter().any(|(_, held)| *held);
+        self.live.leased.store(any, Ordering::SeqCst);
         Ok(())
     }
 
@@ -991,13 +1037,13 @@ impl Seat {
             return Ok(());
         };
         match agent.next(Some(Duration::ZERO)) {
-            Ok(Some(AgentEvent::Granted(lease))) => {
-                self.give_lease(lease).map_err(|e| e.to_string())
+            Ok(Some(AgentEvent::Granted(card, lease))) => {
+                self.give_lease(card, lease).map_err(|e| e.to_string())
             }
-            // the primary took the output back: the compositor runs headless until it is offered
-            // again, and the agent asks for it again by itself
-            Ok(Some(AgentEvent::Finished)) => self.lose_output(),
-            Ok(Some(AgentEvent::Denied)) | Ok(None) => Ok(()),
+            // the primary took a card's outputs back: the compositor runs without them until they
+            // are offered again, and the agent asks for them again by itself
+            Ok(Some(AgentEvent::Finished(card))) => self.lose_output(Some(card)),
+            Ok(Some(AgentEvent::Denied(_))) | Ok(None) => Ok(()),
             Err(e) => {
                 // the primary session is gone (or its agent): wait for it
                 eprintln!(
@@ -1006,7 +1052,7 @@ impl Seat {
                     self.spec.outputs.join(",")
                 );
                 self.agent = None;
-                self.lose_output()?;
+                self.lose_output(None)?;
                 // the provider may still be there (only the agent died); but a provider whose
                 // session is gone would hand out agents that die at once: retry by ourselves at
                 // most every few seconds, otherwise wait to be woken
@@ -1416,6 +1462,8 @@ fn spawn_with_login(
         inputs: Vec::new(),
         next_input: 0,
         declined: Vec::new(),
+        features: 0,
+        cards: Vec::new(),
     };
     Ok((c, login.map(|(ours, _)| ours)))
 }

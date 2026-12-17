@@ -36,11 +36,6 @@ hyprseat reclaim HDMI-A-1
 - It is the last screen of your desktop: that one always stays yours.
 - A seat holds it already: `hyprseat outputs`.
 
-## A seat refuses its screens
-
-"are on different graphics cards": a seat's screens all come from one card. On a laptop with two
-(Intel and NVIDIA), the ports are split between them; `hyprseat outputs` shows which is which.
-
 ## A device works nowhere
 
 After a service crash, a device can stay isolated with no seat holding it, or a port can stay

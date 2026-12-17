@@ -230,5 +230,134 @@ class LeasableOutput(Case):
         self.assertEqual(self.master.lessees(), [])
 
 
+
+SECOND = drm.find_test_card("hyprseat-test2")
+
+
+@unittest.skipIf(SKIP or not SECOND, SKIP or "no second VKMS device (sudo tests/e2e/vkms.sh up)")
+class TwoCards(Case):
+    """A seat's screens on two graphics cards: a lease of each, one slot each in B (aquamarine 0012),
+    the first card drawing for the second."""
+
+    def setUp(self):
+        super().setUp()
+        self.master2 = drm.Master(SECOND)
+        self.w1 = self.master2.pipes()[0]  # the second card's first screen (Virtual-5)
+
+    def tearDown(self):
+        self.master2.close()
+        super().tearDown()
+
+    def assert_shows2(self, comp, pipe, name):
+        """comp has the second card's `name` as a monitor. Not whether it scans out: a second card
+        shows what the first one draws through a copy, and aquamarine's copying renderer needs an
+        EGL device of the card, which VKMS has not (a real card has: the physical test)."""
+        wait_for(lambda: comp.monitors().get(name), 10, f"{comp.name} to show {name}")
+
+    def test_b_drives_two_cards_from_the_start(self):
+        fd1, _ = self.lease_v2()
+        fd2, _ = self.master2.lease(self.w1.objects)
+        b = self.spawn(self.compositor("B"))
+        self.assertTrue(b.supervisor.device & Supervisor.FEATURE_DRM_SLOTS, "HELLO says it drives several cards")
+        self.assertEqual(b.give_drm(fd1, slot=0, more=True), 0)
+        self.assertEqual(b.give_drm(fd2, slot=1), 0)
+        os.close(fd1)
+        os.close(fd2)
+        b.wait_ready()
+        self.assert_shows(b, self.v2, "Virtual-2")
+        self.assert_shows2(b, self.w1, self.w1.name)
+
+    def b_log(self, b):
+        logs = list(b.runtime.glob("hypr/*/hyprland.log"))
+        return logs[0].read_text(errors="replace") if logs else ""
+
+    def test_a_second_card_comes_and_goes_while_b_runs(self):
+        fd1, _ = self.lease_v2()
+        b = self.spawn(self.compositor("B"))
+        self.assertEqual(b.give_drm(fd1), 0)
+        os.close(fd1)
+        b.wait_ready()
+        self.assert_shows(b, self.v2, "Virtual-2")
+
+        # another card: hotplugged. (Its screen does not come up on VKMS: a hotplugged second card's
+        # output needs the copying renderer, see assert_shows2.)
+        fd2, lessee2 = self.master2.lease(self.w1.objects)
+        self.assertEqual(b.give_drm(fd2, slot=1), 0)
+        wait_for(lambda: f"Starting backend for {SECOND}" in self.b_log(b), 10, "B to take the second card")
+        # a card in two slots, or a slot's lease of another card: refused
+        dup = os.dup(fd2)
+        self.assertEqual(b.give_drm(dup, slot=2), -errno.EEXIST)
+        self.assertEqual(b.give_drm(dup, slot=0), -errno.EXDEV)
+        os.close(dup)
+        os.close(fd2)
+
+        # the second card's lease ends, and is granted again in its slot: the first card's screen
+        # stays throughout
+        self.master2.revoke(lessee2)
+        self.assertEqual(b.revoke_drm(slot=1), 0)
+        fd2, _ = self.master2.lease(self.w1.objects)
+        self.assertEqual(b.give_drm(fd2, slot=1), 0)
+        os.close(fd2)
+        self.assertTrue(b.monitors().get("Virtual-2"))
+        self.assertTrue(self.master.scanout(self.v2), "the first card stopped")
+
+        # the first card's lease ends: B lives on with the second card (the first card still renders:
+        # its render node is not part of the lease)
+        self.assertEqual(b.revoke_drm(slot=0), 0)
+        wait_for(lambda: "Virtual-2" not in b.monitors(), 10, "B to drop Virtual-2")
+        self.assertTrue(b.alive(), b.tail())
+        self.assertEqual(b.revoke_drm(slot=3), -errno.ENODEV)
+
+    def test_the_agent_leases_on_each_card(self):
+        # A on both cards, as a desktop on a hybrid laptop: Virtual-2 and the second card's first
+        # screen leasable
+        a = self.spawn(self.compositor("A", A_CONFIG + f'hl.monitor({{ output = "{self.w1.name}", leasable = true }})\n'))
+        fd1, fd2 = os.dup(self.master.fd), os.dup(self.master2.fd)
+        self.assertEqual(a.give_drm(fd1, slot=0, more=True), 0)
+        self.assertEqual(a.give_drm(fd2, slot=1), 0)
+        os.close(fd1)
+        os.close(fd2)
+        a.wait_ready()
+        self.assert_shows(a, self.v1, "Virtual-1")
+
+        agent = self.spawn(Agent(self.workdir, a, "Virtual-2", self.w1.name))
+        agent.request()
+        leases = {}
+        for _ in range(2):
+            kind, fd = agent.next_event()
+            self.assertEqual(kind, AgentChannel.GRANTED, f"agent:\n{agent.tail()}")
+            self.assertEqual(os.fstat(fd).st_rdev, agent.channel.card, "the card the agent names is the lease's")
+            leases[agent.channel.card] = fd
+        card1, card2 = os.stat(drm.find_test_card()).st_rdev, os.stat(SECOND).st_rdev
+        self.assertEqual(set(leases), {card1, card2})
+
+        b = self.spawn(self.compositor("B"))
+        # the first named screen's card first: it draws
+        self.assertEqual(b.give_drm(leases[card1], slot=0, more=True), 0)
+        self.assertEqual(b.give_drm(leases[card2], slot=1), 0)
+        for fd in leases.values():
+            os.close(fd)
+        b.wait_ready()
+        self.assert_shows(b, self.v2, "Virtual-2")
+        self.assert_shows2(b, self.w1, self.w1.name)
+        self.assertEqual(a.monitors().get(self.w1.name), False, "not on A's desktop")
+
+        # A takes the second card's screen back: that card's lease ends, the other stays
+        a.eval(f'hl.monitor({{ output = "{self.w1.name}", leasable = false }})')
+        kind, _ = agent.next_event()
+        self.assertEqual((kind, agent.channel.card), (AgentChannel.FINISHED, card2))
+        self.assertEqual(b.revoke_drm(slot=1), 0)
+        wait_for(lambda: self.w1.name not in b.monitors(), 10, f"B to drop {self.w1.name}")
+        self.assertTrue(b.monitors().get("Virtual-2"))
+        self.assertEqual(len(self.master.lessees()), 1)
+        self.assertEqual(self.master2.lessees(), [])
+
+        # the agent lets everything go: both cards' leases end
+        agent.release()
+        kind, _ = agent.next_event()
+        self.assertEqual((kind, agent.channel.card), (AgentChannel.FINISHED, card1))
+        wait_for(lambda: self.master.lessees() == [], 10, "the first card's lease to end")
+
+
 if __name__ == "__main__":
     unittest.main()

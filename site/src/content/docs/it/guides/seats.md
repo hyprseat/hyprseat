@@ -15,8 +15,10 @@ prestati dal tuo desktop (`hyprseat lend`, o **Schermi → Presta** nell'app) e 
 un'altra postazione.
 
 Una postazione con **più schermi** gira su quelli collegati e prende gli altri quando vengono
-collegati. I suoi schermi vengono tutti da una scheda video: su un portatile con due,
-`hyprseat outputs` mostra quale porta sta su quale.
+collegati. I suoi schermi possono stare su schede video diverse: su un portatile con due (Intel
+e NVIDIA) le porte sono divise tra le due, e una postazione può averne una per parte. Disegna una
+scheda, quella con più schermi della postazione, e le altre mostrano la sua immagine con una copia
+(`hyprseat outputs` mostra quale porta sta su quale scheda).
 
 ## Mentre parte e si chiude
 

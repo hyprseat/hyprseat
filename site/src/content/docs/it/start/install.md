@@ -42,8 +42,6 @@ qui sopra. Toglierlo spegne prima [la schermata d'accesso](/hyprseat/it/guides/l
 - Per l'interfaccia: Quickshell 0.2 o più recente e il font Material Symbols
   (`ttf-material-symbols-variable` su Arch). Per lo schermo di una postazione mentre parte e si
   chiude: pango e cairo.
-- Gli schermi di una postazione vengono da una sola scheda video. Su un portatile con due schede
-  (Intel e NVIDIA), `hyprseat outputs` mostra quale porta sta su quale.
 
 ### Compilare e installare
 

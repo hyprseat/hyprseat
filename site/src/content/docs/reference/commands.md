@@ -40,7 +40,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 
 | Command | Does |
 |---|---|
-| `start <seat> --output <output>... --device <claim>... [--user <user>]` | starts a seat on those screens and devices. Without `--user` it shows the login screen. Its screens are all on one graphics card. |
+| `start <seat> --output <output>... --device <claim>... [--user <user>]` | starts a seat on those screens and devices. Without `--user` it shows the login screen. Its screens may be on different graphics cards. |
 | `stop [--grace <n>] <seat>` | ends a seat: its devices come back to you, its screens stay free. With `--grace`, whoever is signed in has `n` seconds (1 to 600) to save. |
 | `lock` | at a seat: locks your screen (hyprlock, or logind) |
 | `sign-out` | at a seat: ends your desktop; the seat shows its login screen again |

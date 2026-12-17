@@ -4,6 +4,7 @@ device, create and revoke leases, and observe what is being scanned out."""
 import ctypes
 import ctypes.util
 import os
+import time
 from dataclasses import dataclass
 
 _lib = ctypes.CDLL(ctypes.util.find_library("drm") or "libdrm.so.2", use_errno=True)
@@ -119,7 +120,16 @@ class Master:
     """The DRM master of the test device (first opener), as the primary seat's compositor is."""
 
     def __init__(self, path):
-        self.fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+        # udev applies the node's mode before its ACL at every event of the device (a compositor
+        # letting it go makes one): a moment without access
+        for attempt in range(20):
+            try:
+                self.fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.1)
         if not _isMaster(self.fd):
             os.close(self.fd)
             raise RuntimeError(f"{path}: not DRM master (is another process using it?)")

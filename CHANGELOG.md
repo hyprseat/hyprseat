@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+**Seats on two graphics cards**
+- A seat's screens can be on different graphics cards: on a hybrid laptop, one on Intel's ports and
+  one on NVIDIA's. The desktop lends each card's screens in a lease of that card; the seat's
+  compositor drives them all, one card drawing and the others showing its picture through a copy.
+  A card's screens can go back to the desktop and come again while the others stay.
+- Aquamarine patch 0012: a supervised session drives several cards (`DRM_DEVICE` names a card's
+  slot; `HELLO` says the compositor can). The lease agent holds a lease per card, and its messages
+  name the card. `start` no longer refuses screens on different cards, nor the app.
+
 ## 0.3.0-alpha — 2026-12-17
 
 **A new interface** (Quickshell, in the colours of your desktop), in place of the GTK app

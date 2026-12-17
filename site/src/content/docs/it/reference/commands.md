@@ -41,7 +41,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 
 | Comando | Fa |
 |---|---|
-| `start <postazione> --output <output>... --device <claim>... [--user <utente>]` | avvia una postazione su quegli schermi e dispositivi. Senza `--user` mostra la schermata d'accesso. I suoi schermi sono tutti su una scheda video. |
+| `start <postazione> --output <output>... --device <claim>... [--user <utente>]` | avvia una postazione su quegli schermi e dispositivi. Senza `--user` mostra la schermata d'accesso. I suoi schermi possono stare su schede video diverse. |
 | `stop [--grace <n>] <postazione>` | chiude una postazione: i dispositivi tornano a te, gli schermi restano liberi. Con `--grace`, chi è dentro ha `n` secondi (da 1 a 600) per salvare. |
 | `lock` | a una postazione: blocca il tuo schermo (hyprlock, o logind) |
 | `sign-out` | a una postazione: chiude il tuo desktop; la postazione torna alla schermata d'accesso |

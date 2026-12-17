@@ -5,14 +5,35 @@ use std::thread;
 use std::time::Duration;
 
 fn aqsv(kind: u16, seq: u32, status: i32) -> Vec<u8> {
+    aqsv_device(kind, seq, 0, status)
+}
+
+fn aqsv_device(kind: u16, seq: u32, device: u32, status: i32) -> Vec<u8> {
     let mut m = Vec::new();
     m.extend(Supervisor::MAGIC.to_le_bytes());
     m.extend(Supervisor::VERSION.to_le_bytes());
     m.extend(kind.to_le_bytes());
     m.extend(seq.to_le_bytes());
-    m.extend(0u32.to_le_bytes());
+    m.extend(device.to_le_bytes());
     m.extend(status.to_le_bytes());
     m
+}
+
+#[test]
+fn hello_says_what_the_compositor_understands() {
+    let (ours, theirs) = unix::seqpacket_pair().unwrap();
+    let s = Supervisor::new(ours);
+    // an older compositor: nothing beyond the base protocol
+    unix::send(&theirs, &aqsv(Supervisor::HELLO, 0, 0), &[]).unwrap();
+    assert_eq!(s.hello(Duration::from_secs(1)).unwrap(), 0);
+    let (ours, theirs) = unix::seqpacket_pair().unwrap();
+    let s = Supervisor::new(ours);
+    let hello = aqsv_device(Supervisor::HELLO, 0, Supervisor::FEATURE_DRM_SLOTS, 0);
+    unix::send(&theirs, &hello, &[]).unwrap();
+    assert_eq!(
+        s.hello(Duration::from_secs(1)).unwrap(),
+        Supervisor::FEATURE_DRM_SLOTS
+    );
 }
 
 /// A compositor that says HELLO, then answers each request with `reply(type, fd attached)`.
@@ -96,9 +117,14 @@ fn supervisor_refuses_garbage_and_notices_a_dead_compositor() {
 }
 
 fn hsag(kind: u32) -> Vec<u8> {
+    hsag_card(kind, 0)
+}
+
+fn hsag_card(kind: u32, card: u64) -> Vec<u8> {
     let mut m = Vec::new();
     m.extend(Agent::MAGIC.to_ne_bytes());
     m.extend(kind.to_ne_bytes());
+    m.extend(card.to_ne_bytes());
     m
 }
 
@@ -112,15 +138,18 @@ fn agent_events() {
 
     assert!(a.next(Some(Duration::from_millis(20))).unwrap().is_none());
     let (lease, _keep) = unix::seqpacket_pair().unwrap();
-    unix::send(&theirs, &hsag(Agent::GRANTED), &[lease.as_raw_fd()]).unwrap();
+    // each names its card
+    let card = (226 << 8) | 1;
+    let granted = hsag_card(Agent::GRANTED, card);
+    unix::send(&theirs, &granted, &[lease.as_raw_fd()]).unwrap();
     assert!(matches!(
         a.next(None).unwrap(),
-        Some(AgentEvent::Granted(_))
+        Some(AgentEvent::Granted(c, _)) if c == card
     ));
-    unix::send(&theirs, &hsag(Agent::FINISHED), &[]).unwrap();
-    assert!(matches!(a.next(None).unwrap(), Some(AgentEvent::Finished)));
-    unix::send(&theirs, &hsag(Agent::DENIED), &[]).unwrap();
-    assert!(matches!(a.next(None).unwrap(), Some(AgentEvent::Denied)));
+    unix::send(&theirs, &hsag_card(Agent::FINISHED, card), &[]).unwrap();
+    assert!(matches!(a.next(None).unwrap(), Some(AgentEvent::Finished(c)) if c == card));
+    unix::send(&theirs, &hsag_card(Agent::DENIED, 7), &[]).unwrap();
+    assert!(matches!(a.next(None).unwrap(), Some(AgentEvent::Denied(7))));
 
     // GRANTED without a lease, FINISHED with a descriptor, garbage: protocol errors
     unix::send(&theirs, &hsag(Agent::GRANTED), &[]).unwrap();
@@ -128,6 +157,9 @@ fn agent_events() {
     unix::send(&theirs, &hsag(Agent::FINISHED), &[lease.as_raw_fd()]).unwrap();
     assert!(a.next(None).is_err());
     unix::send(&theirs, b"12345678", &[]).unwrap();
+    assert!(a.next(None).is_err());
+    // the old 8-byte message
+    unix::send(&theirs, &hsag(Agent::FINISHED)[..8], &[]).unwrap();
     assert!(a.next(None).is_err());
 
     drop(theirs);

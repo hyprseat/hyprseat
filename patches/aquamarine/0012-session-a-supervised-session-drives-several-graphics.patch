@@ -1,0 +1,440 @@
+From ec0780032ae23efb9a91460dc5c83abb8f2e1686 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 11:31:28 +0100
+Subject: [PATCH] session: a supervised session drives several graphics cards
+
+A seat's screens may be on two cards (a hybrid laptop's ports are split between them). The
+supervisor hands over one lease per card: DRM_DEVICE's device field names the card's slot, and at
+startup DRM_MORE says another card follows. The first card renders; another one is added as a
+hotplugged GPU (CBackend::onNewGpu with the device already open), its outputs drawn through a copy.
+DRM_REVOKED names the slot too, so one card's screens can go while the others stay. HELLO's device
+field says the compositor understands this (bit 0), so a supervisor knows whether it can give it a
+second card. RESUMED waits until every card held may commit.
+---
+ include/aquamarine/backend/Backend.hpp |   5 +
+ include/aquamarine/backend/DRM.hpp     |   3 +
+ include/aquamarine/backend/Session.hpp |   2 +
+ src/backend/Backend.cpp                |  12 +-
+ src/backend/Session.cpp                |   9 ++
+ src/backend/Supervisor.cpp             | 149 ++++++++++++++++---------
+ src/backend/Supervisor.hpp             |  20 +++-
+ src/backend/drm/DRM.cpp                |   9 +-
+ 8 files changed, 146 insertions(+), 63 deletions(-)
+
+diff --git a/include/aquamarine/backend/Backend.hpp b/include/aquamarine/backend/Backend.hpp
+index bd55c7c..27e2348 100644
+--- a/include/aquamarine/backend/Backend.hpp
++++ b/include/aquamarine/backend/Backend.hpp
+@@ -22,6 +22,7 @@ namespace Aquamarine {
+     class ITablet;
+     class ITabletTool;
+     class ITabletPad;
++    class CDRMBackend;
+ 
+     enum eBackendType : uint32_t {
+         AQ_BACKEND_WAYLAND = 0,
+@@ -145,6 +146,8 @@ namespace Aquamarine {
+ 
+         // called when a new DRM card is hotplugged
+         void onNewGpu(std::string path);
++        // a card handed over already open (a supervised session's further card)
++        void onNewGpu(Hyprutils::Memory::CSharedPointer<CSessionDevice> gpu);
+ 
+         struct {
+             Hyprutils::Signal::CSignalT<Hyprutils::Memory::CSharedPointer<IOutput>>     newOutput;
+@@ -169,6 +172,8 @@ namespace Aquamarine {
+       private:
+         CBackend();
+ 
++        void startNewGpu(Hyprutils::Memory::CSharedPointer<CDRMBackend> ref, const std::string& path);
++
+         bool                                                                   terminate = false;
+ 
+         std::vector<SBackendImplementationOptions>                             implementationOptions;
+diff --git a/include/aquamarine/backend/DRM.hpp b/include/aquamarine/backend/DRM.hpp
+index d446257..76fe540 100644
+--- a/include/aquamarine/backend/DRM.hpp
++++ b/include/aquamarine/backend/DRM.hpp
+@@ -503,6 +503,9 @@ namespace Aquamarine {
+         static std::vector<Hyprutils::Memory::CSharedPointer<CDRMBackend>> attempt(Hyprutils::Memory::CSharedPointer<CBackend> backend);
+         static Hyprutils::Memory::CSharedPointer<CDRMBackend>              fromGpu(std::string path, Hyprutils::Memory::CSharedPointer<CBackend> backend,
+                                                                                    Hyprutils::Memory::CSharedPointer<CDRMBackend> primary);
++        static Hyprutils::Memory::CSharedPointer<CDRMBackend>              fromGpu(Hyprutils::Memory::CSharedPointer<CSessionDevice> gpu,
++                                                                                   Hyprutils::Memory::CSharedPointer<CBackend>       backend,
++                                                                                   Hyprutils::Memory::CSharedPointer<CDRMBackend>    primary);
+ 
+         bool     registerGPU(Hyprutils::Memory::CSharedPointer<CSessionDevice> gpu_, Hyprutils::Memory::CSharedPointer<CDRMBackend> primary_ = {});
+         bool     checkFeatures();
+diff --git a/include/aquamarine/backend/Session.hpp b/include/aquamarine/backend/Session.hpp
+index 1b7d05e..01b2fbe 100644
+--- a/include/aquamarine/backend/Session.hpp
++++ b/include/aquamarine/backend/Session.hpp
+@@ -231,6 +231,8 @@ namespace Aquamarine {
+         // true when devices are handed over by a supervisor (AQ_SUPERVISOR_FD) instead of libseat
+         bool                                                            supervised() const;
+         Hyprutils::Memory::CSharedPointer<CSessionDevice>               supervisedDRMDevice() const;
++        // every card the supervisor handed over, the first one first
++        std::vector<Hyprutils::Memory::CSharedPointer<CSessionDevice>>  supervisedDRMDevices() const;
+ 
+         void                                                            dispatchUdevEvents();
+         void                                                            dispatchLibinputEvents();
+diff --git a/src/backend/Backend.cpp b/src/backend/Backend.cpp
+index e2466ae..9349b42 100644
+--- a/src/backend/Backend.cpp
++++ b/src/backend/Backend.cpp
+@@ -308,7 +308,17 @@ void Aquamarine::CBackend::onNewGpu(std::string path) {
+     const auto primary    = std::ranges::find_if(implementations, [](SP<IBackendImplementation> value) { return value->type() == Aquamarine::AQ_BACKEND_DRM; });
+     const auto primaryDrm = primary != implementations.end() ? ((Aquamarine::CDRMBackend*)(*primary).get())->self.lock() : nullptr;
+ 
+-    auto       ref = CDRMBackend::fromGpu(path, self.lock(), primaryDrm);
++    startNewGpu(CDRMBackend::fromGpu(path, self.lock(), primaryDrm), path);
++}
++
++void Aquamarine::CBackend::onNewGpu(SP<CSessionDevice> gpu) {
++    const auto primary    = std::ranges::find_if(implementations, [](SP<IBackendImplementation> value) { return value->type() == Aquamarine::AQ_BACKEND_DRM; });
++    const auto primaryDrm = primary != implementations.end() ? ((Aquamarine::CDRMBackend*)(*primary).get())->self.lock() : nullptr;
++
++    startNewGpu(CDRMBackend::fromGpu(gpu, self.lock(), primaryDrm), gpu->path);
++}
++
++void Aquamarine::CBackend::startNewGpu(SP<CDRMBackend> ref, const std::string& path) {
+     if (!ref) {
+         log(AQ_LOG_ERROR, std::format("DRM Backend failed for device {}", path));
+         return;
+diff --git a/src/backend/Session.cpp b/src/backend/Session.cpp
+index 907e092..178abba 100644
+--- a/src/backend/Session.cpp
++++ b/src/backend/Session.cpp
+@@ -452,6 +452,15 @@ SP<CSessionDevice> Aquamarine::CSession::supervisedDRMDevice() const {
+     return supervisor ? supervisor->drmDevice : nullptr;
+ }
+ 
++std::vector<SP<CSessionDevice>> Aquamarine::CSession::supervisedDRMDevices() const {
++    std::vector<SP<CSessionDevice>> out;
++    if (supervisor) {
++        for (auto const& s : supervisor->drmSlots)
++            out.emplace_back(s.device);
++    }
++    return out;
++}
++
+ void Aquamarine::CSession::dispatchUdevEvents() {
+     if (!udevHandle || !udevMonitor)
+         return;
+diff --git a/src/backend/Supervisor.cpp b/src/backend/Supervisor.cpp
+index 0a85bb9..58a4d7e 100644
+--- a/src/backend/Supervisor.cpp
++++ b/src/backend/Supervisor.cpp
+@@ -34,6 +34,12 @@ namespace {
+     constexpr int      STARTUP_TIMEOUT_MS = 5000;
+     constexpr unsigned INPUT_DEVICE_MAJOR = 13;
+ 
++    // HELLO's device field: what this compositor understands beyond the base protocol
++    constexpr uint32_t FEATURE_DRM_SLOTS = 1u << 0;
++    // DRM_DEVICE's device field: the card's slot, and at startup whether another card follows
++    constexpr uint32_t DRM_SLOT_MASK = 0xff;
++    constexpr uint32_t DRM_MORE      = 1u << 31;
++
+     enum eMessageType : uint16_t {
+         MSG_DRM_DEVICE   = 0x01,
+         MSG_DRM_REVOKED  = 0x02,
+@@ -95,30 +101,34 @@ SP<CSession> CSessionSupervisor::attemptSession(SP<CBackend> backend) {
+     supervisor->socket    = CFileDescriptor{fdNum};
+     session->supervisor   = supervisor;
+ 
+-    if (!supervisor->send(MSG_HELLO, 0, 0)) {
++    if (!supervisor->send(MSG_HELLO, 0, 0, FEATURE_DRM_SLOTS)) {
+         backend->log(AQ_LOG_ERROR, "supervisor: failed to send HELLO");
+         return nullptr;
+     }
+ 
+-    pollfd pfd = {.fd = fdNum, .events = POLLIN, .revents = 0};
+-    if (poll(&pfd, 1, STARTUP_TIMEOUT_MS) != 1) {
+-        backend->log(AQ_LOG_ERROR, "supervisor: no DRM device received in time");
+-        return nullptr;
+-    }
++    // the first card, and the others the supervisor has now (DRM_MORE): later ones are hotplugged
++    for (bool more = true; more;) {
++        pollfd pfd = {.fd = fdNum, .events = POLLIN, .revents = 0};
++        if (poll(&pfd, 1, STARTUP_TIMEOUT_MS) != 1) {
++            backend->log(AQ_LOG_ERROR, "supervisor: no DRM device received in time");
++            return nullptr;
++        }
+ 
+-    SMessage        msg;
+-    CFileDescriptor drmFD;
+-    if (supervisor->receive(msg, drmFD, true) != eRecv::OK || msg.type != MSG_DRM_DEVICE || !drmFD.isValid()) {
+-        supervisor->send(MSG_ACK, msg.seq, -EPROTO);
+-        backend->log(AQ_LOG_ERROR, "supervisor: expected DRM_DEVICE as the first message");
+-        return nullptr;
+-    }
++        SMessage        msg;
++        CFileDescriptor drmFD;
++        if (supervisor->receive(msg, drmFD, true) != eRecv::OK || msg.type != MSG_DRM_DEVICE || !drmFD.isValid()) {
++            supervisor->send(MSG_ACK, msg.seq, -EPROTO);
++            backend->log(AQ_LOG_ERROR, "supervisor: expected DRM_DEVICE as the first message");
++            return nullptr;
++        }
+ 
+-    const auto STATUS = supervisor->setDRMDevice(std::move(drmFD));
+-    supervisor->send(MSG_ACK, msg.seq, STATUS);
+-    if (STATUS) {
+-        backend->log(AQ_LOG_ERROR, std::format("supervisor: unusable DRM device: {}", strerror(-STATUS)));
+-        return nullptr;
++        more              = msg.device & DRM_MORE;
++        const auto STATUS = supervisor->setDRMDevice(msg.device & DRM_SLOT_MASK, std::move(drmFD));
++        supervisor->send(MSG_ACK, msg.seq, STATUS);
++        if (STATUS) {
++            backend->log(AQ_LOG_ERROR, std::format("supervisor: unusable DRM device: {}", strerror(-STATUS)));
++            return nullptr;
++        }
+     }
+ 
+     // udev: hotplug of the device we drive, and device lookups for libinput's path backend
+@@ -146,7 +156,7 @@ SP<CSession> CSessionSupervisor::attemptSession(SP<CBackend> backend) {
+ 
+     setupLibinputContext(session->libinputHandle);
+ 
+-    backend->log(AQ_LOG_DEBUG, std::format("supervisor: supervised session on {}", supervisor->drmDevice->path));
++    backend->log(AQ_LOG_DEBUG, std::format("supervisor: supervised session on {} ({} card(s))", supervisor->drmDevice->path, supervisor->drmSlots.size()));
+ 
+     return session;
+ }
+@@ -214,8 +224,8 @@ CSessionSupervisor::eRecv CSessionSupervisor::receive(SMessage& msg, CFileDescri
+     return eRecv::OK;
+ }
+ 
+-bool CSessionSupervisor::send(uint16_t type, uint32_t seq, int32_t status) {
+-    const SMessage MSG = {.magic = PROTOCOL_MAGIC, .version = PROTOCOL_VERSION, .type = type, .seq = seq, .device = 0, .status = status};
++bool CSessionSupervisor::send(uint16_t type, uint32_t seq, int32_t status, uint32_t device) {
++    const SMessage MSG = {.magic = PROTOCOL_MAGIC, .version = PROTOCOL_VERSION, .type = type, .seq = seq, .device = device, .status = status};
+     return ::send(socket.get(), &MSG, sizeof(MSG), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(MSG);
+ }
+ 
+@@ -250,11 +260,14 @@ void CSessionSupervisor::dispatch() {
+             return;
+         }
+ 
++        // the backend runs now: a further card is hotplugged into it
++        started = true;
++
+         int32_t status = -EPROTO;
+         if (RESULT == eRecv::OK) {
+             switch (msg.type) {
+-                case MSG_DRM_DEVICE: status = fd.isValid() ? setDRMDevice(std::move(fd)) : -EPROTO; break;
+-                case MSG_DRM_REVOKED: status = fd.isValid() ? -EPROTO : revokeDRMDevice(); break;
++                case MSG_DRM_DEVICE: status = fd.isValid() ? setDRMDevice(msg.device & DRM_SLOT_MASK, std::move(fd)) : -EPROTO; break;
++                case MSG_DRM_REVOKED: status = fd.isValid() ? -EPROTO : revokeDRMDevice(msg.device & DRM_SLOT_MASK); break;
+                 case MSG_INPUT_ADD: status = fd.isValid() ? addInput(msg.device, std::move(fd)) : -EPROTO; break;
+                 case MSG_INPUT_REMOVE: status = fd.isValid() ? -EPROTO : removeInput(msg.device); break;
+                 case MSG_RESUMED: status = fd.isValid() ? -EPROTO : resumed(); break;
+@@ -272,7 +285,15 @@ void CSessionSupervisor::dispatch() {
+     }
+ }
+ 
+-int32_t CSessionSupervisor::setDRMDevice(CFileDescriptor&& fd) {
++CSessionSupervisor::SDRMSlot* CSessionSupervisor::findSlot(uint32_t slot) {
++    auto it = std::ranges::find_if(drmSlots, [slot](const auto& s) { return s.slot == slot; });
++    return it == drmSlots.end() ? nullptr : &*it;
++}
++
++// A card for `slot`: the first card of the session, a further one (another graphics card: its
++// outputs are hotplugged, drawn by the first card's renderer and copied), or a replacement of a
++// slot's card (a lease granted again), which must be the same card.
++int32_t CSessionSupervisor::setDRMDevice(uint32_t slot, CFileDescriptor&& fd) {
+     struct stat st = {};
+     if (fstat(fd.get(), &st) || !S_ISCHR(st.st_mode) || drmGetNodeTypeFromFd(fd.get()) != DRM_NODE_PRIMARY)
+         return -EINVAL;
+@@ -282,46 +303,59 @@ int32_t CSessionSupervisor::setDRMDevice(CFileDescriptor&& fd) {
+     else
+         return -ENODEV;
+ 
+-    if (!drmDevice) {
+-        char*             name = drmGetDeviceNameFromFd2(fd.get());
+-        const std::string PATH = name ? name : "";
+-        free(name);
++    if (auto* s = findSlot(slot); s) {
++        if (st.st_rdev != s->device->dev)
++            return -EXDEV;
+ 
+-        drmDevice = makeShared<CSessionDevice>(session.lock(), fd.take(), PATH);
+-        if (!drmDevice->dev) {
+-            drmDevice.reset();
+-            return -ENODEV;
+-        }
++        if (!s->revoked)
++            revokeDRMDevice(slot);
+ 
+-        drmRevoked = false;
++        // keep the fd number: the compositor and its renderer remember it
++        if (dup3(fd.get(), s->device->fd, O_CLOEXEC) < 0)
++            return -errno;
++
++        s->revoked = false;
++        s->device->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REPLACED});
+         return 0;
+     }
+ 
+-    // a replacement (re-granted lease) must be the same device
+-    if (st.st_rdev != drmDevice->dev)
+-        return -EXDEV;
++    // one card, one slot
++    if (std::ranges::any_of(drmSlots, [&st](const auto& s) { return s.device->dev == st.st_rdev; }))
++        return -EEXIST;
+ 
+-    if (!drmRevoked)
+-        revokeDRMDevice();
++    char*             name = drmGetDeviceNameFromFd2(fd.get());
++    const std::string PATH = name ? name : "";
++    free(name);
+ 
+-    // keep the fd number: the compositor and its renderer remember it
+-    if (dup3(fd.get(), drmDevice->fd, O_CLOEXEC) < 0)
+-        return -errno;
++    auto device = makeShared<CSessionDevice>(session.lock(), fd.take(), PATH);
++    if (!device->dev)
++        return -ENODEV;
++
++    drmSlots.emplace_back(SDRMSlot{.slot = slot, .device = device, .revoked = false});
++    if (!drmDevice)
++        drmDevice = device;
++
++    if (started) {
++        const auto SESSION = session.lock();
++        if (!SESSION || !SESSION->backend)
++            return -ENODEV;
++        log(AQ_LOG_DEBUG, std::format("supervisor: another card, {}", PATH));
++        SESSION->backend->onNewGpu(device);
++    }
+ 
+-    drmRevoked = false;
+-    drmDevice->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REPLACED});
+     return 0;
+ }
+ 
+-int32_t CSessionSupervisor::revokeDRMDevice() {
+-    if (!drmDevice)
++int32_t CSessionSupervisor::revokeDRMDevice(uint32_t slot) {
++    auto* s = findSlot(slot);
++    if (!s)
+         return -ENODEV;
+ 
+-    if (drmRevoked)
++    if (s->revoked)
+         return 0;
+ 
+-    drmRevoked = true;
+-    drmDevice->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REVOKED});
++    s->revoked = true;
++    s->device->events.change.emit(CSessionDevice::SChangeEvent{.type = CSessionDevice::AQ_SESSION_EVENT_CHANGE_REVOKED});
+     return 0;
+ }
+ 
+@@ -365,15 +399,20 @@ int32_t CSessionSupervisor::resumed() {
+     if (!SESSION)
+         return -ENODEV;
+ 
+-    if (!drmDevice || drmRevoked)
+-        return 0;
+-
+     // a lessee may commit only while its lessor is the device's master: right after a resume
+     // the primary session may not be back on its VT yet, and every commit is refused (EACCES). A
+     // test commit of a CRTC's ACTIVE as it is says whether we may (libdrm does not send an empty
+-    // one); if not, the supervisor asks again a moment later.
+-    if (mayCommit(drmDevice->fd) == EACCES)
+-        return -EAGAIN;
++    // one); if not, the supervisor asks again a moment later. Every card held must be ready.
++    bool any = false;
++    for (auto const& s : drmSlots) {
++        if (s.revoked)
++            continue;
++        any = true;
++        if (mayCommit(s.device->fd) == EACCES)
++            return -EAGAIN;
++    }
++    if (!any)
++        return 0;
+ 
+     SESSION->active = false;
+     SESSION->events.changeActive.emit();
+diff --git a/src/backend/Supervisor.hpp b/src/backend/Supervisor.hpp
+index e388bea..8896109 100644
+--- a/src/backend/Supervisor.hpp
++++ b/src/backend/Supervisor.hpp
+@@ -31,8 +31,17 @@ namespace Aquamarine {
+         // libinput open_restricted
+         int                                                openInput(const char* path);
+ 
++        // the first card: it renders, and the session starts with it
+         Hyprutils::Memory::CSharedPointer<CSessionDevice>  drmDevice;
+ 
++        // every card, by the supervisor's slot number (protocol: DRM_DEVICE's device field)
++        struct SDRMSlot {
++            uint32_t                                          slot = 0;
++            Hyprutils::Memory::CSharedPointer<CSessionDevice> device;
++            bool                                              revoked = false;
++        };
++        std::vector<SDRMSlot>                             drmSlots;
++
+       private:
+         struct SMessage {
+             uint32_t magic   = 0;
+@@ -58,12 +67,13 @@ namespace Aquamarine {
+         };
+ 
+         eRecv                                     receive(SMessage& msg, Hyprutils::OS::CFileDescriptor& fd, bool block);
+-        bool                                      send(uint16_t type, uint32_t seq, int32_t status);
++        bool                                      send(uint16_t type, uint32_t seq, int32_t status, uint32_t device = 0);
+         void                                      lost(const std::string& why);
+         void                                      log(eBackendLogLevel level, const std::string& msg);
+ 
+-        int32_t                                   setDRMDevice(Hyprutils::OS::CFileDescriptor&& fd);
+-        int32_t                                   revokeDRMDevice();
++        int32_t                                   setDRMDevice(uint32_t slot, Hyprutils::OS::CFileDescriptor&& fd);
++        int32_t                                   revokeDRMDevice(uint32_t slot);
++        SDRMSlot*                                 findSlot(uint32_t slot);
+         int32_t                                   resumed();
+         int32_t                                   addInput(uint32_t id, Hyprutils::OS::CFileDescriptor&& fd);
+         int32_t                                   removeInput(uint32_t id);
+@@ -71,8 +81,8 @@ namespace Aquamarine {
+         Hyprutils::OS::CFileDescriptor            socket;
+         Hyprutils::Memory::CWeakPointer<CSession> session;
+         std::vector<SInput>                       inputs;
+-        bool                                      drmRevoked = false;
+-        bool                                      gone       = false;
++        bool                                      gone    = false;
++        bool                                      started = false; // the backend runs: a new card is hotplugged
+     };
+ 
+     // defined in Session.cpp, shared with the supervised libinput context
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index dbcfd89..3b04bd9 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -265,6 +265,10 @@ SP<CDRMBackend> Aquamarine::CDRMBackend::fromGpu(std::string path, SP<CBackend>
+         return nullptr;
+     }
+ 
++    return fromGpu(gpu, backend, primary);
++}
++
++SP<CDRMBackend> Aquamarine::CDRMBackend::fromGpu(SP<CSessionDevice> gpu, SP<CBackend> backend, SP<CDRMBackend> primary) {
+     auto drmBackend  = SP<CDRMBackend>(new CDRMBackend(backend));
+     drmBackend->self = drmBackend;
+ 
+@@ -326,8 +330,9 @@ std::vector<SP<CDRMBackend>> Aquamarine::CDRMBackend::attempt(SP<CBackend> backe
+         }
+     }
+ 
+-    // a supervised session drives exactly the device it was handed
+-    auto gpus = backend->session->supervised() ? std::vector<SP<CSessionDevice>>{backend->session->supervisedDRMDevice()} : scanGPUs(backend);
++    // a supervised session drives exactly the devices it was handed (the first renders); a card
++    // handed over later comes like a hotplugged one (CBackend::onNewGpu)
++    auto gpus = backend->session->supervised() ? backend->session->supervisedDRMDevices() : scanGPUs(backend);
+ 
+     if (gpus.empty()) {
+         backend->log(AQ_LOG_ERROR, "drm: Found no gpus to use, cannot continue");
+-- 
+2.56.1
+

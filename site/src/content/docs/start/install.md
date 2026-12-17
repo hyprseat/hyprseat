@@ -42,8 +42,6 @@ Removing it turns [the login screen](/hyprseat/guides/login-screen/) off first.
 - For the interface: Quickshell 0.2 or newer and the Material Symbols font
   (`ttf-material-symbols-variable` on Arch). For a seat's screen while it starts and ends: pango
   and cairo.
-- The screens of one seat come from one graphics card. On a laptop with two (Intel and NVIDIA),
-  `hyprseat outputs` shows which port is on which.
 
 ### Build and install
 

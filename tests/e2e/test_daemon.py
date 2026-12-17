@@ -451,10 +451,12 @@ class DaemonSeat(unittest.TestCase):
         self.shadow = {}  # test accounts whose password a test changed: their shadow field before
         self.run_dir = Path(tempfile.mkdtemp(prefix="hr", dir="/tmp"))
         self.card = drm.find_test_card()
+        self.card2 = drm.find_test_card("hyprseat-test2")  # a second graphics card, if it is up
         # VKMS has no render node, so Aquamarine reopens the primary node to allocate buffers. Real
         # GPUs have a world-accessible render node: this grant is the test bench's, VKMS only.
-        for u in self.users + [GREETER]:
-            subprocess.run(["setfacl", "-m", f"u:{u}:rw", self.card], check=True)
+        for card in filter(None, (self.card, self.card2)):
+            for u in self.users + [GREETER]:
+                subprocess.run(["setfacl", "-m", f"u:{u}:rw", card], check=True)
         self.plugged = []  # VKMS connectors this test plugged in
         self.master = drm.Master(self.card)
         self.procs = []
@@ -480,8 +482,9 @@ class DaemonSeat(unittest.TestCase):
         self.master.close()
         for connector in self.plugged:
             (connector / "status").write_text("2")
-        for u in self.users + [GREETER]:
-            subprocess.run(["setfacl", "-x", f"u:{u}", self.card], check=False)
+        for card in filter(None, (self.card, self.card2)):
+            for u in self.users + [GREETER]:
+                subprocess.run(["setfacl", "-x", f"u:{u}", card], check=False)
         for u, field in self.shadow.items():
             # back as it was (locked), through stdin: no password or hash in process arguments
             subprocess.run(["chpasswd", "-e"], input=f"{u}:{field}\n", text=True, check=False)
@@ -511,8 +514,9 @@ class DaemonSeat(unittest.TestCase):
                 self.plugged.append(connector)
         wait_for(lambda: len(self.master.pipes()) >= n, 10, f"{n} connected VKMS outputs")
 
-    def start_a(self, outputs=2, name="A", config="", user=None, leasable=True):
-        """A, as `user` (the admin), its outputs but Virtual-1 leasable from the start if `leasable`."""
+    def start_a(self, outputs=2, name="A", config="", user=None, leasable=True, master2=None):
+        """A, as `user` (the admin), its outputs but Virtual-1 leasable from the start if `leasable`;
+        on the second card too if given its master (`master2`), as a desktop on a hybrid laptop."""
         user = user or self.user
         self.plug(outputs)
         self.pipes = self.master.pipes()
@@ -523,8 +527,12 @@ class DaemonSeat(unittest.TestCase):
         self.procs.append(a)
         a.start()
         fd = os.dup(self.master.fd)
-        self.assertEqual(a.give_drm(fd), 0)
+        self.assertEqual(a.give_drm(fd, more=bool(master2)), 0)
         os.close(fd)
+        if master2:
+            fd = os.dup(master2.fd)
+            self.assertEqual(a.give_drm(fd, slot=1), 0)
+            os.close(fd)
         a.wait_ready()
         wait_for(lambda: a.monitors().get("Virtual-1"), 10, f"{name} to show Virtual-1")
         self.a = a
@@ -946,6 +954,46 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn("Virtual-3 already belongs to seat seat-hyprseat-e2e", r.stderr)
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
+
+    def test_a_seat_with_screens_on_two_graphics_cards(self):
+        if not self.card2:
+            self.skipTest("no second VKMS device (sudo tests/e2e/vkms.sh up)")
+        import drm
+
+        master2 = drm.Master(self.card2)
+        self.addCleanup(master2.close)
+        w1 = master2.pipes()[0].name  # the second card's first screen
+        self.start_a(config=f'hl.monitor({{ output = "{w1}", leasable = true }})\n', master2=master2)
+        b = self.start_seat(output=["Virtual-2", w1])
+        # a lease of each card, in B: the first card's draws, the second card comes like a hotplugged
+        # one. (Its screen does not show on VKMS: a second card shows what the first draws through a
+        # copy, which needs an EGL device of the card; the physical test sees it, see
+        # test_lease.TwoCards.assert_shows2.)
+        wait_for(lambda: len(self.master.lessees()) == 1 and len(master2.lessees()) == 1, 15, "a lease on each card")
+        wait_for(lambda: f"Starting backend for {self.card2}" in self.b_log(), 15, "B to take the second card")
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B to show Virtual-2")
+        self.assertRegex(self.cli("status").stdout, rf"e2e\s+running\s+Virtual-2,{w1}\s+user mslab14")
+        self.assertEqual(self.a.monitors().get(w1), False, "not on A's desktop")
+
+        # A takes the second card's screen back: only that card's lease ends
+        self.a.eval(f'hl.monitor({{ output = "{w1}", leasable = false }})')
+        wait_for(lambda: master2.lessees() == [], 10, "the second card's lease to end")
+        self.assertEqual(len(self.master.lessees()), 1)
+        self.assertEqual(self.b_outputs(), {"Virtual-2"})
+        # and lends it again: leased again, to the same B
+        self.a.eval(f'hl.monitor({{ output = "{w1}", leasable = true }})')
+        wait_for(lambda: len(master2.lessees()) == 1, 15, "the second card leased again")
+        self.assertEqual(self.b_proc(), b, "B must live through it all")
+        self.assertIn("e2e", self.cli("status").stdout)
+
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        wait_for(lambda: master2.lessees() == [], 10, "the second card's lease to end")
+        self.assert_nothing_left()
+
+    def b_log(self, user="mslab14"):
+        runtime = Path(f"/run/user/{pwd.getpwnam(user).pw_uid}")
+        logs = sorted(runtime.glob("hypr/*/hyprland.log"), key=lambda p: p.stat().st_mtime)
+        return logs[-1].read_text(errors="replace") if logs else ""
 
     def watcher(self, user=None):
         """`hyprseat watch` as `user`: returns a function that waits for an event."""
