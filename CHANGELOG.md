@@ -13,6 +13,9 @@
 - Super+L locks it (with hyprlock).
 
 **Small things that were missing**
+- **Show** on a free screen: the service lights it a moment with its name (drawn straight on it,
+  through a lease from the desktop, as nobody), so that you know which one is the projector
+  before giving it to a seat. A seat that takes it meanwhile ends the show.
 - A seat's keyboard layout: `hyprseat keyboard <seat> <layout> [<variant>]`, or **Keyboard…** under
   its devices, for a guest with another keyboard. It holds at its login screen and in Hyprseat's
   desktop, at once; a user's own Hyprland configuration keeps its own.

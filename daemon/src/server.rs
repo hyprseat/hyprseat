@@ -110,6 +110,9 @@ pub struct Daemon {
     /// The computer's own login screen, lending while nobody is signed in to the desktop
     /// (policy: lender). Seats use it when their owner's session does not provide.
     lenders: Providers,
+    /// Free screens being shown (`show` of a screen nobody drives): ended early when a seat
+    /// takes one of them.
+    free_shows: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     /// Signalled whenever a seat goes away.
     gone: Condvar,
     /// Set when the daemon is stopping: no new seats.
@@ -216,6 +219,7 @@ impl Daemon {
             seats: Mutex::new(BTreeMap::new()),
             providers: Providers::default(),
             lenders: Providers::default(),
+            free_shows: Mutex::new(BTreeMap::new()),
             gone: Condvar::new(),
             quitting: AtomicBool::new(false),
             assigning: Mutex::new(()),
@@ -834,6 +838,7 @@ impl Daemon {
     /// The daemon's end of a new lease agent for a seat of `owner`: from their session, or, while
     /// it does not provide, from the computer's login screen.
     fn lease(&self, owner: u32, outputs: &[String], seat: &str) -> io::Result<OwnedFd> {
+        self.end_free_shows(outputs);
         match self.providers.lease(owner, outputs, seat) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => match self.lenders.users().first() {
                 Some(l) => self.lenders.lease(*l, outputs, seat),
@@ -1485,7 +1490,7 @@ impl Daemon {
 
     /// `show` (see `Op::Show`).
     fn show(
-        &self,
+        self: &Arc<Self>,
         peer: unix::Peer,
         output: &str,
         seconds: Option<u32>,
@@ -1497,10 +1502,13 @@ impl Daemon {
         }
         let (seat, user, live) = {
             let seats = self.seats.lock().unwrap();
-            let e = seats
+            let Some(e) = seats
                 .values()
                 .find(|e| e.spec.outputs.iter().any(|o| o == output))
-                .ok_or_else(|| refused(format!("no seat has {output}")))?;
+            else {
+                drop(seats);
+                return self.show_free(peer, output, seconds);
+            };
             let live = match &e.state {
                 State::Running { live, .. } => live.clone(),
                 State::Starting => return Err(refused(format!("{output}'s seat is starting"))),
@@ -1543,6 +1551,109 @@ impl Daemon {
                 format!("{}: {e}", self.cfg.overlay.display()),
             )
         })
+    }
+
+    /// `show` of a screen no seat has and the desktop does not drive: leased from a desktop that
+    /// lends (the asker's, else another's or the login screen's) and drawn on straight, by
+    /// `hyprseat-overlay --drm-fd` as nobody, for `seconds`; then given back. For admins.
+    fn show_free(
+        self: &Arc<Self>,
+        peer: unix::Peer,
+        output: &str,
+        seconds: u32,
+    ) -> Result<(), (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        if peer.uid != 0 {
+            self.is_admin(peer)
+                .map_err(|_| refused(format!("no seat has {output}")))?;
+        }
+        let o = self
+            .outputs()
+            .into_iter()
+            .find(|o| o.name == output)
+            .ok_or_else(|| refused(format!("no screen {output}")))?;
+        let model = format!("{} {}", o.maker, o.model).trim().to_string();
+        if !o.connected {
+            return Err(refused(format!("nothing is plugged into {output}")));
+        }
+        if o.enabled {
+            return Err(refused(format!(
+                "{output} is on the desktop: it shows there by itself"
+            )));
+        }
+        let nobody =
+            User::by_name("nobody").ok_or_else(|| (ErrorKind::Failed, "no user nobody".into()))?;
+        let owner = if self.providers.has(peer.uid) {
+            peer.uid
+        } else {
+            self.providers.users().first().copied().unwrap_or(peer.uid)
+        };
+        // (a show of it already ends here, as for a seat)
+        let agent = match self.lease(owner, &[output.to_string()], "show") {
+            Ok(a) => crate::channels::Agent::new(a),
+            Err(e) => return Err((ErrorKind::Failed, format!("{output} cannot be shown: {e}"))),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        self.free_shows
+            .lock()
+            .unwrap()
+            .insert(output.to_string(), stop.clone());
+        let d = self.clone();
+        let output = output.to_string();
+        let overlay = self.cfg.overlay.clone();
+        // the lease's answer within a moment, so that the asker learns when it fails
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let r = show::free_card(
+                &overlay,
+                &agent,
+                &nobody,
+                &show::Free {
+                    output: output.clone(),
+                    model,
+                    seconds,
+                },
+                &stop,
+                |r| {
+                    let _ = tx.send(r);
+                },
+            );
+            if let Err(e) = r {
+                eprintln!("hyprseatd: show {output}: {e}");
+            }
+            let mut shows = d.free_shows.lock().unwrap();
+            if shows.get(&output).is_some_and(|s| Arc::ptr_eq(s, &stop)) {
+                shows.remove(&output);
+            }
+        });
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err((ErrorKind::Failed, e)),
+            Err(_) => Err((ErrorKind::Failed, "no lease within 10 s".into())),
+        }
+    }
+
+    /// Ends the shows of free `outputs` and waits (a moment at most) until they are given back:
+    /// a seat is about to lease them.
+    fn end_free_shows(&self, outputs: &[String]) {
+        let mut waiting: Vec<Arc<AtomicBool>> = Vec::new();
+        for (o, stop) in self.free_shows.lock().unwrap().iter() {
+            if outputs.contains(o) {
+                stop.store(true, Ordering::SeqCst);
+                waiting.push(stop.clone());
+            }
+        }
+        for _ in 0..60 {
+            let shows = self.free_shows.lock().unwrap();
+            if !waiting
+                .iter()
+                .any(|w| shows.values().any(|s| Arc::ptr_eq(s, w)))
+            {
+                return;
+            }
+            drop(shows);
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// What `seat`'s screens show of it (its number and colour; `footer`, its screen's name):

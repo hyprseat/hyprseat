@@ -60,6 +60,11 @@ Page {
                 for (const s of Model.seats)
                     if (s.outputs.length)
                         Service.act("show", { output: s.outputs[0] });
+                // and the free ones, lit a moment with their names
+                if (page.admin)
+                    for (const o of Service.outputs)
+                        if (o.connected && !o.enabled && !o.seat)
+                            Service.act("show", { output: o.name });
             }
         }
     ]
@@ -350,8 +355,9 @@ Page {
                 size: "sm"
                 icon: "visibility"
                 text: T.tr("Show")
-                visible: !!detail.s || (!!detail.o && detail.o.enabled)
-                onClicked: detail.s ? Service.act("show", { output: detail.o.name }) : Overlay.flash()
+                // a free one too: the service lights it a moment with its name (admins)
+                visible: !!detail.s || (!!detail.o && (detail.o.enabled || page.admin))
+                onClicked: detail.o.enabled && !detail.s ? Overlay.flash() : Service.act("show", { output: detail.o.name })
             }
         }
     }

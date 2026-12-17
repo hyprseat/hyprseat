@@ -1357,6 +1357,34 @@ class DaemonSeat(unittest.TestCase):
         r = self.cli("show", "Virtual-9")
         self.assertIn("no output Virtual-9", r.stderr)
 
+    def test_show_lights_a_free_screen_for_a_moment(self):
+        self.start_a()
+        enabled = lambda: self.outputs()["Virtual-2"][0]
+        a_outputs = lambda: sorted(m["name"] for m in (self.a.hyprctl("monitors") or []))
+        # the show's, as nobody (a seat's own splash is its user's)
+        pids = lambda: subprocess.run(["pgrep", "-u", "nobody", "-x", "hyprseat-overla"], capture_output=True,
+                                      text=True).stdout.split()
+        self.assertEqual(enabled(), "off")
+        a_before = a_outputs()
+        # not for someone who is no admin
+        r = self.cli("show", "Virtual-2", user=ids("mslab14"))
+        self.assertNotEqual(r.returncode, 0)
+        r = self.cli("show", "Virtual-2", "--seconds", "2")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(10)}")
+        wait_for(lambda: enabled() == "on", 5, "the free screen lit")
+        self.assertEqual(a_outputs(), a_before, "A's screens changed")
+        overlay = pids()
+        self.assertTrue(overlay, "no overlay drawing")
+        wait_for(lambda: enabled() == "off", 10, "the free screen given back")
+        self.assertEqual(a_outputs(), a_before)
+        # a seat that takes it while it shows ends the show
+        r = self.cli("show", "Virtual-2", "--seconds", "20")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: enabled() == "on", 5, "the free screen lit")
+        self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B on the screen that was shown")
+        self.assertFalse(pids(), "the show outlived the seat's start")
+
     def test_the_app_shows_what_runs(self):
         """The interface's bridge (`hyprseat-app --bridge`, what quickshell/hyprseat talks to) against
         the real daemon: every kind the interface reads is answered, and the seats name the one

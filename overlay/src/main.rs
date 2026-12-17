@@ -16,6 +16,12 @@
 //! compositor's IPC), `stop` when the compositor ends; either at `seconds` at the latest (20 by
 //! default).
 //!
+//! `hyprseat-overlay --drm-fd <fd> --title <name> [--detail <output>] [--seconds <n>]`
+//!
+//! The same card (its name; the output's, and that it is free) on a screen nobody drives, drawn straight on it through a DRM lease of it (the
+//! descriptor `fd`, which `hyprseatd` hands it): a free screen shown so that it can be found. Off
+//! again when it ends.
+//!
 //! A layer-shell client of the session it runs in: `hyprseatd` runs it in a seat's session, as the
 //! seat's user; the app runs it itself for the screens of its own desktop. Its words come from the
 //! app's catalogs, in the language its person chose in Hyprseat, else the system's.
@@ -46,6 +52,7 @@ use wayland_client::{
     Connection, QueueHandle,
 };
 
+mod drm;
 mod words;
 use words::tr;
 
@@ -67,6 +74,7 @@ struct Args {
     splash: Option<Phase>,
     user: Option<String>,
     footer: Option<String>,
+    drm_fd: Option<i32>,
 }
 
 type Rgb = (f64, f64, f64);
@@ -95,6 +103,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         splash: None,
         user: None,
         footer: None,
+        drm_fd: None,
     };
     let mut seconds = None;
     while let Some(arg) = args.next() {
@@ -124,6 +133,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--detail" => a.detail = Some(value()?),
             "--user" => a.user = Some(value()?).filter(|u| !u.trim().is_empty()),
             "--footer" => a.footer = Some(value()?),
+            "--drm-fd" => {
+                a.drm_fd = Some(
+                    value()?
+                        .parse()
+                        .ok()
+                        .filter(|f| *f > 2)
+                        .ok_or("--drm-fd: a descriptor above 2")?,
+                )
+            }
             "--splash" => {
                 a.splash = Some(match value()?.as_str() {
                     "start" => Phase::Start,
@@ -137,6 +155,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     }
     if a.title.trim().is_empty() {
         return Err("--title is missing".into());
+    }
+    if a.drm_fd.is_some() && a.splash.is_some() {
+        return Err("--drm-fd shows the card, not a splash".into());
     }
     a.seconds = seconds.unwrap_or(if a.splash.is_some() { 20 } else { 5 });
     Ok(a)
@@ -227,7 +248,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(args) {
+    let r = match args.drm_fd {
+        Some(fd) => run_drm(&args, fd),
+        None => run(args),
+    };
+    match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("hyprseat-overlay: {e}");
@@ -349,6 +374,64 @@ fn run(args: Args) -> Result<(), String> {
         queue.blocking_dispatch(&mut o).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The card on a free screen, through a DRM lease of it, for `seconds`.
+fn run_drm(args: &Args, fd: i32) -> Result<(), String> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: the descriptor hyprseatd handed us; ours from here on.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let screen =
+        drm::screen(std::os::fd::AsFd::as_fd(&fd)).map_err(|e| format!("the lease: {e}"))?;
+    let l = free_look(args);
+    let seconds = args.seconds;
+    drm::show(
+        std::os::fd::AsFd::as_fd(&fd),
+        &screen,
+        |pixels, w, h, stride| {
+            let img = paint_screen(&l, w, h)?;
+            let (src, row) = (pixels_rgb(img, w, h)?, w as usize * 4);
+            for (y, line) in src.chunks(row).enumerate() {
+                let at = y * stride as usize;
+                pixels[at..at + row].copy_from_slice(line);
+            }
+            Ok(())
+        },
+        || std::thread::sleep(Duration::from_secs(seconds)),
+    )
+}
+
+/// A free screen's card: its name, and what it is (its output, free).
+fn free_look(args: &Args) -> Look {
+    let mut l = look(args, "");
+    l.detail = match &args.detail {
+        Some(d) => format!("{d} • {}", tr("free")),
+        None => tr("A free screen"),
+    };
+    l
+}
+
+/// A whole screen of `w`×`h` pixels: the background, the card in its middle.
+fn paint_screen(l: &Look, w: i32, h: i32) -> Result<cairo::ImageSurface, String> {
+    let img = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).map_err(err)?;
+    let cr = cairo::Context::new(&img).map_err(err)?;
+    rgb(&cr, BG, 1.0);
+    cr.paint().map_err(err)?;
+    // as big as on a desktop at the scale such a screen usually has
+    let scale = if w >= 3200 { 2 } else { 1 };
+    let (cw, ch) = card_size((w / scale) as u32, (h / scale) as u32);
+    let (cw, ch) = (cw as i32 * scale, ch as i32 * scale);
+    let card = paint_card(l, cw, ch, 0.0)?;
+    cr.set_source_surface(&card, ((w - cw) / 2) as f64, ((h - ch) / 2) as f64)
+        .map_err(err)?;
+    cr.paint().map_err(err)?;
+    drop(cr);
+    Ok(img)
+}
+
+/// The image's pixels as XRGB8888 rows of `w` (a dumb buffer's format).
+fn pixels_rgb(img: cairo::ImageSurface, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    pixels(img, w, h)
 }
 
 /// The card's size on an output of `w`×`h` logical pixels.
@@ -982,5 +1065,21 @@ mod tests {
         let px = pixels(with_dots(&base, &l, 1).unwrap(), 640, 360).unwrap();
         // opaque all over
         assert!(px.chunks(4).all(|p| p[3] == 255));
+
+        // a free screen: the background, the card in the middle
+        let l = free_look(&args(&["--title", "Samsung TV", "--detail", "HDMI-A-1"]).unwrap());
+        assert!(l.detail.starts_with("HDMI-A-1 • "), "{}", l.detail);
+        let img = paint_screen(&l, 1920, 1080).unwrap();
+        let px = pixels_rgb(img, 1920, 1080).unwrap();
+        // to look at it: a PPM
+        if let Ok(to) = std::env::var("HYPRSEAT_OVERLAY_PPM") {
+            let mut ppm = b"P6 1920 1080 255\n".to_vec();
+            ppm.extend(px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+            std::fs::write(to, ppm).unwrap();
+        }
+        assert_eq!(px.len(), 1920 * 1080 * 4);
+        let at = |x: usize, y: usize| &px[(y * 1920 + x) * 4..][..3];
+        assert_eq!(at(5, 5), at(1900, 1060), "the background");
+        assert_ne!(at(740, 420), at(5, 5), "no card in the middle");
     }
 }

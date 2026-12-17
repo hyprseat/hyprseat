@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::channels::{Agent, AgentEvent};
 
 /// The Wayland session of a seat's compositor.
 #[derive(Debug, PartialEq, Eq)]
@@ -204,6 +207,135 @@ pub fn card(
     }
     args.extend(["--seconds".into(), seconds.to_string()]);
     spawn(overlay, s, &args, outputs, seconds, true)
+}
+
+/// A free screen to show: its output, its maker and model (may be empty), for how long.
+pub struct Free {
+    pub output: String,
+    pub model: String,
+    pub seconds: u32,
+}
+
+/// A free screen's card (`show` of a screen nobody drives): `agent` leases it, `hyprseat-overlay
+/// --drm-fd` draws on it as `user` for `seconds` (or until `stop`), then the lease is given back.
+/// `started` learns whether the lease came and the overlay runs.
+pub fn free_card(
+    overlay: &Path,
+    agent: &Agent,
+    user: &crate::seat::User,
+    screen: &Free,
+    stop: &AtomicBool,
+    started: impl FnOnce(Result<(), String>),
+) -> Result<(), String> {
+    let Free {
+        output,
+        model,
+        seconds,
+    } = screen;
+    let (output, model, seconds) = (output.as_str(), model.as_str(), *seconds);
+    let mut started = Some(started);
+    let mut tell = |r: Result<(), String>| {
+        if let Some(s) = started.take() {
+            s(r)
+        }
+    };
+    if let Err(e) = agent.request() {
+        let e = format!("the display provider: {e}");
+        tell(Err(e.clone()));
+        return Err(e);
+    }
+    let lease = loop {
+        match agent.next(Some(Duration::from_secs(8))) {
+            Ok(Some(AgentEvent::Granted(_, fd))) => break fd,
+            Ok(Some(AgentEvent::Finished(_))) => continue,
+            Ok(Some(AgentEvent::Denied(_))) => {
+                let e = format!("the desktop refused to lend {output}");
+                tell(Err(e.clone()));
+                return Err(e);
+            }
+            Ok(None) => {
+                let e = format!("no lease of {output} within 8 s");
+                tell(Err(e.clone()));
+                return Err(e);
+            }
+            Err(e) => {
+                let e = format!("the display provider: {e}");
+                tell(Err(e.clone()));
+                return Err(e);
+            }
+        }
+    };
+    let raw = lease.as_raw_fd();
+    let mut c = Command::new(overlay);
+    c.args(["--drm-fd", "3", "--seconds", &seconds.to_string()]);
+    if model.is_empty() {
+        c.args(["--title", output]);
+    } else {
+        c.args(["--title", model, "--detail", output]);
+    }
+    c.env_clear()
+        .env("PATH", "/usr/bin")
+        .uid(user.uid)
+        .gid(user.gid)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    // SAFETY: only dup2 between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            // dup2 onto itself would keep close-on-exec
+            let r = if raw == 3 {
+                libc::fcntl(3, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(raw, 3)
+            };
+            if r < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let r = match c.spawn() {
+        Ok(mut child) => {
+            drop(lease);
+            tell(Ok(()));
+            let limit = Instant::now() + Duration::from_secs(seconds as u64 + 10);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(st)) if !st.success() => {
+                        let mut e = String::new();
+                        if let Some(mut err) = child.stderr.take() {
+                            let _ = err.read_to_string(&mut e);
+                        }
+                        break Err(format!("{st}: {}", e.trim()));
+                    }
+                    Ok(Some(_)) => break Ok(()),
+                    Err(e) => break Err(e.to_string()),
+                    Ok(None) if stop.load(Ordering::SeqCst) || Instant::now() > limit => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Ok(());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        }
+        Err(e) => {
+            let e = format!("{}: {e}", overlay.display());
+            tell(Err(e.clone()));
+            Err(e)
+        }
+    };
+    // given back: the screen off and free, as it was
+    let _ = agent.release();
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(ev)) = agent.next(Some(until.saturating_duration_since(Instant::now()))) {
+        if matches!(ev, AgentEvent::Finished(_)) {
+            break;
+        }
+    }
+    r
 }
 
 /// The seat's screen while its compositor comes and goes (`phase`: start, login or stop), for

@@ -1225,12 +1225,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .iter()
                 .find(|o| o.name == output)
                 .ok_or(format!("no output {output} (see hyprseat outputs)"))?;
-            if o.seat.is_some() {
-                call(&socket, Op::Show { output, seconds })?;
-            } else if o.enabled {
+            if o.enabled && o.seat.is_none() {
                 show_here(&output, seconds.unwrap_or(5))?;
+            } else if o.seat.is_some() || o.connected {
+                // a seat's, or a free screen the service lights for a moment
+                call(&socket, Op::Show { output, seconds })?;
             } else {
-                return Err(format!("{output} shows nothing now"));
+                return Err(format!("nothing is plugged into {output}"));
             }
         }
         "lend" => {

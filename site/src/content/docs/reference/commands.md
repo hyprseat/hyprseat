@@ -25,7 +25,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `outputs` | the graphics cards' connectors: whether a monitor is plugged in, which, and the seat it belongs to |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | waits for a key, a button or a movement on a device a seat could take and nobody holds, and names it. What you press is not read. `--held` also listens to the devices of seats and shares, and says whose it is. |
 | `notices` | what you were told in the last ten minutes |
-| `show <output> [--seconds <n>]` | the name of the seat holding that screen, on it, for a few seconds (5 by default) |
+| `show <output> [--seconds <n>]` | the name of the seat holding that screen, on it, for a few seconds (5 by default); a free screen is lit for that long with its own name (admins) |
 | `watch` | a line each time something the other commands report changes, until interrupted |
 
 ## Screens

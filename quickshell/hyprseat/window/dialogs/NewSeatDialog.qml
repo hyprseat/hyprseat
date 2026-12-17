@@ -449,6 +449,9 @@ Rectangle {
                                 for (const s of Model.seats)
                                     if (s.seat && s.outputs.length)
                                         Service.act("show", { output: s.outputs[0] });
+                                for (const o of root.screens)
+                                    if (!o.enabled && !o.seat)
+                                        Service.act("show", { output: o.name });
                             }
                         }
                     }

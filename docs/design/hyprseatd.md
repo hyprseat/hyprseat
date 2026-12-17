@@ -148,7 +148,7 @@ credentials, the policy.
 | `policy` | anyone | the policy the daemon applies |
 | `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
 | `outputs` | anyone | connectors: monitor plugged, driven, its maker, model and size (`size_mm`), the seat holding it (`m5.md`) |
-| `show` | an admin, root, the seat's user | `{output, seconds?}`: the seat's name on that screen for a few seconds |
+| `show` | an admin, root, the seat's user | `{output, seconds?}`: the seat's name on that screen for a few seconds; a free screen (admins) lit with its own name, through a lease (m5.md) |
 | `watch` | anyone | the connection becomes an event stream: `{"event": kind}` when an op's answer changes |
 | `media`, `share`, `audio` | see `m4.md` | |
 | `eject` | whoever has a door; admins for others | `{device, force?, user?, wait?}` (the CLI also takes a path in the stick): refused while something is open there, naming the programs and the files (`open`), unless `force`; with `wait`, the door's user gets a notice and it is ejected once they close them |

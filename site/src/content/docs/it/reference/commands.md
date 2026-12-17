@@ -26,7 +26,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `outputs` | i connettori delle schede video: se c'è un monitor, quale, e la postazione a cui appartiene |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | aspetta un tasto, un clic o un movimento su un dispositivo che una postazione potrebbe prendere e che nessuno tiene, e lo nomina. Non legge cosa premi. `--held` ascolta anche i dispositivi di postazioni e condivisioni, e dice di chi sono. |
 | `notices` | cosa ti è stato detto negli ultimi dieci minuti |
-| `show <output> [--seconds <n>]` | il nome della postazione che tiene quello schermo, su di esso, per qualche secondo (5 di default) |
+| `show <output> [--seconds <n>]` | il nome della postazione che tiene quello schermo, su di esso, per qualche secondo (5 di default); uno schermo libero si accende per quel tempo con il suo nome (admin) |
 | `watch` | una riga ogni volta che cambia qualcosa che gli altri comandi riportano, finché non lo interrompi |
 
 ## Schermi

@@ -27,7 +27,9 @@ parte e si chiude, e alla schermata d'accesso. Gli admin possono spegnerlo: **Im
 nome nei passaggi**, o `hyprseat settings transition off`.
 
 `hyprseat show <output>` mette per qualche secondo su uno schermo il nome della postazione che lo
-tiene: quale schermo è quale.
+tiene: quale schermo è quale. Uno schermo libero, che nessuno usa ancora, lo accende un momento con
+il suo nome (admin): qual è il proiettore prima di darlo a una postazione. **Mostra** in Schermi, e
+**Mostra su tutti**, fanno lo stesso.
 
 ## Fermare
 

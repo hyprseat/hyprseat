@@ -26,7 +26,9 @@ ends, and at its login screen. Admins can turn this off: **Settings → A screen
 the passages**, or `hyprseat settings transition off`.
 
 `hyprseat show <output>` puts the name of the seat holding a screen on it for a few seconds: which
-screen is which.
+screen is which. On a free screen, one nobody uses yet, it lights it for a moment with its name
+(admins): which one is the projector before you give it to a seat. **Show** in Screens, and
+**Show on all**, do the same.
 
 ## Stop
 
