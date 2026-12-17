@@ -110,6 +110,8 @@ pub fn compositor_config(command: &[String]) -> Option<String> {
 hl.config({{
     general = {{ gaps_in = 0, gaps_out = 0, border_size = 0 }},
     decoration = {{ rounding = 0 }},
+    -- the login screen goes without shrinking away when someone signs in
+    animations = {{ enabled = false }},
     misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0,
               disable_watchdog_warning = true }},
     ecosystem = {{ no_update_news = true, no_donation_nag = true }},
