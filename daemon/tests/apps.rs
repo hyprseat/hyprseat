@@ -91,3 +91,25 @@ fn a_user_with_a_configuration_keeps_it() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_keyboard_layout_is_one_xkb_knows() {
+    use hyprseatd::apps::xkb_knows;
+    let list = "! model\n  pc105           Generic 105-key PC\n\n! layout\n  us              English (US)\n  it              Italian\n\n! variant\n  intl            us: English (US, intl., with dead keys)\n  mac             it: Italian (Macintosh)\n\n! option\n  grp             Switching to another layout\n";
+    assert!(xkb_knows(list, "it", ""));
+    assert!(xkb_knows(list, "us", "intl"));
+    assert!(xkb_knows(list, "it", "mac"));
+    assert!(
+        !xkb_knows(list, "it", "intl"),
+        "a variant of another layout"
+    );
+    assert!(!xkb_knows(list, "pc105", ""), "a model is not a layout");
+    assert!(!xkb_knows(list, "grp", ""));
+    assert!(!xkb_knows(list, "xx", ""));
+    assert!(!xkb_knows(list, "", ""));
+    // the system's, where there is one
+    if let Ok(real) = std::fs::read_to_string(hyprseatd::apps::XKB_LIST) {
+        assert!(xkb_knows(&real, "de", "nodeadkeys"));
+        assert!(!xkb_knows(&real, "it\", kb_options = \"x", ""));
+    }
+}

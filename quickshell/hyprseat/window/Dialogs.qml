@@ -65,6 +65,7 @@ Item {
                 confirm: "dialogs/ConfirmDialog.qml",
                 pick: "dialogs/PickDialog.qml",
                 keys: "dialogs/KeysDialog.qml",
+                keyboard: "dialogs/KeyboardDialog.qml",
                 "new-seat": "dialogs/NewSeatDialog.qml"
             }[Nav.dialog];
             return d || "";

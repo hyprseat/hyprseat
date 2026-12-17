@@ -304,6 +304,15 @@ def answer(req):
     ok = {"ok": True}
     if op == "layout":
         return layout(req)
+    if op == "keyboard":
+        kept = S.setdefault("keyboards", {})
+        seat = req.get("seat", "")
+        if req.get("forget"):
+            kept.pop(seat, None)
+        elif req.get("layout"):
+            kept[seat] = {"layout": req["layout"], "variant": req.get("variant", "")}
+        return {**ok, "keyboard": {"seat": seat, "kept": kept.get(seat), "computer": {"layout": "it", "variant": ""},
+                                   "now": "login-screen"}}
     if op == "hello":
         return {**ok, "version": 1, "daemon": "0.2.0", "provider": True, "login_screen": S["login_screen"]}
     if op == "status":
@@ -356,13 +365,13 @@ def answer(req):
     if op == "setups":
         return {**ok, "setups": S["setups"], "current": current()}
     if op == "settings":
-        for k in ("transition", "notices", "countdown", "hue"):
+        for k in ("transition", "notices", "countdown", "hue", "terminal"):
             if k in req:
                 if not is_admin():
                     return refuse("only admins change what holds for everyone")
                 S["settings"][k] = req[k]
                 changed("settings")
-        return {**ok, "settings": S["settings"]}
+        return {**ok, "settings": S["settings"], "terminals": ["foot", "kitty"]}
     if op == "notices":
         return {**ok, "notices": [n for n in S["notices"] if n.get("user") == ME]}
     if op == "show":

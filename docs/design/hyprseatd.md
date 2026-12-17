@@ -221,6 +221,12 @@ without it there is no launcher, and Hyprland keeps its own behaviour. The setti
 program's name (letters, digits, `.`, `_`, `+`, `-`), installed when set; the user's session runs
 it as them. The login screen's compositor gets the same keyboard.
 
+A seat may keep a keyboard of its own (`keyboard`, kept in memory.json, an XKB layout and
+variant checked against `base.lst`). It goes where Hyprseat wrote the configuration (`Live::ours`:
+the login screen, Hyprseat's desktop), by `hyprctl eval` of `input` settings, from the same
+follower that puts the layout: as the compositor starts, after a reload, and at once when it
+changes. A user's own configuration is never overridden.
+
 ## Devices that come back
 A seat's udev rules match the port and the kind of device, so a device of the seat unplugged and
 plugged again on the same port (or re-enumerated by a resume) is isolated for the seat again. Each

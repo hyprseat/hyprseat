@@ -36,6 +36,7 @@ _hyprseat() {
         'settings:what holds for the whole computer'
         "colour:a seat's colour"
         "layout:where a seat's screens go"
+        "keyboard:a seat's keyboard layout"
         'watch:a line each time something changes'
         "provide:lend this session's screens"
         'policy:who may do what'
@@ -94,6 +95,10 @@ _hyprseat() {
                 terminal) compadd auto foot kitty alacritty ghostty wezterm konsole gnome-terminal kgx xfce4-terminal xterm ;;
                 *) compadd transition notices countdown terminal ;;
             esac ;;
+        keyboard)
+            if (( CURRENT == 3 )); then _hyprseat_seats
+            elif (( CURRENT == 4 )); then compadd -- --forget ${(f)"$(awk '/^! layout/{f=1;next}/^!/{f=0}f&&NF{print $1}' /usr/share/X11/xkb/rules/base.lst 2>/dev/null)"}
+            elif (( CURRENT == 5 )); then compadd ${(f)"$(awk -v l="$words[4]:" '/^! variant/{f=1;next}/^!/{f=0}f&&$2==l{print $1}' /usr/share/X11/xkb/rules/base.lst 2>/dev/null)"}; fi ;;
         colour)
             if (( CURRENT == 3 )); then _hyprseat_seats
             elif (( CURRENT == 4 )); then compadd {1..16}; fi ;;

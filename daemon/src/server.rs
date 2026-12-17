@@ -750,6 +750,11 @@ impl Daemon {
                                 | Op::Show { .. }
                                 | Op::Audio { output: None, .. }
                                 | Op::Layout { output: None, .. }
+                                | Op::Keyboard {
+                                    layout: None,
+                                    forget: false,
+                                    ..
+                                }
                         );
                         self.handle(peer, r.op, d.fds)
                     }
@@ -957,6 +962,12 @@ impl Daemon {
                 place,
                 forget,
             } => self.layout(peer, &seat, output.as_deref(), place, forget),
+            Op::Keyboard {
+                seat,
+                layout,
+                variant,
+                forget,
+            } => self.keyboard(peer, &seat, layout, variant, forget),
             Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
                 Ok(()) => Response::ok(),
                 Err((kind, m)) => Response::err(kind, m),
@@ -1758,6 +1769,7 @@ impl Daemon {
                 if let Ok(lines) = desk.events() {
                     if let Some(d) = d.upgrade() {
                         d.put_layout(&seat, false);
+                        d.put_keyboard(&seat);
                     }
                     for line in lines {
                         let Ok(line) = line else { break };
@@ -1766,6 +1778,10 @@ impl Daemon {
                         }
                         let Some(d) = d.upgrade() else { return };
                         d.put_layout(&seat, false);
+                        // a reload drops it
+                        if line.starts_with("configreloaded") {
+                            d.put_keyboard(&seat);
+                        }
                     }
                 }
                 // ended, or not answering yet: the next round looks again
@@ -1776,6 +1792,145 @@ impl Daemon {
                     }
                 }
             });
+        }
+    }
+
+    /// `keyboard` (see `Op::Keyboard`).
+    fn keyboard(
+        &self,
+        peer: unix::Peer,
+        seat: &str,
+        layout: Option<String>,
+        variant: Option<String>,
+        forget: bool,
+    ) -> Response {
+        let refused = |m: String| Response::err(ErrorKind::Refused, m);
+        if seat::seat_id(seat).is_none() {
+            return refused(format!("bad seat name {seat:?}"));
+        }
+        if layout.is_some() || forget {
+            if let Err(m) = self.may_arrange(peer, seat) {
+                return refused(m);
+            }
+        }
+        match (layout, forget) {
+            (Some(layout), false) => {
+                let variant = variant.unwrap_or_default();
+                let list = std::fs::read_to_string(crate::apps::XKB_LIST).unwrap_or_default();
+                if !crate::apps::xkb_knows(&list, &layout, &variant) {
+                    return refused(match variant.as_str() {
+                        "" => format!(
+                            "no keyboard layout {layout:?} (see {})",
+                            crate::apps::XKB_LIST
+                        ),
+                        v => format!("no variant {v:?} of the keyboard layout {layout:?}"),
+                    });
+                }
+                let k = api::SeatKeyboard { layout, variant };
+                self.remember(|m| {
+                    let same = m.keyboards.get(seat) == Some(&k);
+                    m.keyboards.insert(seat.to_string(), k.clone());
+                    ((), !same)
+                });
+                log(format!(
+                    "{seat}: keyboard {} {}, by uid {}",
+                    k.layout, k.variant, peer.uid
+                ));
+                self.put_keyboard(seat);
+            }
+            (None, true) => {
+                self.remember(|m| ((), m.keyboards.remove(seat).is_some()));
+                log(format!(
+                    "{seat}: keyboard back to the computer's, by uid {}",
+                    peer.uid
+                ));
+                self.put_keyboard(seat);
+            }
+            (None, false) => {}
+            (Some(_), true) => return refused("a layout, or forget".into()),
+        }
+        let computer = crate::apps::Keyboard::system();
+        let now = {
+            let seats = self.seats.lock().unwrap();
+            match seats
+                .values()
+                .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)
+                .map(|e| &e.state)
+            {
+                Some(State::Running { live, .. }) if live.ours.load(Ordering::SeqCst) => {
+                    if live.greeter.load(Ordering::SeqCst) {
+                        "login-screen"
+                    } else {
+                        "hyprseats-desktop"
+                    }
+                }
+                Some(State::Running { .. }) => "theirs",
+                _ => "",
+            }
+        };
+        Response {
+            keyboard: Some(api::KeyboardState {
+                seat: seat.to_string(),
+                kept: self.memory.lock().unwrap().keyboards.get(seat).cloned(),
+                computer: api::SeatKeyboard {
+                    layout: computer.layout,
+                    variant: computer.variant,
+                },
+                now: now.into(),
+            }),
+            ..Response::ok()
+        }
+    }
+
+    /// Whether `peer` may change how `seat` is arranged (its layout, its keyboard): an admin,
+    /// root, or the user signed in there.
+    fn may_arrange(&self, peer: unix::Peer, seat: &str) -> Result<(), String> {
+        if peer.uid == 0 || self.is_admin(peer).is_ok() {
+            return Ok(());
+        }
+        let user = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)
+            .and_then(|e| e.user());
+        let me = User::name_of(peer.uid);
+        if me.is_none() || me != user {
+            return Err(format!("{seat} is not your seat"));
+        }
+        Ok(())
+    }
+
+    /// Puts `seat`'s keyboard in its compositor, if Hyprseat wrote its configuration (its login
+    /// screen, Hyprseat's desktop): the one kept, else the computer's.
+    fn put_keyboard(&self, seat: &str) {
+        let ours = self
+            .seats
+            .lock()
+            .unwrap()
+            .values()
+            .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)
+            .is_some_and(|e| match &e.state {
+                State::Running { live, .. } => live.ours.load(Ordering::SeqCst),
+                State::Starting => false,
+            });
+        if !ours {
+            return;
+        }
+        let Some(desk) = self.seat_desktop(seat) else {
+            return;
+        };
+        let system = crate::apps::Keyboard::system();
+        let k = match self.memory.lock().unwrap().keyboards.get(seat) {
+            Some(k) => system.with(&k.layout, &k.variant),
+            None => system,
+        };
+        if k.layout.is_empty() {
+            return;
+        }
+        if let Err(e) = desk.put_keyboard(&k) {
+            log(format!("{seat}: keyboard: {e}"));
         }
     }
 
@@ -1818,18 +1973,8 @@ impl Daemon {
         if seat::seat_id(seat).is_none() {
             return refused(format!("bad seat name {seat:?}"));
         }
-        if peer.uid != 0 && self.is_admin(peer).is_err() {
-            let user = self
-                .seats
-                .lock()
-                .unwrap()
-                .values()
-                .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)
-                .and_then(|e| e.user());
-            let me = User::name_of(peer.uid);
-            if me.is_none() || me != user {
-                return refused(format!("{seat} is not your seat"));
-            }
+        if let Err(m) = self.may_arrange(peer, seat) {
+            return refused(m);
         }
         if let Some(output) = output {
             if let Err(m) = seat::check_outputs(&[output.to_string()]) {

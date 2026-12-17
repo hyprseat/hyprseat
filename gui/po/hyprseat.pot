@@ -137,7 +137,7 @@ msgstr ""
 msgid "login screen"
 msgstr ""
 
-#: quickshell/hyprseat/services/Actions.qml:129 quickshell/hyprseat/window/dialogs/SearchDialog.qml:62 quickshell/hyprseat/window/pages/SeatPage.qml:836
+#: quickshell/hyprseat/services/Actions.qml:129 quickshell/hyprseat/window/dialogs/SearchDialog.qml:62 quickshell/hyprseat/window/pages/SeatPage.qml:846
 #, rust-format
 msgid "Move {device}"
 msgstr ""
@@ -473,7 +473,7 @@ msgstr ""
 msgid "Microphone"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:242
+#: quickshell/hyprseat/services/Model.qml:242 quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:33
 msgid "Keyboard"
 msgstr ""
 
@@ -810,7 +810,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: quickshell/hyprseat/window/Sidebar.qml:131 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:326 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1298 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/ScreensPage.qml:46 quickshell/hyprseat/window/pages/SeatPage.qml:223 quickshell/hyprseat/window/pages/SeatPage.qml:726 quickshell/hyprseat/window/pages/SeatsPage.qml:365
+#: quickshell/hyprseat/window/Sidebar.qml:131 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:326 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1298 quickshell/hyprseat/window/dialogs/SearchDialog.qml:29 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/ScreensPage.qml:46 quickshell/hyprseat/window/pages/SeatPage.qml:223 quickshell/hyprseat/window/pages/SeatPage.qml:736 quickshell/hyprseat/window/pages/SeatsPage.qml:365
 msgid "Screens"
 msgstr ""
 
@@ -838,7 +838,7 @@ msgstr ""
 msgid "Guide"
 msgstr ""
 
-#: quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:26 quickshell/hyprseat/window/dialogs/EjectDialog.qml:175 quickshell/hyprseat/window/dialogs/KeysDialog.qml:221 quickshell/hyprseat/window/dialogs/LendDialog.qml:95 quickshell/hyprseat/window/dialogs/PickDialog.qml:91 quickshell/hyprseat/window/dialogs/ShareDialog.qml:133 quickshell/hyprseat/window/dialogs/StopDialog.qml:105 quickshell/hyprseat/window/pages/LayoutPage.qml:947 quickshell/hyprseat/window/pages/SetupsPage.qml:556
+#: quickshell/hyprseat/window/dialogs/ConfirmDialog.qml:26 quickshell/hyprseat/window/dialogs/EjectDialog.qml:175 quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:139 quickshell/hyprseat/window/dialogs/KeysDialog.qml:221 quickshell/hyprseat/window/dialogs/LendDialog.qml:95 quickshell/hyprseat/window/dialogs/PickDialog.qml:91 quickshell/hyprseat/window/dialogs/ShareDialog.qml:133 quickshell/hyprseat/window/dialogs/StopDialog.qml:105 quickshell/hyprseat/window/pages/LayoutPage.qml:947 quickshell/hyprseat/window/pages/SetupsPage.qml:556
 msgid "Cancel"
 msgstr ""
 
@@ -944,6 +944,41 @@ msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/IdentifyDialog.qml:170 quickshell/hyprseat/window/dialogs/NewSeatDialog.qml:1574
 msgid "Done"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:34
+#, rust-format
+msgid "The layout at {seat}'s login screen and in Hyprseat's desktop. Someone with their own Hyprland configuration keeps theirs."
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:78
+#, rust-format
+msgid "Now: {name}."
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:78
+#, rust-format
+msgid "Now: the computer's, {name}."
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:78
+msgid "Whoever is signed in there now has their own configuration: theirs holds until they sign out."
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:86
+msgid "Search layouts: Italian, German, us…"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:87
+msgid "Search layouts"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:117
+msgid "Like the computer"
+msgstr ""
+
+#: quickshell/hyprseat/window/dialogs/KeyboardDialog.qml:144 quickshell/hyprseat/window/pages/LayoutPage.qml:957 quickshell/hyprseat/window/pages/SetupsPage.qml:287
+msgid "Apply"
 msgstr ""
 
 #: quickshell/hyprseat/window/dialogs/KeysDialog.qml:25
@@ -1827,7 +1862,7 @@ msgid_plural "{n} unplugged that seats wait for"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:135 quickshell/hyprseat/window/pages/SeatPage.qml:574
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:135 quickshell/hyprseat/window/pages/SeatPage.qml:576
 msgid "Find by pressing a key"
 msgstr ""
 
@@ -1877,7 +1912,7 @@ msgstr ""
 msgid "The whole port"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/DevicesPage.qml:451 quickshell/hyprseat/window/pages/SeatPage.qml:829
+#: quickshell/hyprseat/window/pages/DevicesPage.qml:451 quickshell/hyprseat/window/pages/SeatPage.qml:839
 msgid "Not plugged in"
 msgstr ""
 
@@ -2121,10 +2156,6 @@ msgstr ""
 
 #: quickshell/hyprseat/window/pages/LayoutPage.qml:943
 msgid "Applied"
-msgstr ""
-
-#: quickshell/hyprseat/window/pages/LayoutPage.qml:957 quickshell/hyprseat/window/pages/SetupsPage.qml:287
-msgid "Apply"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/LayoutPage.qml:1039
@@ -2489,93 +2520,97 @@ msgstr[1] ""
 msgid "No devices of its own: it uses what is shared with it."
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:567
+#: quickshell/hyprseat/window/pages/SeatPage.qml:568
 msgid "Add…"
 msgstr ""
 
 #: quickshell/hyprseat/window/pages/SeatPage.qml:584
+msgid "Keyboard…"
+msgstr ""
+
+#: quickshell/hyprseat/window/pages/SeatPage.qml:594
 msgid "Shared with other seats"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:584
+#: quickshell/hyprseat/window/pages/SeatPage.qml:594
 #, rust-format
 msgid "Shared with {seat}"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:611
+#: quickshell/hyprseat/window/pages/SeatPage.qml:621
 #, rust-format
 msgid "With {seats}"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:611
+#: quickshell/hyprseat/window/pages/SeatPage.qml:621
 #, rust-format
 msgid "{seat} (read only)"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:611
+#: quickshell/hyprseat/window/pages/SeatPage.qml:621
 msgid "From the main seat · read only"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:611
+#: quickshell/hyprseat/window/pages/SeatPage.qml:621
 msgid "From the main seat · both use it"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:618
+#: quickshell/hyprseat/window/pages/SeatPage.qml:628
 msgid "Unshare"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:625
+#: quickshell/hyprseat/window/pages/SeatPage.qml:635
 msgid "Change…"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:664 quickshell/hyprseat/window/pages/SeatPage.qml:678
+#: quickshell/hyprseat/window/pages/SeatPage.qml:674 quickshell/hyprseat/window/pages/SeatPage.qml:688
 msgid "Technical details"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:725 quickshell/hyprseat/window/pages/SeatPage.qml:728
+#: quickshell/hyprseat/window/pages/SeatPage.qml:735 quickshell/hyprseat/window/pages/SeatPage.qml:738
 msgid "logind seat"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:725 quickshell/hyprseat/window/pages/SeatPage.qml:728
+#: quickshell/hyprseat/window/pages/SeatPage.qml:735 quickshell/hyprseat/window/pages/SeatPage.qml:738
 #, rust-format
 msgid "session {id} of {user}"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:729
+#: quickshell/hyprseat/window/pages/SeatPage.qml:739
 msgid "Compositor"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:729
+#: quickshell/hyprseat/window/pages/SeatPage.qml:739
 #, rust-format
 msgid "{path}, started by hyprseatd"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:730
+#: quickshell/hyprseat/window/pages/SeatPage.qml:740
 msgid "Leased screens"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:730
+#: quickshell/hyprseat/window/pages/SeatPage.qml:740
 #, rust-format
 msgid "{output} from {card}"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:731
+#: quickshell/hyprseat/window/pages/SeatPage.qml:741
 msgid "Devices it holds"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:733 quickshell/hyprseat/window/pages/SystemPage.qml:341
+#: quickshell/hyprseat/window/pages/SeatPage.qml:743 quickshell/hyprseat/window/pages/SystemPage.qml:341
 msgid "Log"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:821
+#: quickshell/hyprseat/window/pages/SeatPage.qml:831
 msgid "comes back here when you plug it in again"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:821
+#: quickshell/hyprseat/window/pages/SeatPage.qml:831
 msgid "also what you plug into it later"
 msgstr ""
 
-#: quickshell/hyprseat/window/pages/SeatPage.qml:821
+#: quickshell/hyprseat/window/pages/SeatPage.qml:831
 msgid "it always stays here"
 msgstr ""
 
@@ -3794,7 +3829,7 @@ msgctxt "service"
 msgid "{c}: the firmware does not say whether its port is removable"
 msgstr ""
 
-#: daemon/src/input.rs:816 daemon/src/input.rs:1205 daemon/src/server.rs:1819 daemon/src/server.rs:2192
+#: daemon/src/input.rs:816 daemon/src/input.rs:1205 daemon/src/server.rs:1809 daemon/src/server.rs:1974 daemon/src/server.rs:2337
 #, rust-format
 msgctxt "service"
 msgid "bad seat name {seat:?}"
@@ -3956,91 +3991,91 @@ msgctxt "service"
 msgid "{o} is named twice"
 msgstr ""
 
-#: daemon/src/seat.rs:413
+#: daemon/src/seat.rs:418
 #, rust-format
 msgctxt "service"
 msgid "no greeter account in the policy"
 msgstr ""
 
-#: daemon/src/seat.rs:498
+#: daemon/src/seat.rs:504
 #, rust-format
 msgctxt "service"
 msgid "the compositor did not start"
 msgstr ""
 
-#: daemon/src/seat.rs:503
+#: daemon/src/seat.rs:509
 #, rust-format
 msgctxt "service"
 msgid "{} is not available now"
 msgstr ""
 
-#: daemon/src/seat.rs:523
+#: daemon/src/seat.rs:529
 #, rust-format
 msgctxt "service"
 msgid "the primary session refused to lease {}"
 msgstr ""
 
-#: daemon/src/seat.rs:530
+#: daemon/src/seat.rs:536
 #, rust-format
 msgctxt "service"
 msgid "no lease of {} within 15 s"
 msgstr ""
 
-#: daemon/src/seat.rs:547
+#: daemon/src/seat.rs:553
 #, rust-format
 msgctxt "service"
 msgid "the agent sent something that is not the DRM device it named"
 msgstr ""
 
-#: daemon/src/seat.rs:570
+#: daemon/src/seat.rs:576
 #, rust-format
 msgctxt "service"
 msgid "the compositor refused the lease"
 msgstr ""
 
-#: daemon/src/seat.rs:632
+#: daemon/src/seat.rs:638
 #, rust-format
 msgctxt "service"
 msgid "the compositor refused {}: {e}"
 msgstr ""
 
-#: daemon/src/seat.rs:840 daemon/src/seat.rs:887
+#: daemon/src/seat.rs:846 daemon/src/seat.rs:893
 #, rust-format
 msgctxt "service"
 msgid "the compositor: {e}"
 msgstr ""
 
-#: daemon/src/seat.rs:939
+#: daemon/src/seat.rs:945
 #, rust-format
 msgctxt "service"
 msgid "the login screen ended: {why}"
 msgstr ""
 
-#: daemon/src/seat.rs:952
+#: daemon/src/seat.rs:958
 #, rust-format
 msgctxt "service"
 msgid "the login screen: {e}"
 msgstr ""
 
-#: daemon/src/seat.rs:969
+#: daemon/src/seat.rs:975
 #, rust-format
 msgctxt "service"
 msgid "no compositor"
 msgstr ""
 
-#: daemon/src/seat.rs:1010
+#: daemon/src/seat.rs:1016
 #, rust-format
 msgctxt "service"
 msgid "the compositor exited"
 msgstr ""
 
-#: daemon/src/seat.rs:1015
+#: daemon/src/seat.rs:1021
 #, rust-format
 msgctxt "service"
 msgid "the compositor closed its supervisor channel"
 msgstr ""
 
-#: daemon/src/seat.rs:1228 daemon/src/seat.rs:1251
+#: daemon/src/seat.rs:1234 daemon/src/seat.rs:1257
 #, rust-format
 msgctxt "service"
 msgid "the session helper exited"
@@ -4052,7 +4087,7 @@ msgctxt "service"
 msgid "{user} may not use a secondary seat"
 msgstr ""
 
-#: daemon/src/server.rs:79 daemon/src/server.rs:2847
+#: daemon/src/server.rs:79 daemon/src/server.rs:2992
 #, rust-format
 msgctxt "service"
 msgid "no user {user}"
@@ -4088,487 +4123,505 @@ msgctxt "service"
 msgid "input of {} released"
 msgstr ""
 
-#: daemon/src/server.rs:809
+#: daemon/src/server.rs:814
 #, rust-format
 msgctxt "service"
 msgid "{user} is not an admin (policy: admin)"
 msgstr ""
 
-#: daemon/src/server.rs:1057
+#: daemon/src/server.rs:1068
 #, rust-format
 msgctxt "service"
 msgid "no audio broker"
 msgstr ""
 
-#: daemon/src/server.rs:1060
+#: daemon/src/server.rs:1071
 #, rust-format
 msgctxt "service"
 msgid "{output} has no audio"
 msgstr ""
 
-#: daemon/src/server.rs:1067 daemon/src/server.rs:1147 daemon/src/server.rs:2858 daemon/src/server.rs:3323 daemon/src/server.rs:3543
+#: daemon/src/server.rs:1078 daemon/src/server.rs:1158 daemon/src/server.rs:3003 daemon/src/server.rs:3468 daemon/src/server.rs:3688
 #, rust-format
 msgctxt "service"
 msgid "bad seat name {name:?}"
 msgstr ""
 
-#: daemon/src/server.rs:1071 daemon/src/server.rs:3338 daemon/src/server.rs:3547
+#: daemon/src/server.rs:1082 daemon/src/server.rs:3483 daemon/src/server.rs:3692
 #, rust-format
 msgctxt "service"
 msgid "no seat {name}"
 msgstr ""
 
-#: daemon/src/server.rs:1073 daemon/src/server.rs:3342 daemon/src/server.rs:3551
+#: daemon/src/server.rs:1084 daemon/src/server.rs:3487 daemon/src/server.rs:3696
 #, rust-format
 msgctxt "service"
 msgid "seat {name} belongs to someone else"
 msgstr ""
 
-#: daemon/src/server.rs:1136 daemon/src/server.rs:1305 daemon/src/server.rs:1447 daemon/src/server.rs:3045
+#: daemon/src/server.rs:1147 daemon/src/server.rs:1316 daemon/src/server.rs:1458 daemon/src/server.rs:3190
 #, rust-format
 msgctxt "service"
 msgid "bad device {device:?}"
 msgstr ""
 
-#: daemon/src/server.rs:1150
+#: daemon/src/server.rs:1161
 #, rust-format
 msgctxt "service"
 msgid "{name} named twice"
 msgstr ""
 
-#: daemon/src/server.rs:1163
+#: daemon/src/server.rs:1174
 #, rust-format
 msgctxt "service"
 msgid "no seat {t}"
 msgstr ""
 
-#: daemon/src/server.rs:1165
+#: daemon/src/server.rs:1176
 #, rust-format
 msgctxt "service"
 msgid "seat {t} belongs to someone else"
 msgstr ""
 
-#: daemon/src/server.rs:1180 daemon/src/server.rs:3077
+#: daemon/src/server.rs:1191 daemon/src/server.rs:3222
 #, rust-format
 msgctxt "service"
 msgid "{id} overlaps {}, which is shared: unshare it first"
 msgstr ""
 
-#: daemon/src/server.rs:1186 daemon/src/server.rs:3059
+#: daemon/src/server.rs:1197 daemon/src/server.rs:3204
 #, rust-format
 msgctxt "service"
 msgid "{id} is shared by someone else"
 msgstr ""
 
-#: daemon/src/server.rs:1215
+#: daemon/src/server.rs:1226
 #, rust-format
 msgctxt "service"
 msgid "{id} overlaps {c} of seat {e}: unassign it first"
 msgstr ""
 
-#: daemon/src/server.rs:1224 daemon/src/server.rs:3085
+#: daemon/src/server.rs:1235 daemon/src/server.rs:3230
 #, rust-format
 msgctxt "service"
 msgid "seat {} belongs to someone else"
 msgstr ""
 
-#: daemon/src/server.rs:1235 daemon/src/server.rs:3096
+#: daemon/src/server.rs:1246 daemon/src/server.rs:3241
 #, rust-format
 msgctxt "service"
 msgid "seat {} is still starting"
 msgstr ""
 
-#: daemon/src/server.rs:1243 daemon/src/server.rs:3163
+#: daemon/src/server.rs:1254 daemon/src/server.rs:3308
 #, rust-format
 msgctxt "service"
 msgid "taking it off {k}: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:1260
+#: daemon/src/server.rs:1271
 #, rust-format
 msgctxt "service"
 msgid "{e} (it is back with its owner)"
 msgstr ""
 
-#: daemon/src/server.rs:1302 daemon/src/server.rs:1444
+#: daemon/src/server.rs:1313 daemon/src/server.rs:1455
 #, rust-format
 msgctxt "service"
 msgid "no storage here"
 msgstr ""
 
-#: daemon/src/server.rs:1317
+#: daemon/src/server.rs:1328
 #, rust-format
 msgctxt "service"
 msgid "no user {name:?}"
 msgstr ""
 
-#: daemon/src/server.rs:1431
+#: daemon/src/server.rs:1442
 #, rust-format
 msgctxt "service"
 msgid "something is open there: close it, or eject with force"
 msgstr ""
 
-#: daemon/src/server.rs:1433
+#: daemon/src/server.rs:1444
 #, rust-format
 msgctxt "service"
 msgid "open in {}: close it, or eject with force"
 msgstr ""
 
-#: daemon/src/server.rs:1450
+#: daemon/src/server.rs:1461
 #, rust-format
 msgctxt "service"
 msgid "you did not eject anything of it"
 msgstr ""
 
-#: daemon/src/server.rs:1466
+#: daemon/src/server.rs:1477
 #, rust-format
 msgctxt "service"
 msgid "it is not yours to use any more"
 msgstr ""
 
-#: daemon/src/server.rs:1485
+#: daemon/src/server.rs:1496
 #, rust-format
 msgctxt "service"
 msgid "seconds: 1 to 30"
 msgstr ""
 
-#: daemon/src/server.rs:1492
+#: daemon/src/server.rs:1503
 #, rust-format
 msgctxt "service"
 msgid "no seat has {output}"
 msgstr ""
 
-#: daemon/src/server.rs:1495
+#: daemon/src/server.rs:1506
 #, rust-format
 msgctxt "service"
 msgid "{output}'s seat is starting"
 msgstr ""
 
-#: daemon/src/server.rs:1503 daemon/src/server.rs:1831
+#: daemon/src/server.rs:1514 daemon/src/server.rs:1900
 #, rust-format
 msgctxt "service"
 msgid "{seat} is not your seat"
 msgstr ""
 
-#: daemon/src/server.rs:1507
+#: daemon/src/server.rs:1518
 #, rust-format
 msgctxt "service"
 msgid "{seat} is not on its screens now"
 msgstr ""
 
-#: daemon/src/server.rs:1517
+#: daemon/src/server.rs:1528
 #, rust-format
 msgctxt "service"
 msgid "{seat}'s compositor was not found"
 msgstr ""
 
-#: daemon/src/server.rs:1868
+#: daemon/src/server.rs:1823
+#, rust-format
+msgctxt "service"
+msgid "no keyboard layout {layout:?} (see {})"
+msgstr ""
+
+#: daemon/src/server.rs:1826
+#, rust-format
+msgctxt "service"
+msgid "no variant {v:?} of the keyboard layout {layout:?}"
+msgstr ""
+
+#: daemon/src/server.rs:1850
+#, rust-format
+msgctxt "service"
+msgid "a layout, or forget"
+msgstr ""
+
+#: daemon/src/server.rs:2013
 #, rust-format
 msgctxt "service"
 msgid "an output takes a place, or forget"
 msgstr ""
 
-#: daemon/src/server.rs:1891
+#: daemon/src/server.rs:2036
 #, rust-format
 msgctxt "service"
 msgid "seconds: 1 to 60"
 msgstr ""
 
-#: daemon/src/server.rs:1895
+#: daemon/src/server.rs:2040
 #, rust-format
 msgctxt "service"
 msgid "bad device {e:?}"
 msgstr ""
 
-#: daemon/src/server.rs:1977 daemon/src/server.rs:1992 daemon/src/server.rs:2350
+#: daemon/src/server.rs:2122 daemon/src/server.rs:2137 daemon/src/server.rs:2495
 #, rust-format
 msgctxt "service"
 msgid "setups: {e}"
 msgstr ""
 
-#: daemon/src/server.rs:1987
+#: daemon/src/server.rs:2132
 #, rust-format
 msgctxt "service"
 msgid "no setups here"
 msgstr ""
 
-#: daemon/src/server.rs:2037 daemon/src/server.rs:2337 daemon/src/server.rs:2349
+#: daemon/src/server.rs:2182 daemon/src/server.rs:2482 daemon/src/server.rs:2494
 #, rust-format
 msgctxt "service"
 msgid "no setup {name:?}"
 msgstr ""
 
-#: daemon/src/server.rs:2040
+#: daemon/src/server.rs:2185
 #, rust-format
 msgctxt "service"
 msgid "a setup {n:?} exists already"
 msgstr ""
 
-#: daemon/src/server.rs:2050
+#: daemon/src/server.rs:2195
 #, rust-format
 msgctxt "service"
 msgid "{w} is not a {what} of setup {name:?}"
 msgstr ""
 
-#: daemon/src/server.rs:2063
+#: daemon/src/server.rs:2208
 #, rust-format
 msgctxt "service"
 msgid "a setup needs a seat"
 msgstr ""
 
-#: daemon/src/server.rs:2119
+#: daemon/src/server.rs:2264
 #, rust-format
 msgctxt "service"
 msgid "hue: 0 to 359"
 msgstr ""
 
-#: daemon/src/server.rs:2123
+#: daemon/src/server.rs:2268
 #, rust-format
 msgctxt "service"
 msgid "no program {t} is installed"
 msgstr ""
 
-#: daemon/src/server.rs:2195
+#: daemon/src/server.rs:2340
 #, rust-format
 msgctxt "service"
 msgid "colour: 1 to 16"
 msgstr ""
 
-#: daemon/src/server.rs:2216
+#: daemon/src/server.rs:2361
 #, rust-format
 msgctxt "service"
 msgid "15 seats run already"
 msgstr ""
 
-#: daemon/src/server.rs:2241
+#: daemon/src/server.rs:2386
 #, rust-format
 msgctxt "service"
 msgid "starts: one of {}"
 msgstr ""
 
-#: daemon/src/server.rs:2250
+#: daemon/src/server.rs:2395
 #, rust-format
 msgctxt "service"
 msgid "no seat {s} runs"
 msgstr ""
 
-#: daemon/src/server.rs:2262
+#: daemon/src/server.rs:2407
 #, rust-format
 msgctxt "service"
 msgid "{d} is not shared"
 msgstr ""
 
-#: daemon/src/server.rs:2281
+#: daemon/src/server.rs:2426
 #, rust-format
 msgctxt "service"
 msgid "the audio of {o} follows its monitor"
 msgstr ""
 
-#: daemon/src/server.rs:2320
+#: daemon/src/server.rs:2465
 #, rust-format
 msgctxt "service"
 msgid "at most {} setups"
 msgstr ""
 
-#: daemon/src/server.rs:2369
+#: daemon/src/server.rs:2514
 #, rust-format
 msgctxt "service"
 msgid "stopping {s}: {}"
 msgstr ""
 
-#: daemon/src/server.rs:2392
+#: daemon/src/server.rs:2537
 #, rust-format
 msgctxt "service"
 msgid "starting {}: {}"
 msgstr ""
 
-#: daemon/src/server.rs:2410
+#: daemon/src/server.rs:2555
 #, rust-format
 msgctxt "service"
 msgid "ending the share of {d}: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:2420
+#: daemon/src/server.rs:2565
 #, rust-format
 msgctxt "service"
 msgid "sharing {}: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:2440
+#: daemon/src/server.rs:2585
 #, rust-format
 msgctxt "service"
 msgid "audio of {o}: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:2452
+#: daemon/src/server.rs:2597
 #, rust-format
 msgctxt "service"
 msgid "audio of {}: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:2839
+#: daemon/src/server.rs:2984
 #, rust-format
 msgctxt "service"
 msgid "hyprseatd is stopping"
 msgstr ""
 
-#: daemon/src/server.rs:2845
+#: daemon/src/server.rs:2990
 #, rust-format
 msgctxt "service"
 msgid "{user} may not use a seat (policy: user)"
 msgstr ""
 
-#: daemon/src/server.rs:2849
+#: daemon/src/server.rs:2994
 #, rust-format
 msgctxt "service"
 msgid "a secondary seat runs as another, unprivileged user"
 msgstr ""
 
-#: daemon/src/server.rs:2861
+#: daemon/src/server.rs:3006
 #, rust-format
 msgctxt "service"
 msgid "a seat needs at least one input device"
 msgstr ""
 
-#: daemon/src/server.rs:2865
+#: daemon/src/server.rs:3010
 #, rust-format
 msgctxt "service"
 msgid "bad device {d:?}"
 msgstr ""
 
-#: daemon/src/server.rs:2876
+#: daemon/src/server.rs:3021
 #, rust-format
 msgctxt "service"
 msgid "{id} and {o} overlap"
 msgstr ""
 
-#: daemon/src/server.rs:2881
+#: daemon/src/server.rs:3026
 #, rust-format
 msgctxt "service"
 msgid "seat {name} already exists"
 msgstr ""
 
-#: daemon/src/server.rs:2885
+#: daemon/src/server.rs:3030
 #, rust-format
 msgctxt "service"
 msgid "{o} already belongs to seat {}"
 msgstr ""
 
-#: daemon/src/server.rs:2891
+#: daemon/src/server.rs:3036
 #, rust-format
 msgctxt "service"
 msgid "{} already runs seat {}"
 msgstr ""
 
-#: daemon/src/server.rs:2898
+#: daemon/src/server.rs:3043
 #, rust-format
 msgctxt "service"
 msgid "{} already belongs to seat {}"
 msgstr ""
 
-#: daemon/src/server.rs:2929
+#: daemon/src/server.rs:3074
 #, rust-format
 msgctxt "service"
 msgid "no login screen: the policy names no greeter account (start --user)"
 msgstr ""
 
-#: daemon/src/server.rs:2931
+#: daemon/src/server.rs:3076
 #, rust-format
 msgctxt "service"
 msgid "no greeter account {name}"
 msgstr ""
 
-#: daemon/src/server.rs:2933
+#: daemon/src/server.rs:3078
 #, rust-format
 msgctxt "service"
 msgid "the greeter account cannot be root"
 msgstr ""
 
-#: daemon/src/server.rs:3049
+#: daemon/src/server.rs:3194
 #, rust-format
 msgctxt "service"
 msgid "bad seat name {n:?}"
 msgstr ""
 
-#: daemon/src/server.rs:3068
+#: daemon/src/server.rs:3213
 #, rust-format
 msgctxt "service"
 msgid "ending its share: {m}"
 msgstr ""
 
-#: daemon/src/server.rs:3121
+#: daemon/src/server.rs:3266
 #, rust-format
 msgctxt "service"
 msgid "{id} overlaps {c} of seat {}: unassign it first"
 msgstr ""
 
-#: daemon/src/server.rs:3136
+#: daemon/src/server.rs:3281
 #, rust-format
 msgctxt "service"
 msgid "no seat {k}"
 msgstr ""
 
-#: daemon/src/server.rs:3172
+#: daemon/src/server.rs:3317
 #, rust-format
 msgctxt "service"
 msgid "giving it to {k}: {m} (it is back with its owner)"
 msgstr ""
 
-#: daemon/src/server.rs:3215
+#: daemon/src/server.rs:3360
 #, rust-format
 msgctxt "service"
 msgid "unknown role {role:?} (admin, user, greeter, lender)"
 msgstr ""
 
-#: daemon/src/server.rs:3219
+#: daemon/src/server.rs:3364
 #, rust-format
 msgctxt "service"
 msgid "this daemon's policy is not editable"
 msgstr ""
 
-#: daemon/src/server.rs:3252
+#: daemon/src/server.rs:3397
 #, rust-format
 msgctxt "service"
 msgid "this daemon leaves the login screen alone"
 msgstr ""
 
-#: daemon/src/server.rs:3258
+#: daemon/src/server.rs:3403
 #, rust-format
 msgctxt "service"
 msgid "no {} account: is SDDM the display manager?"
 msgstr ""
 
-#: daemon/src/server.rs:3306
+#: daemon/src/server.rs:3451
 #, rust-format
 msgctxt "service"
 msgid "a seat is starting: try again"
 msgstr ""
 
-#: daemon/src/server.rs:3333
+#: daemon/src/server.rs:3478
 #, rust-format
 msgctxt "service"
 msgid "grace: 1 to 600 seconds"
 msgstr ""
 
-#: daemon/src/server.rs:3351 daemon/src/server.rs:3558
+#: daemon/src/server.rs:3496 daemon/src/server.rs:3703
 #, rust-format
 msgctxt "service"
 msgid "seat {name} is still starting"
 msgstr ""
 
-#: daemon/src/server.rs:3601
+#: daemon/src/server.rs:3746
 #, rust-format
 msgctxt "service"
 msgid "the seat: {e}"
 msgstr ""
 
-#: daemon/src/server.rs:3604
+#: daemon/src/server.rs:3749
 #, rust-format
 msgctxt "service"
 msgid "the seat did not answer within 60 s"
 msgstr ""
 
-#: daemon/src/server.rs:3605
+#: daemon/src/server.rs:3750
 #, rust-format
 msgctxt "service"
 msgid "the seat ended"

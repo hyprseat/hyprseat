@@ -553,14 +553,15 @@ Page {
                         }
                     }
 
-                    RowLayout {
-                        visible: page.admin
+                    Flow {
+                        visible: page.admin || (!page.main && page.s.seat === Service.mySeat)
+                        Layout.fillWidth: true
                         Layout.topMargin: Theme.px(6)
                         Layout.leftMargin: Theme.px(8)
                         spacing: Theme.px(8)
 
                         Btn {
-                            visible: !page.main
+                            visible: !page.main && page.admin
                             kind: "tonal"
                             size: "sm"
                             icon: "add"
@@ -568,11 +569,20 @@ Page {
                             onClicked: Actions.askAdd(page.s)
                         }
                         Btn {
+                            visible: page.admin
                             kind: "ghost"
                             size: "sm"
                             icon: "ads_click"
                             text: T.tr("Find by pressing a key")
                             onClicked: Nav.ask("identify", {})
+                        }
+                        Btn {
+                            visible: !page.main
+                            kind: "ghost"
+                            size: "sm"
+                            icon: "keyboard"
+                            text: T.tr("Keyboard…")
+                            onClicked: Nav.ask("keyboard", { seat: page.s.seat })
                         }
                     }
                 }

@@ -33,6 +33,7 @@
 //!   hyprseat [--socket PATH] colour <seat> <1-16>
 //!   hyprseat [--socket PATH] layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S]
 //!                                   [--rotate 0|90|180|270] | <output> --forget]
+//!   hyprseat [--socket PATH] keyboard <seat> [<layout> [<variant>] | --forget]
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor [--json]
 //!   hyprseat [--socket PATH] policy [add|remove <admin|user|greeter|lender> <name>]
@@ -1085,6 +1086,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("settings", "settings [transition on|off] [notices on|off] [countdown on|off] [terminal <program>|auto]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop, the terminal of Hyprseat's desktop"),
     ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
     ("layout", "layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S] [--rotate 0|90|180|270] | <output> --forget]", "where the seat's screens go on its desktop (its user's own configuration wins for a screen it places); for admins and the user signed in there"),
+    ("keyboard", "keyboard <seat> [<layout> [<variant>] | --forget]", "the seat's keyboard layout at its login screen and in Hyprseat's desktop (an XKB layout: it, us, de…; --forget: the computer's); for admins and the user signed in there"),
     ("watch", "watch", "a line each time something changes"),
     ("provide", "provide", "lend this session's screens to the seats (for the session's whole life)"),
     ("policy", "policy [add|remove <admin|user|greeter|lender> <name>]", "who may do what"),
@@ -1678,6 +1680,47 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     installed.first().map_or("none installed", String::as_str)
                 ),
             }
+        }
+        "keyboard" => {
+            let seat = args.next().ok_or("keyboard needs a seat")?;
+            let (mut layout, mut variant, mut forget) = (None, None, false);
+            for a in args.by_ref() {
+                match a.as_str() {
+                    "--forget" => forget = true,
+                    _ if a.starts_with('-') => return Err(format!("unknown option {a}")),
+                    _ if layout.is_none() => layout = Some(a),
+                    _ if variant.is_none() => variant = Some(a),
+                    _ => return Err("keyboard <seat> [<layout> [<variant>] | --forget]".into()),
+                }
+            }
+            let k = call(
+                &socket,
+                Op::Keyboard {
+                    seat,
+                    layout,
+                    variant,
+                    forget,
+                },
+            )?
+            .keyboard
+            .ok_or("no answer about the keyboard")?;
+            let name = |k: &api::SeatKeyboard| match k.variant.as_str() {
+                "" => k.layout.clone(),
+                v => format!("{} ({v})", k.layout),
+            };
+            match &k.kept {
+                Some(kept) => println!("kept\t{}", name(kept)),
+                None => println!("kept\tthe computer's ({})", name(&k.computer)),
+            }
+            println!(
+                "now\t{}",
+                match k.now.as_str() {
+                    "login-screen" => "its login screen takes it",
+                    "hyprseats-desktop" => "Hyprseat's desktop takes it",
+                    "theirs" => "its user's own configuration says the keyboard",
+                    _ => "not running: put when it starts",
+                }
+            );
         }
         "layout" => {
             let seat = args.next().ok_or("layout needs a seat")?;

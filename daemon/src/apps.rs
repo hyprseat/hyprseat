@@ -238,3 +238,40 @@ end)
         keyboard = keyboard.lua()
     )
 }
+
+/// XKB's list of layouts and variants (xkeyboard-config).
+pub const XKB_LIST: &str = "/usr/share/X11/xkb/rules/base.lst";
+
+/// Whether XKB's list (`base.lst`'s text) knows `layout` and, unless empty, its `variant`.
+pub fn xkb_knows(list: &str, layout: &str, variant: &str) -> bool {
+    let mut section = "";
+    let (mut l, mut v) = (false, variant.is_empty());
+    for line in list.lines() {
+        if let Some(s) = line.strip_prefix("! ") {
+            section = s.trim();
+            continue;
+        }
+        let mut w = line.split_whitespace();
+        let (Some(code), Some(rest)) = (w.next(), w.next()) else {
+            continue;
+        };
+        match section {
+            "layout" if code == layout => l = true,
+            // `  intl  us: English (US, intl., with dead keys)`
+            "variant" if code == variant && rest.strip_suffix(':') == Some(layout) => v = true,
+            _ => {}
+        }
+    }
+    l && v
+}
+
+impl Keyboard {
+    /// The computer's keyboard with another layout (and variant): its model and options stay.
+    pub fn with(&self, layout: &str, variant: &str) -> Keyboard {
+        Keyboard {
+            layout: layout.into(),
+            variant: variant.into(),
+            ..self.clone()
+        }
+    }
+}

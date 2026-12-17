@@ -1068,6 +1068,52 @@ class DaemonSeat(unittest.TestCase):
         self.seats.remove("e2e")
         self.assert_nothing_left()
 
+    def test_a_seats_keyboard_at_its_login_screen_and_not_in_a_users_own_desktop(self):
+        self.greeter_daemon()
+        self.start_a()
+
+        def kb(user):
+            got = json.loads(self.b_hyprctl("-j", "getoption", "input:kb_layout", user=user) or "{}")
+            var = json.loads(self.b_hyprctl("-j", "getoption", "input:kb_variant", user=user) or "{}")
+            return got.get("str"), var.get("str")
+        computer = next((l.split("=", 1)[1].strip().strip('"') for l in Path("/etc/vconsole.conf").read_text().splitlines()
+                         if l.startswith("XKBLAYOUT=")), "")
+        # kept before the seat starts; refused when XKB does not know it
+        self.assertIn("no keyboard layout", self.cli("keyboard", "e2e", "klingon").stderr)
+        self.assertIn("no variant", self.cli("keyboard", "e2e", "it", "intl").stderr)
+        self.assertIn("is not your seat", self.cli("keyboard", "e2e", "de", user=ids("mslab15")).stderr)
+        r = self.cli("keyboard", "e2e", "us", "intl")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("kept\tus (intl)", r.stdout)
+        self.assertIn("not running", r.stdout)
+        r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen")
+        wait_for(lambda: kb(GREETER) == ("us", "intl"), 10, f"the login screen's keyboard (it has {kb(GREETER)})")
+        self.assertIn("its login screen takes it", self.cli("keyboard", "e2e").stdout)
+        # changed while it shows: at once; forgotten: the computer's
+        self.assertEqual(self.cli("keyboard", "e2e", "de").returncode, 0)
+        wait_for(lambda: kb(GREETER) == ("de", ""), 10, f"the change (it has {kb(GREETER)})")
+        if computer:
+            self.assertEqual(self.cli("keyboard", "e2e", "--forget").returncode, 0)
+            wait_for(lambda: kb(GREETER)[0] == computer, 10, f"the computer's (it has {kb(GREETER)})")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        # a user's own configuration says its own
+        self.assertEqual(self.cli("keyboard", "e2e", "de").returncode, 0)
+        self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B")
+        theirs = kb("mslab14")
+        time.sleep(2)
+        self.assertNotEqual(kb("mslab14"), ("de", ""), "the seat's keyboard went into a user's own desktop")
+        self.assertEqual(kb("mslab14"), theirs)
+        self.assertIn("its user's own configuration", self.cli("keyboard", "e2e").stdout)
+        self.assertEqual(self.cli("keyboard", "e2e", "--forget").returncode, 0)
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        self.assert_nothing_left()
+
     def test_someone_without_a_hyprland_configuration_gets_hyprseats_desktop(self):
         if not APP.exists():
             self.skipTest("hyprseat-app is not built")

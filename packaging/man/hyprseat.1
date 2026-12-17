@@ -220,6 +220,14 @@ the first installed). Anyone reads them; admins change them.
 .BI colour " seat n"
 Gives a seat one of the 16 seat colours (1 to 16), wherever it shows; its number stays. For admins.
 .TP
+.BI keyboard " seat " "\fR[\fIlayout\fR [\fIvariant\fR] | \fB\-\-forget\fR]"
+The seat's keyboard layout (an XKB layout and variant:
+.BR it ", " us " " intl ", " de ...)
+where Hyprseat wrote the configuration: its login screen and Hyprseat's desktop. A user's own
+Hyprland configuration says its own.
+.B \-\-forget
+goes back to the computer's (localectl). For admins and the user signed in there.
+.TP
 .BI layout " seat " "\fR[\fIoutput\fR [\fB\-\-mode \fIW\fBx\fIH\fR[\fB@\fIHZ\fR]] [\fB\-\-at \fIX\fBx\fIY\fR] [\fB\-\-scale \fIs\fR] [\fB\-\-rotate 0\fR|\fB90\fR|\fB180\fR|\fB270\fR] | \fIoutput \fB\-\-forget\fR]"
 Where the seat's screens go on its desktop. Kept by seat and output, and applied in the desktop
 of whoever is signed in there: when it starts, when a screen comes, when its Hyprland

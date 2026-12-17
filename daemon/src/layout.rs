@@ -267,6 +267,11 @@ impl Instance {
         Ok(())
     }
 
+    /// Gives it this keyboard (its `input` settings).
+    pub fn put_keyboard(&self, k: &crate::apps::Keyboard) -> io::Result<()> {
+        self.eval(k.lua().trim_end())
+    }
+
     /// Puts each screen of `saved` where it says, not those its configuration places. With
     /// `forget` (outputs whose place was forgotten), first reloads the configuration: what it says
     /// of them holds again, and only that. Returns the outputs put.

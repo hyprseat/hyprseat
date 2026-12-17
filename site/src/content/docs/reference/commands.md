@@ -88,6 +88,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `policy` | shows the policy |
 | `policy add\|remove admin\|user\|greeter\|lender <name>` | edits it (admins and root); the service writes `/etc/hyprseat/policy.conf` |
 | `login-screen [on\|off]` | [the login screen lends screens](/hyprseat/guides/login-screen/). Admins and root. |
+| `keyboard <seat> [<layout> [<variant>] \| --forget]` | [the seat's keyboard layout](/hyprseat/guides/seats/#keyboard) at its login screen and in Hyprseat's desktop. Admins, and the user signed in there. |
 | `settings [transition on\|off] [notices on\|off] [countdown on\|off] [terminal <program>\|auto]` | [what holds for the whole computer](/hyprseat/reference/settings/#for-the-whole-computer). Anyone reads; admins change. |
 | `recover` | gives back input no seat holds (left by a service that died) and enables ports a replug left disabled |
 | `doctor [--json]` | what a seat needs and what is missing; changes nothing. `--json` for programs, with the versions running. |

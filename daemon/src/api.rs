@@ -208,6 +208,20 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         forget: bool,
     },
+    /// A seat's keyboard layout, kept and as it holds now (see `KeyboardState`). With `layout`,
+    /// first keeps that one (an XKB layout, and `variant` of it); with `forget`, goes back to the
+    /// computer's. It holds where Hyprseat wrote the configuration: the seat's login screen and
+    /// Hyprseat's desktop; a user's own configuration says its own. For admins, root and the user
+    /// signed in at the seat.
+    Keyboard {
+        seat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variant: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forget: bool,
+    },
     /// Releases input that no seat holds (left by a daemon that died) and enables ports a replug
     /// left disabled; what the daemon also does when it starts.
     Recover,
@@ -271,6 +285,28 @@ pub struct Layout {
     /// Whether their desktop says which those are (false: it cannot, and gets the whole layout).
     #[serde(default)]
     pub known: bool,
+}
+
+/// An XKB layout and a variant of it ("" for the layout's own).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatKeyboard {
+    pub layout: String,
+    #[serde(default)]
+    pub variant: String,
+}
+
+/// `keyboard`: a seat's keyboard layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardState {
+    pub seat: String,
+    /// What Hyprseat keeps for the seat; None: the computer's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<SeatKeyboard>,
+    /// The computer's (localectl).
+    pub computer: SeatKeyboard,
+    /// What runs at the seat now: "login-screen", "hyprseats-desktop" (both take it), "theirs"
+    /// (a user's own configuration: it says its own), or "" (not running).
+    pub now: String,
 }
 
 /// Something a person at a seat should know, from `notices`. Which fields are there depends on
@@ -665,6 +701,9 @@ pub struct Response {
     /// `settings`: the settings for the whole computer now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<crate::memory::Settings>,
+    /// `keyboard`: the seat's keyboard layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<KeyboardState>,
     /// `hello`: the daemon's own program was replaced since it started (an upgrade): it runs the
     /// old one until restarted.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -90,6 +90,20 @@ configuration places (an `hl.monitor` rule that names it) is theirs: Hyprseat le
 the page shows it locked. A rule for every screen (`output = ""`) does not count. This needs the
 Hyprland Hyprseat installs; another one gets the whole layout.
 
+## Keyboard
+
+At its login screen and in [Hyprseat's desktop](#someone-without-a-desktop-of-their-own) a seat
+types with the computer's keyboard layout (`localectl`). For a guest with another keyboard, give
+the seat its own: **Keyboard…** under its devices, or
+
+```sh
+hyprseat keyboard tv us intl     # an XKB layout and, if you like, a variant of it
+hyprseat keyboard tv --forget    # back to the computer's
+```
+
+It holds at once, and whenever the seat starts again. Someone with their own Hyprland configuration
+keeps the keyboard it says. Admins and whoever is signed in at the seat may change it.
+
 ## Number and colour
 
 Each seat has a number and one of 16 colours, kept between runs. An admin changes the colour with

@@ -29,6 +29,9 @@ pub struct Memory {
     /// By seat name, then output: where each screen goes on the seat's desktop.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layouts: BTreeMap<String, BTreeMap<String, crate::api::Place>>,
+    /// By seat name: its keyboard layout, where Hyprseat wrote the configuration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keyboards: BTreeMap<String, crate::api::SeatKeyboard>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

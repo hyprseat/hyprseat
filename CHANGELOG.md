@@ -13,6 +13,9 @@
 - Super+L locks it (with hyprlock).
 
 **Small things that were missing**
+- A seat's keyboard layout: `hyprseat keyboard <seat> <layout> [<variant>]`, or **Keyboard…** under
+  its devices, for a guest with another keyboard. It holds at its login screen and in Hyprseat's
+  desktop, at once; a user's own Hyprland configuration keeps its own.
 - `hyprseat doctor` says what an upgrade left running an older version (the service, the
   interface, your desktop's Hyprland) and how to restart it; a rebuild that changed nothing in a
   program is not counted.

@@ -5,7 +5,7 @@ _hyprseat() {
     local cur prev words cword
     _init_completion || return
     local commands="status devices outputs identify notices show lend reclaim start stop lock sign-out
-        assign unassign share unshare media eject mount audio setups setup settings colour layout watch
+        assign unassign share unshare media eject mount audio setups setup settings colour layout keyboard watch
         provide policy login-screen recover doctor pieces help"
     local seats outputs claims setups
     seats() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}'; }
@@ -63,6 +63,10 @@ _hyprseat() {
         terminal) COMPREPLY=($(compgen -W "auto foot kitty alacritty ghostty wezterm konsole gnome-terminal kgx xfce4-terminal xterm" -- "$cur")) ;;
         *) COMPREPLY=($(compgen -W "transition notices countdown terminal" -- "$cur")) ;;
         esac ;;
+    keyboard)
+        if ((cword == 2)); then COMPREPLY=($(compgen -W "$(seats)" -- "$cur"))
+        elif ((cword == 3)); then COMPREPLY=($(compgen -W "--forget $(awk '/^! layout/{f=1;next}/^!/{f=0}f&&NF{print $1}' /usr/share/X11/xkb/rules/base.lst 2>/dev/null)" -- "$cur"))
+        elif ((cword == 4)); then COMPREPLY=($(compgen -W "$(awk -v l="${words[3]}:" '/^! variant/{f=1;next}/^!/{f=0}f&&$2==l{print $1}' /usr/share/X11/xkb/rules/base.lst 2>/dev/null)" -- "$cur")); fi ;;
     colour)
         if ((cword == 2)); then COMPREPLY=($(compgen -W "$(seats)" -- "$cur"))
         elif ((cword == 3)); then COMPREPLY=($(compgen -W "$(seq 1 16)" -- "$cur")); fi ;;

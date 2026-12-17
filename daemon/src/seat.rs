@@ -237,6 +237,8 @@ struct Compositor {
     declined: Vec<NodeIdentity>,
     /// What it understands beyond the base protocol (its HELLO).
     features: u32,
+    /// It runs a configuration Hyprseat wrote (see `Live::ours`).
+    ours: bool,
     /// The cards it was given a lease of, by slot (the protocol's number for a card: the first
     /// one draws for the others), and whether it holds that lease now.
     cards: Vec<(Card, bool)>,
@@ -272,6 +274,9 @@ pub struct Live {
     /// Back from a suspend: the seat's compositor restores its outputs (the wake byte announces
     /// it).
     pub resumed: AtomicBool,
+    /// Its compositor runs a configuration Hyprseat wrote (its login screen, or Hyprseat's
+    /// desktop): the seat's keyboard is put in it.
+    pub ours: AtomicBool,
 }
 
 /// What a seat asks of the daemon while it runs.
@@ -489,6 +494,7 @@ impl Seat {
     /// Waits for `c`'s hello, gets it the lease and the seat's input; it becomes the seat's
     /// compositor (also on failure, so that `stop` ends it).
     fn bring_up(&mut self, cfg: &Config, c: Compositor) -> Result<()> {
+        self.live.ours.store(c.ours, Ordering::SeqCst);
         self.live.pid.store(c.child.id(), Ordering::SeqCst);
         self.compositor = Some(c);
         let c = self.compositor.as_mut().unwrap();
@@ -1438,11 +1444,15 @@ fn spawn_with_login(
         Role::Desktop => {}
     }
     cmd.arg("--").arg(&cfg.hyprland);
-    if let Role::Greeter(config) = &role {
+    let written = if let Role::Greeter(config) = &role {
         cmd.arg("--config").arg(config);
+        true
     } else if let Some(config) = default_desktop(cfg, seat, u)? {
         cmd.arg("--config").arg(config);
-    }
+        true
+    } else {
+        false
+    };
     cmd.env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin")
         .env("HOME", &u.home)
@@ -1481,6 +1491,7 @@ fn spawn_with_login(
         next_input: 0,
         declined: Vec::new(),
         features: 0,
+        ours: written,
         cards: Vec::new(),
     };
     Ok((c, login.map(|(ours, _)| ours)))

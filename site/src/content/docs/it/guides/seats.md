@@ -93,6 +93,20 @@ Hyprseat non lo tocca, e la pagina lo mostra bloccato. Una regola per tutti gli 
 (`output = ""`) non conta. Serve lo Hyprland che installa Hyprseat; un altro riceve tutta la
 disposizione.
 
+## Tastiera
+
+Alla schermata d'accesso e nel [desktop di Hyprseat](#chi-non-ha-un-desktop-suo) una postazione
+scrive con il layout di tastiera del computer (`localectl`). Per un ospite con un'altra tastiera,
+dai alla postazione il suo: **Tastiera…** sotto i suoi dispositivi, oppure
+
+```sh
+hyprseat keyboard tv us intl     # un layout di XKB e, se vuoi, una sua variante
+hyprseat keyboard tv --forget    # torna a quello del computer
+```
+
+Vale subito, e ogni volta che la postazione riparte. Chi ha una configurazione di Hyprland sua tiene
+la tastiera che dice quella. Lo cambiano gli admin e chi è entrato nella postazione.
+
 ## Numero e colore
 
 Ogni postazione ha un numero e uno di 16 colori, che restano tra un avvio e l'altro. Un admin
