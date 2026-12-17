@@ -211,8 +211,8 @@ pub enum Op {
     Notices,
 }
 
-/// Where a screen goes on a seat's desktop. A field absent: what the seat's compositor picks (the
-/// monitor's preferred mode, a place next to the others, a scale for its size, not turned).
+/// Where a screen goes on a seat's desktop. A field absent stays as the desktop has the screen
+/// (as its configuration says, or its compositor picked).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Place {

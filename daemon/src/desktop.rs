@@ -152,8 +152,10 @@ impl Placement {
     /// How `output` comes back among the screens as they are now (`mons`): where it was, and the
     /// screens that moved up meanwhile back where they were then, if that makes it fit; where
     /// it was if nothing is there; else where the compositor likes. Returns the place, and the
-    /// other screens to move (output, `XxY`).
-    fn back_among(&self, output: &str, mons: &[Monitor]) -> (Placement, Vec<(String, String)>) {
+    /// other screens to move: each as it is now (mode, scale, turn), where it was. All of it: a
+    /// rule that names a screen replaces the one for every screen (`output = ""`), and what it
+    /// leaves out is the compositor's default, not what that one said.
+    fn back_among(&self, output: &str, mons: &[Monitor]) -> (Placement, Vec<(String, Placement)>) {
         let mut at = self.clone();
         if !self.overlaps(output, mons) {
             return (at, Vec::new());
@@ -171,7 +173,7 @@ impl Placement {
             };
             if (x, y) != (m.x, m.y) {
                 (m.x, m.y) = (x, y);
-                moves.push((m.name.clone(), format!("{x}x{y}")));
+                moves.push((m.name.clone(), Placement::of(m)));
             }
         }
         if moves.is_empty() || self.overlaps(output, &then) || crowded(&then, output) {
@@ -316,6 +318,18 @@ pub fn lend_rule(output: &str) -> String {
     format!("hl.monitor({{ output = \"{output}\", leasable = true }})")
 }
 
+/// The rule that puts a screen of the desktop at `p`, as `p` says all of it.
+pub fn place_rule(output: &str, p: &Placement) -> String {
+    format!(
+        "hl.monitor({{ output = {}, mode = \"{}\", position = \"{}\", scale = \"{}\", transform = {} }})",
+        lua_str(output),
+        p.mode,
+        p.position,
+        p.scale,
+        p.transform
+    )
+}
+
 /// The rule that puts `output` back on the desktop, where it was (or where the compositor likes).
 /// A rule given at runtime is merged into the one the output has: `leasable` and `disabled` are
 /// said, or those of the configuration stay.
@@ -437,11 +451,8 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         }
         None => (None, Vec::new()),
     };
-    for (other, position) in &moves {
-        eval(&format!(
-            "hl.monitor({{ output = {}, position = \"{position}\" }})",
-            lua_str(other)
-        ))?;
+    for (other, place) in &moves {
+        eval(&place_rule(other, place))?;
     }
     eval(&back_rule(output, at.as_ref()))?;
     if all.remove(output).is_some() {
@@ -705,7 +716,14 @@ mod tests {
         let now = [lent.clone(), mon("eDP-1", 0, 2560), mon("DP-2", 6400, 3440)];
         let (at, moves) = p.back_among("HDMI-A-1", &now);
         assert_eq!(at.position, "0x0");
-        assert_eq!(moves, vec![("eDP-1".to_string(), "3840x0".to_string())]);
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].0, "eDP-1");
+        // all of it, as it is now: a rule naming the laptop's screen with only a position would
+        // give it the compositor's own scale (1.6 there), not the one every screen's rule said
+        assert_eq!(
+            place_rule(&moves[0].0, &moves[0].1),
+            r#"hl.monitor({ output = "eDP-1", mode = "2560x1440@60.00", position = "3840x0", scale = "1", transform = 0 })"#
+        );
         // nothing in its place: nothing moves
         let free = [
             lent.clone(),

@@ -159,7 +159,7 @@ credentials, the policy.
 | `setup-edit` | an admin | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named |
 | `settings` | anyone reads; admins and root change | `{transition?, notices?, hue?}`: what holds for the whole computer (`memory.json`); `hue` (0–359), the main desktop's palette the seats' colours turn from, as an admin's interface says it |
 | `seat-colour` | an admin, or root | `{seat, colour}`: one of the 16 seat colours, for a seat running or not yet |
-| `layout` | an admin, root, the user signed in at the seat | `{seat, output?, place?, forget?}`: where the seat's screens go on its desktop (`place`: `mode`, `position`, `scale`, `transform`; a field absent is the compositor's choice), kept in `memory.json`; answers with what is kept, the screens as the desktop has them, and those its user's configuration places (see below) |
+| `layout` | an admin, root, the user signed in at the seat | `{seat, output?, place?, forget?}`: where the seat's screens go on its desktop (`place`: `mode`, `position`, `scale`, `transform`; a field absent stays as the desktop has it), kept in `memory.json`; answers with what is kept, the screens as the desktop has them, and those its user's configuration places (see below) |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves
@@ -175,6 +175,12 @@ compositor's own sockets in their runtime directory (`daemon/src/layout.rs`). It
 socket that answers as that user (SO_PEERCRED), and reads at most 1 MiB of each answer. It puts the
 layout when the desktop starts, when a screen comes (`monitoradded`), when the configuration is
 reloaded (`configreloaded`: a reload drops runtime rules) and when the layout changes.
+
+Each rule says all of the screen's place, what the layout leaves out as the desktop has it now: a
+rule naming a screen replaces the configuration's rule for every screen (`output = ""`), and what
+it left out would be the compositor's default, not what that one said (a laptop's panel would get
+scale 1.6 where the configuration said 1). A screen not there gets its rule when it comes. The
+same holds for the screens of the main desktop that `reclaim` moves back.
 
 A screen the user's own configuration places is theirs. `hyprctl monitorrules` (Hyprland patch 0009)
 lists the monitor rules with whether the configuration said each: a rule of the configuration that

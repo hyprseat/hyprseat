@@ -77,16 +77,20 @@ pub fn normal(place: &Place) -> Result<Place, String> {
     })
 }
 
-/// The runtime rule that puts `output` where `place` says; what it does not say, the compositor
-/// picks. `output` is a checked output name (`seat::check_outputs`), `place` a checked place.
-pub fn rule(output: &str, place: &Place) -> String {
+/// The runtime rule that puts `output` where `place` says; what it does not say stays as the
+/// desktop has the screen now (`now`). All of it is said: a rule naming a screen replaces the one
+/// for every screen (`output = ""`), and what it left out would be the compositor's default, not
+/// what that one said. `output` is a checked output name (`seat::check_outputs`), `place` a
+/// checked place.
+pub fn rule(output: &str, place: &Place, now: Option<&Screen>) -> String {
     let p = place;
+    let scale = now.map(|s| s.scale.clone());
     format!(
         "hl.monitor({{ output = \"{output}\", mode = \"{}\", position = \"{}\", scale = \"{}\", transform = {} }})",
-        p.mode.as_deref().unwrap_or("preferred"),
-        p.position.as_deref().unwrap_or("auto"),
-        p.scale.as_deref().unwrap_or("auto"),
-        p.transform.unwrap_or(0)
+        p.mode.as_deref().or(now.map(|s| s.mode.as_str())).unwrap_or("preferred"),
+        p.position.as_deref().or(now.map(|s| s.position.as_str())).unwrap_or("auto"),
+        p.scale.as_deref().or(scale.as_deref()).unwrap_or("auto"),
+        p.transform.or(now.map(|s| s.transform)).unwrap_or(0)
     )
 }
 
@@ -271,9 +275,14 @@ impl Instance {
             self.request("/reload")?;
         }
         let theirs = self.configured().unwrap_or_default();
+        // only the screens there now: one that comes is put then (`monitoradded`), as it is then
+        let now = self.screens().unwrap_or_default();
         let mut put = Vec::new();
         for (output, place) in saved.iter().filter(|(o, _)| !theirs.contains(*o)) {
-            self.eval(&rule(output, place))?;
+            let Some(screen) = now.iter().find(|s| &s.name == output && !s.disabled) else {
+                continue;
+            };
+            self.eval(&rule(output, place, Some(screen)))?;
             put.push(output.clone());
         }
         Ok(put)
@@ -314,13 +323,30 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_says_everything_and_the_compositor_picks_what_is_not_said() {
+    fn a_rule_says_everything_and_what_the_place_does_not_stays_as_it_is() {
+        let now = Screen {
+            name: "eDP-1".into(),
+            mode: "2560x1600@240.00".into(),
+            position: "3840x0".into(),
+            scale: "1".into(),
+            transform: 0,
+            ..Screen::default()
+        };
         assert_eq!(
-            rule("DP-2", &place("2560x1440@144", "0x0", "1", 1)),
+            rule("DP-2", &place("2560x1440@144", "0x0", "1", 1), Some(&now)),
             r#"hl.monitor({ output = "DP-2", mode = "2560x1440@144", position = "0x0", scale = "1", transform = 1 })"#
         );
+        // only a position: the scale its configuration gave it (1), not the compositor's (1.6)
+        let only_at = Place {
+            position: Some("0x0".into()),
+            ..Place::default()
+        };
         assert_eq!(
-            rule("DP-2", &Place::default()),
+            rule("eDP-1", &only_at, Some(&now)),
+            r#"hl.monitor({ output = "eDP-1", mode = "2560x1600@240.00", position = "0x0", scale = "1", transform = 0 })"#
+        );
+        assert_eq!(
+            rule("DP-2", &Place::default(), None),
             r#"hl.monitor({ output = "DP-2", mode = "preferred", position = "auto", scale = "auto", transform = 0 })"#
         );
     }
