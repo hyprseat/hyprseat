@@ -6,6 +6,16 @@ description: Taking Hyprseat away, and what stays.
 Stop the seats first (`hyprseat status`, `hyprseat stop <seat>`), and put your screens back
 (`hyprseat reclaim <output>`).
 
+From the AUR packages:
+
+```sh
+sudo pacman -Rns hyprseat hyprseat-compositor   # or hyprseat-git hyprseat-compositor-git
+```
+
+Removing turns the login screen off and disables the services first. What stays is as below.
+
+From source:
+
 ```sh
 sudo scripts/install.sh uninstall       # Hyprseat: service, commands, interface, user services
 sudo scripts/dev-install.sh uninstall   # the patched compositor and the system files

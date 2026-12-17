@@ -80,7 +80,7 @@ system_files() {
     fi
     install -d -m755 "$PREFIX/share/hyprseat"
     rm -rf --one-file-system "$PREFIX/share/hyprseat/audio"
-    cp -r --no-preserve=ownership,mode "$HERE/packaging/audio" "$PREFIX/share/hyprseat/audio"
+    cp -R --no-preserve=ownership,mode "$HERE/packaging/audio" "$PREFIX/share/hyprseat/audio"
     chown -R root:root "$PREFIX/share/hyprseat/audio"
     find "$PREFIX/share/hyprseat/audio" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
     install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
@@ -119,7 +119,7 @@ install)
     # the interface: replaced whole, so that nothing of an older one stays
     rm -rf --one-file-system "$SHELL_DIR"
     install -d -m755 "$(dirname "$SHELL_DIR")"
-    cp -r --no-preserve=ownership,mode "$HERE/quickshell/hyprseat" "$SHELL_DIR"
+    cp -R --no-preserve=ownership,mode "$HERE/quickshell/hyprseat" "$SHELL_DIR"
     chown -R root:root "$SHELL_DIR"
     find "$SHELL_DIR" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
     install -Dm644 "$HERE/packaging/matugen/hyprseat.json" "$PREFIX/share/hyprseat/matugen/hyprseat.json"
@@ -139,7 +139,7 @@ install)
     systemctl restart hyprseatd.service
     # the seats' login screens: their own account, unless the policy names one already
     for _ in $(seq 50); do "$PREFIX/bin/hyprseat" policy >/dev/null 2>&1 && break; sleep 0.1; done
-    if ! "$PREFIX/bin/hyprseat" policy 2>/dev/null | grep -q '^greeter = '; then
+    if ! grep -q '^greeter = ' <<<"$("$PREFIX/bin/hyprseat" policy 2>/dev/null)"; then
         "$PREFIX/bin/hyprseat" policy add greeter hyprseat-greeter >/dev/null &&
             echo "the seats' login screens run as hyprseat-greeter"
     fi

@@ -6,6 +6,16 @@ description: Togliere Hyprseat, e cosa resta.
 Prima ferma le postazioni (`hyprseat status`, `hyprseat stop <postazione>`) e rimetti i tuoi
 schermi (`hyprseat reclaim <output>`).
 
+Dai pacchetti AUR:
+
+```sh
+sudo pacman -Rns hyprseat hyprseat-compositor   # o hyprseat-git hyprseat-compositor-git
+```
+
+Togliendoli si spengono prima la schermata d'accesso e i servizi. Ciò che resta è come qui sotto.
+
+Dai sorgenti:
+
 ```sh
 sudo scripts/install.sh uninstall       # Hyprseat: servizio, comandi, interfaccia, servizi utente
 sudo scripts/dev-install.sh uninstall   # il compositor con le patch e i file di sistema

@@ -3,9 +3,33 @@ title: Install
 description: What Hyprseat needs, and how to build and install it.
 ---
 
-Hyprseat is built from source for now; packages come later.
+## Arch Linux: from the AUR
 
-## What it needs
+```sh
+yay -S hyprseat          # the releases; or hyprseat-git, Hyprseat's main branch
+```
+
+Each brings its patched compositor (`hyprseat-compositor`, or `hyprseat-compositor-git`): Hyprland
+and Aquamarine with Hyprseat's patches, in `/opt/hyprseat`, next to your own Hyprland, which stays
+as it is. Building it takes a few minutes. Then:
+
+```sh
+sudo systemctl enable --now hyprseatd
+sudo hyprseat policy add admin $USER            # you manage the seats
+sudo systemctl --global enable hyprseat-provide hyprseat-panel
+```
+
+Sign out and pick **Hyprland (Hyprseat)** in SDDM. It is your Hyprland, with your configuration,
+on the patched compositor; the stock session stays there as a way back.
+
+The package installs the same files as [an install from source](#what-the-install-does), in the
+system's own directories (`/usr`, `/etc`), with the policy (`/etc/hyprseat/policy.conf`) and the
+PAM services kept across upgrades. It enables nothing by itself: the three commands above do.
+Removing it turns [the login screen](/hyprseat/guides/login-screen/) off first.
+
+## From source
+
+### What it needs
 
 - **A patched compositor**: Hyprland 0.57 and Aquamarine 0.16 with the patch series in
   [`patches/`](https://github.com/hyprseat/hyprseat/tree/main/patches) (also published as the
@@ -21,7 +45,7 @@ Hyprseat is built from source for now; packages come later.
 - The screens of one seat come from one graphics card. On a laptop with two (Intel and NVIDIA),
   `hyprseat outputs` shows which port is on which.
 
-## Build and install
+### Build and install
 
 ```sh
 git clone https://github.com/hyprseat/hyprseat && cd hyprseat
@@ -33,7 +57,7 @@ sudo scripts/install.sh                               # builds Hyprseat and inst
 Then log out and pick **Hyprland (Hyprseat)** in SDDM. It is your Hyprland, with your
 configuration, on the patched compositor. The stock session stays there as a way back.
 
-## What the install does
+### What the install does
 
 `install.sh`:
 

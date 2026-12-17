@@ -3,9 +3,33 @@ title: Installazione
 description: Cosa serve a Hyprseat, e come compilarlo e installarlo.
 ---
 
-Per ora Hyprseat si compila dai sorgenti; i pacchetti arriveranno dopo.
+## Arch Linux: da AUR
 
-## Cosa serve
+```sh
+yay -S hyprseat          # le release; o hyprseat-git, il branch main di Hyprseat
+```
+
+Ognuno porta il suo compositor con le patch (`hyprseat-compositor`, o `hyprseat-compositor-git`):
+Hyprland e Aquamarine con le patch di Hyprseat, in `/opt/hyprseat`, accanto al tuo Hyprland, che
+resta com'è. Compilarlo richiede qualche minuto. Poi:
+
+```sh
+sudo systemctl enable --now hyprseatd
+sudo hyprseat policy add admin $USER            # gestisci tu le postazioni
+sudo systemctl --global enable hyprseat-provide hyprseat-panel
+```
+
+Esci e scegli **Hyprland (Hyprseat)** in SDDM. È il tuo Hyprland, con la tua configurazione, sul
+compositor con le patch; la sessione normale resta lì come via di ritorno.
+
+Il pacchetto installa gli stessi file di [un'installazione dai sorgenti](#cosa-fa-linstallazione),
+nelle cartelle del sistema (`/usr`, `/etc`), e conserva negli aggiornamenti la policy
+(`/etc/hyprseat/policy.conf`) e i servizi PAM. Da solo non abilita nulla: lo fanno i tre comandi
+qui sopra. Toglierlo spegne prima [la schermata d'accesso](/hyprseat/it/guides/login-screen/).
+
+## Dai sorgenti
+
+### Cosa serve
 
 - **Un compositor con le patch**: Hyprland 0.57 e Aquamarine 0.16 con la serie di patch in
   [`patches/`](https://github.com/hyprseat/hyprseat/tree/main/patches) (pubblicate anche come
@@ -21,7 +45,7 @@ Per ora Hyprseat si compila dai sorgenti; i pacchetti arriveranno dopo.
 - Gli schermi di una postazione vengono da una sola scheda video. Su un portatile con due schede
   (Intel e NVIDIA), `hyprseat outputs` mostra quale porta sta su quale.
 
-## Compilare e installare
+### Compilare e installare
 
 ```sh
 git clone https://github.com/hyprseat/hyprseat && cd hyprseat
@@ -33,7 +57,7 @@ sudo scripts/install.sh                               # compila e installa Hyprs
 Poi esci e scegli **Hyprland (Hyprseat)** in SDDM. È il tuo Hyprland, con la tua configurazione,
 sul compositor con le patch. La sessione normale resta lì come via di ritorno.
 
-## Cosa fa l'installazione
+### Cosa fa l'installazione
 
 `install.sh`:
 

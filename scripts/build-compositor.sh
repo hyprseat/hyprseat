@@ -11,8 +11,8 @@
 # the sources. $HYPRSEAT_BUILD_DIR keeps the sources and builds (a temporary directory otherwise).
 set -euo pipefail
 
-AQUAMARINE_TAG=v0.16.0
-HYPRLAND_TAG=v0.57.2
+AQUAMARINE_TAG=${AQUAMARINE_TAG:-v0.16.0}
+HYPRLAND_TAG=${HYPRLAND_TAG:-v0.57.2}
 PREFIX=/opt/hyprseat
 
 stage=$(realpath -m "${1:?usage: build-compositor.sh <stage>}")
@@ -47,7 +47,8 @@ DESTDIR=$stage cmake --install "$work/aquamarine/build" >/dev/null
 
 # Hyprland builds against the staged Aquamarine and finds it in /opt/hyprseat/lib when it runs
 mkdir -p "$work/pkgconfig"
-sed "s|^prefix=.*|prefix=$stage$PREFIX|" "$stage$PREFIX/lib/pkgconfig/aquamarine.pc" >"$work/pkgconfig/aquamarine.pc"
+# (every path in it: the include directory is written out, not relative to prefix)
+sed "s|$PREFIX|$stage$PREFIX|g" "$stage$PREFIX/lib/pkgconfig/aquamarine.pc" >"$work/pkgconfig/aquamarine.pc"
 PKG_CONFIG_PATH=$work/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH} \
     cmake -S "$work/Hyprland" -B "$work/Hyprland/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DCMAKE_INSTALL_LIBDIR=lib \
@@ -58,7 +59,7 @@ DESTDIR=$stage cmake --install "$work/Hyprland/build" >/dev/null
 install -Dm644 "$work/versions" "$stage$PREFIX/share/hyprseat/versions"
 
 # nothing of the build's paths in what runs
-if readelf -d "$stage$PREFIX/bin/Hyprland" | grep -E 'R(UN)?PATH' | grep -qv "\[$PREFIX/lib\]"; then
+if grep -E 'R(UN)?PATH' <<<"$(readelf -d "$stage$PREFIX/bin/Hyprland")" | grep -v "\[$PREFIX/lib\]" >/dev/null; then
     echo "Hyprland's runpath is not $PREFIX/lib only:" >&2
     readelf -d "$stage$PREFIX/bin/Hyprland" | grep -E 'R(UN)?PATH' >&2
     exit 1

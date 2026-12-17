@@ -69,6 +69,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-17" type="development">
+      <description>
+        <p>A new interface in the colours of your desktop, with a quick panel and a screen with the
+        seat's name instead of black; seats back by themselves after a suspend; faster handovers;
+        a guide in English and Italian; packages for Arch Linux.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-16" type="development">
       <description>
         <p>The app, the seat user’s panel and saved setups; devices of every kind, given or shared; a

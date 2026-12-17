@@ -1,0 +1,87 @@
+# Every day: has Hyprland or Aquamarine made a release newer than the one Hyprseat's patches are
+# for? If so (and every Monday on the pinned ones, against Arch's current libraries), builds the
+# compositor with patches/ on it, and says how it went in one issue labelled "upstream", kept up
+# to date: whether every patch applies and the build passes, or where it stops.
+name: Upstream
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    if: github.repository == 'hyprseat/hyprseat'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Dependencies
+        run: >-
+          pacman -Syu --noconfirm --needed
+          base-devel git github-cli cmake ninja meson glaze hyprland-protocols hyprwayland-scanner
+          wayland-protocols xorgproto cairo glib2 glslang hyprcursor hyprgraphics hyprlang
+          hyprutils hyprwire lcms2 libcanberra libdisplay-info libdrm libei libglvnd libinput
+          libx11 libxcb libxcomposite libxcursor libxfixes libxkbcommon libxrender lua mesa
+          muparser pango pixman re2 sdbus-cpp seatd tomlplusplus util-linux-libs wayland
+          xcb-proto xcb-util xcb-util-errors xcb-util-image xcb-util-keysyms xcb-util-renderutil
+          xcb-util-wm
+      - uses: actions/checkout@v5
+      - name: Releases
+        id: releases
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/upstream-check.sh | tee releases.txt
+          newer=no
+          while read -r name pinned latest; do [ "$pinned" = "$latest" ] || newer=yes; done < releases.txt
+          monday=no; [ "$(date -u +%u)" = 1 ] && monday=yes
+          echo "newer=$newer" >> "$GITHUB_OUTPUT"
+          { [ $newer = yes ] || [ $monday = yes ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; } &&
+            echo "build=yes" >> "$GITHUB_OUTPUT" || echo "build=no" >> "$GITHUB_OUTPUT"
+      - name: Build with the patches
+        id: build
+        if: steps.releases.outputs.build == 'yes'
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          if su builder -c "cd '$GITHUB_WORKSPACE' && git config --global --add safe.directory '$GITHUB_WORKSPACE' && scripts/upstream-check.sh build" > build.log 2>&1; then
+            echo "ok=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=no" >> "$GITHUB_OUTPUT"
+          fi
+          tail -40 build.log
+      - name: Report
+        if: steps.releases.outputs.build == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OK: ${{ steps.build.outputs.ok }}
+          NEWER: ${{ steps.releases.outputs.newer }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gh label create upstream --color c5def5 --description "Hyprland and Aquamarine releases" 2>/dev/null || true
+          if [ "$OK" = yes ]; then verdict="every patch applies and the compositor builds"; else verdict="**it does not build**: see the end of the log below"; fi
+          {
+            echo "Releases (pinned → latest):"
+            echo
+            sed 's/^\(\S*\) \(\S*\) \(\S*\)$/- \1: \2 → \3/' releases.txt
+            echo
+            echo "On the latest releases, with \`patches/\`: $verdict. [The run]($RUN)."
+            echo
+            echo '```'
+            grep -E "patches|error|FAILED|Patch failed|does not apply" build.log | tail -20
+            echo '```'
+          } > report.md
+          title="Upstream: $(tr '\n' ' ' < releases.txt | awk '{print "aquamarine " $3 ", Hyprland " $6}')"
+          issue=$(gh issue list --label upstream --state open --json number --jq '.[0].number')
+          if [ "$NEWER" = no ] && [ "$OK" = yes ]; then
+            # nothing new and all well: close what was open
+            [ -z "$issue" ] || gh issue close "$issue" --comment "$(cat report.md)"
+          elif [ -n "$issue" ]; then
+            gh issue edit "$issue" --title "$title" --body-file report.md
+          else
+            gh issue create --label upstream --title "$title" --body-file report.md
+          fi

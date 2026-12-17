@@ -114,7 +114,13 @@ gadgets (`dummy_hcd`). They don't exercise the NVIDIA driver.
 
 ## Install
 
-You need:
+On Arch Linux, from the AUR: `hyprseat` (releases) or `hyprseat-git` (main), each with its
+patched compositor; then `sudo systemctl enable --now hyprseatd`, `sudo hyprseat policy add admin
+$USER`, `sudo systemctl --global enable hyprseat-provide hyprseat-panel`, and sign in to
+**Hyprland (Hyprseat)**. The [guide](https://hyprseat.github.io/hyprseat/start/install/) says
+more. PKGBUILDs: [`packaging/arch/`](packaging/arch/).
+
+From source, you need:
 - Hyprland 0.57 and Aquamarine 0.16 with the patch series in `patches/` (also the `hyprseat/*`
   branches of the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), built for `/opt/hyprseat`
   next to your own Hyprland, which stays as it is;
@@ -227,8 +233,8 @@ for whatever is plugged in there.
 - [x] **M8**: robustness: resume from suspend, locking and VT switches, a crash of the desktop
   lending the screens; faster handovers.
 - [x] **M9**: [a documentation site](https://hyprseat.github.io/hyprseat/), in English and Italian.
-- [ ] **M10**: packages (AUR), following Hyprland's releases (a rebase of the patches on each,
-  tested), more hardware (hybrid laptops, other GPUs).
+- [x] **M10**: packages (AUR); a daily check that the patches still apply and build on
+  Hyprland's and Aquamarine's new releases. More hardware (other GPUs, desktops) comes with use.
 - [ ] **M11**: a seat with screens on two graphics cards (a hybrid laptop's ports are split
   between them).
 

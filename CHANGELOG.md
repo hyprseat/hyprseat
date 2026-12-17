@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.0-alpha — 2026-12-17
 
 **A new interface** (Quickshell, in the colours of your desktop), in place of the GTK app
 - A window: seats, screens, devices, drives, setups, people, the system, settings; a quick panel by
@@ -24,9 +24,13 @@
 - `start` refuses screens on two graphics cards with a clear message; the app does not offer them.
 - The service creates `/run/udev/rules.d` itself (it failed on a fresh boot without it).
 
-**Documentation**
+**Documentation and packages**
 - A guide, in English and Italian: https://hyprseat.github.io/hyprseat/. The app's Guide opens
   it, in its language.
+- Packages for Arch Linux (AUR): `hyprseat` from the releases and `hyprseat-git` from main, each
+  with its patched compositor (`hyprseat-compositor`, in `/opt/hyprseat`).
+- A daily check of Hyprland's and Aquamarine's releases: whether the patches still apply and
+  build, in an issue labelled `upstream`.
 
 **Fixed**
 - After a resume from suspend the laptop panel could stay black (input and the lock screen still
