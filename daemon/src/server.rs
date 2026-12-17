@@ -318,7 +318,7 @@ impl Daemon {
                     // after the primary session restored its own screens (when its VT is back)
                     thread::spawn(move || {
                         thread::sleep(Duration::from_secs(2));
-                        d2.relet_seats();
+                        d2.resume_seats();
                     });
                 }
                 slept = now;
@@ -875,11 +875,11 @@ impl Daemon {
     }
 
     /// Tells the seats of `uid` waiting for their output that a provider is there.
-    /// Every running seat asks for its outputs again, on a new lease (`seat::Seat::relet`).
-    fn relet_seats(&self) {
+    /// Every running seat's compositor restores its outputs (`seat::Seat::resumed`).
+    fn resume_seats(&self) {
         for e in self.seats.lock().unwrap().values() {
             if let State::Running { wake, live, .. } = &e.state {
-                live.relet.store(true, Ordering::SeqCst);
+                live.resumed.store(true, Ordering::SeqCst);
                 let _ = write_byte(wake);
             }
         }

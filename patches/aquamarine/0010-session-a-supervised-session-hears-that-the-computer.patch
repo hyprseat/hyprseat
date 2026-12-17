@@ -1,0 +1,77 @@
+From 037e0efa28e2da9631a92c86d1e1e2ea9cfe9a86 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 04:41:14 +0100
+Subject: [PATCH] session: a supervised session hears that the computer resumed
+ (RESUMED)
+
+A session on a VT restores its outputs when the VT comes back after a suspend; a supervised one
+has no VT and went on drawing on whatever the console and its lessor had left of its CRTCs. The
+supervisor's RESUMED (0x05) makes the session inactive and active again, as across a VT switch,
+and the DRM backend restores its outputs.
+---
+ src/backend/Supervisor.cpp | 21 +++++++++++++++++++++
+ src/backend/Supervisor.hpp |  1 +
+ 2 files changed, 22 insertions(+)
+
+diff --git a/src/backend/Supervisor.cpp b/src/backend/Supervisor.cpp
+index d8d2733..8d99708 100644
+--- a/src/backend/Supervisor.cpp
++++ b/src/backend/Supervisor.cpp
+@@ -39,6 +39,7 @@ namespace {
+         MSG_DRM_REVOKED  = 0x02,
+         MSG_INPUT_ADD    = 0x03,
+         MSG_INPUT_REMOVE = 0x04,
++        MSG_RESUMED      = 0x05,
+         MSG_HELLO        = 0x80,
+         MSG_ACK          = 0x81,
+     };
+@@ -256,6 +257,7 @@ void CSessionSupervisor::dispatch() {
+                 case MSG_DRM_REVOKED: status = fd.isValid() ? -EPROTO : revokeDRMDevice(); break;
+                 case MSG_INPUT_ADD: status = fd.isValid() ? addInput(msg.device, std::move(fd)) : -EPROTO; break;
+                 case MSG_INPUT_REMOVE: status = fd.isValid() ? -EPROTO : removeInput(msg.device); break;
++                case MSG_RESUMED: status = fd.isValid() ? -EPROTO : resumed(); break;
+                 default: break;
+             }
+         }
+@@ -323,6 +325,25 @@ int32_t CSessionSupervisor::revokeDRMDevice() {
+     return 0;
+ }
+ 
++// The computer is back from a suspend. A session on a VT is told by the VT coming back, and
++// restores its outputs then; a supervised one has no VT, so the supervisor says it: the session
++// goes inactive and active again, as across a VT switch, and the DRM backend restores what it
++// drives (the console may have had the screens meanwhile).
++int32_t CSessionSupervisor::resumed() {
++    const auto SESSION = session.lock();
++    if (!SESSION)
++        return -ENODEV;
++
++    if (!drmDevice || drmRevoked)
++        return 0;
++
++    SESSION->active = false;
++    SESSION->events.changeActive.emit();
++    SESSION->active = true;
++    SESSION->events.changeActive.emit();
++    return 0;
++}
++
+ int32_t CSessionSupervisor::addInput(uint32_t id, CFileDescriptor&& fd) {
+     const auto SESSION = session.lock();
+     if (!SESSION || !SESSION->libinputHandle || !SESSION->udevHandle)
+diff --git a/src/backend/Supervisor.hpp b/src/backend/Supervisor.hpp
+index a418331..e388bea 100644
+--- a/src/backend/Supervisor.hpp
++++ b/src/backend/Supervisor.hpp
+@@ -64,6 +64,7 @@ namespace Aquamarine {
+ 
+         int32_t                                   setDRMDevice(Hyprutils::OS::CFileDescriptor&& fd);
+         int32_t                                   revokeDRMDevice();
++        int32_t                                   resumed();
+         int32_t                                   addInput(uint32_t id, Hyprutils::OS::CFileDescriptor&& fd);
+         int32_t                                   removeInput(uint32_t id);
+ 
+-- 
+2.56.1
+

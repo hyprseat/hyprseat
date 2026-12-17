@@ -43,6 +43,7 @@ received.
 | 0x02 | `DRM_REVOKED` | sup → AQ | — | The current DRM fd lost its objects (lease revoked). Outputs are removed and the compositor keeps running without them. |
 | 0x03 | `INPUT_ADD` | sup → AQ | evdev fd | Add input device `device`. |
 | 0x04 | `INPUT_REMOVE` | sup → AQ | — | Remove input device `device` and close its fd. |
+| 0x05 | `RESUMED` | sup → AQ | — | The computer is back from a suspend: the session goes inactive and active again, as across a VT switch, and the DRM backend restores its outputs (the console may have had the screens meanwhile). A compositor without it answers `-EPROTO`. |
 
 ### Startup
 1. Aquamarine sends `HELLO`.

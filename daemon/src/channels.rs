@@ -24,6 +24,8 @@ impl Supervisor {
     pub const DRM_REVOKED: u16 = 0x02;
     pub const INPUT_ADD: u16 = 0x03;
     pub const INPUT_REMOVE: u16 = 0x04;
+    /// Back from a suspend: restore the outputs, as after a VT switch (patch 0010).
+    pub const RESUMED: u16 = 0x05;
     pub const HELLO: u16 = 0x80;
     pub const ACK: u16 = 0x81;
     const SIZE: usize = 20;

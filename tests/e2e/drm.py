@@ -134,6 +134,13 @@ class Master:
             if ret < 0:
                 raise OSError(-ret, f"drmModeSetCrtc({pipe.crtc}, off)")
 
+    def turn_off(self, pipe):
+        """One pipe off, as its lessor may (what the primary session does to a leased CRTC the
+        console left driving one of its own connectors)."""
+        ret = _setCrtc(self.fd, pipe.crtc, 0, 0, 0, None, 0, None)
+        if ret < 0:
+            raise OSError(-ret, f"drmModeSetCrtc({pipe.crtc}, off)")
+
     def close(self):
         if self.fd >= 0:
             os.close(self.fd)

@@ -175,6 +175,16 @@ class LeasableOutput(Case):
         self.assert_shows(b, self.v2, "Virtual-2")
         self.assertEqual(a.monitors().get("Virtual-2"), False)
 
+    def test_b_back_from_a_suspend_lights_its_output_again(self):
+        a, _, b = self.chain()
+        self.assert_shows(b, self.v2, "Virtual-2")
+        # what a resume can leave: the lessee's CRTC off (the console had it; the lessor unbound it)
+        self.master.turn_off(self.v2)
+        wait_for(lambda: not self.master.scanout(self.v2), 5, "Virtual-2 to go dark")
+        self.assertEqual(b.supervisor.request(Supervisor.RESUMED), 0)
+        self.assert_shows(b, self.v2, "Virtual-2")
+        self.assertTrue(self.master.scanout(self.v1), "A stopped showing its desktop")
+
     def test_agent_crash_revokes_and_b_recovers(self):
         a, agent, b = self.chain()
 
