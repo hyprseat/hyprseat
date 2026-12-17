@@ -14,6 +14,7 @@ import errno
 import json
 import os
 import pwd
+import select
 import re
 import shutil
 import signal
@@ -1063,25 +1064,53 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn("no output Virtual-9", r.stderr)
 
     def test_the_app_shows_what_runs(self):
-        """The app against the real daemon, in a headless weston: every answer it asks for parses, and
-        it draws (HYPRSEAT_E2E_KEEP=1 keeps the screenshot, in the test's workdir: look at it)."""
+        """The interface's bridge (`hyprseat-app --bridge`, what quickshell/hyprseat talks to) against
+        the real daemon: every kind the interface reads is answered, and the seats name the one
+        running. (Its look is tests/ui/shot.sh's, against the stand-in service.)"""
         app = ROOT / "target/debug/hyprseat-app"
-        if not app.exists() or not shutil.which("weston"):
-            self.skipTest("no app build (cargo build) or no weston")
+        if not app.exists():
+            self.skipTest("no app build (cargo build)")
         self.start_a()
         self.start_seat()
-        shots = Path(self.workdir) / "app"
-        shots.mkdir()
-        os.chown(shots, *self.user)
         uid, gid = self.user
-        r = subprocess.run(["bash", str(ROOT / "tests/gui/shot.sh"), str(shots), "--page", "seats"],
-                           env={"PATH": "/usr/bin", "HOME": pwd.getpwuid(uid).pw_dir,
-                                "HYPRSEAT_SOCKET": str(self.socket), "HYPRSEAT_APP": str(app), "SHOT_WAIT": "4"},
-                           capture_output=True, text=True, timeout=90, user=uid, group=gid, extra_groups=[])
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(list(shots.glob("*.png")), r.stderr)
-        failed = [line for line in r.stderr.splitlines() if line.startswith("hyprseat-app: ")]
-        self.assertEqual(failed, [], "requests of the app failed")
+        state = Path(self.workdir) / "app-state"
+        state.mkdir()
+        os.chown(state, uid, gid)
+        bridge = subprocess.Popen([str(app), "--bridge"],
+                                  env={"PATH": "/usr/bin", "HOME": pwd.getpwuid(uid).pw_dir,
+                                       "XDG_STATE_HOME": str(state), "HYPRSEAT_SOCKET": str(self.socket)},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, user=uid, group=gid, extra_groups=[])
+        ops = ["status", "devices", "outputs", "media", "audio", "policy", "setups", "notices", "settings",
+               "strings", "recent"]
+        for i, op in enumerate(ops):
+            bridge.stdin.write(json.dumps({"id": i, "op": op}) + "\n")
+        bridge.stdin.flush()
+        answers, events = {}, {}
+        deadline = time.monotonic() + 20
+        while len(answers) < len(ops) and time.monotonic() < deadline:
+            if not select.select([bridge.stdout], [], [], 1)[0]:
+                continue
+            line = bridge.stdout.readline()
+            if not line:
+                break
+            msg = json.loads(line)
+            if "event" in msg:
+                events[msg["event"]] = msg["data"]
+            elif "id" in msg:
+                answers[ops[msg["id"]]] = msg
+        bridge.stdin.close()
+        bridge.wait(timeout=10)
+        err = bridge.stderr.read()
+        self.assertEqual(sorted(answers), sorted(ops), err)
+        failed = {op: a.get("error") for op, a in answers.items() if not a.get("ok")}
+        # the tests' daemon runs without the audio broker: the interface says so on its page
+        if (failed.get("audio") or {}).get("raw") == "no audio broker":
+            del failed["audio"]
+        if failed:
+            self.fail(f"requests of the interface failed: {json.dumps(failed)}")
+        seats = [s["seat"] for s in answers["status"].get("seats", [])]
+        self.assertIn("e2e", seats, answers["status"])
 
     def identify(self, *args, user=None):
         uid, gid = user or self.user
@@ -1211,10 +1240,10 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn("is not an admin", self.cli("colour", "e2e", "3", user=ids("mslab15")).stderr)
         self.assertIn("1 to 16", self.cli("colour", "e2e", "17").stderr)
         # what holds for the whole computer: anyone reads it, admins change it
-        self.assertEqual(self.cli("settings", user=ids("mslab15")).stdout, "transition\ton\nnotices\ton\n")
+        self.assertEqual(self.cli("settings", user=ids("mslab15")).stdout, "transition\ton\nnotices\ton\ncountdown\ton\n")
         self.assertIn("is not an admin", self.cli("settings", "notices", "off", user=ids("mslab15")).stderr)
         r = self.cli("settings", "notices", "off")
-        self.assertEqual(r.stdout, "transition\ton\nnotices\toff\n", r.stderr)
+        self.assertEqual(r.stdout, "transition\ton\nnotices\toff\ncountdown\ton\n", r.stderr)
         # no notices: a stop with grace still waits, and tells nobody
         self.assertEqual(self.cli("stop", "--grace", "1", "e2e").returncode, 0)
         wait_for(lambda: "e2e" not in self.cli("status").stdout, 10, "the seat to stop")
@@ -1222,7 +1251,7 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.cli("notices", user=ids("mslab14")).stdout, "")
         # all of it kept across a restart
         self.restart_daemon()
-        self.assertEqual(self.cli("settings").stdout, "transition\ton\nnotices\toff\n")
+        self.assertEqual(self.cli("settings").stdout, "transition\ton\nnotices\toff\ncountdown\ton\n")
         self.provider.stop()
         self.provider = self.spawn(Provider("provider-again", self.workdir, self.cli_path, self.socket,
                                             self.a_env(), self.user))
@@ -1664,7 +1693,7 @@ class DaemonSeat(unittest.TestCase):
         self.assertNotIn("HSTEST", self.cli("media", user=ids("mslab15")).stdout)
         # unplugged, the seat's port is listed by what was on it
         (st.dir / "UDC").write_text("\n")
-        empty = rf"^{re.escape(st.port)}\tunplugged\t\S+\tport,storage\tseat e2e\tHyprseat test stick$"
+        empty = rf"^{re.escape(st.port)}\tunplugged\t\S+\tport,storage\tseat e2e\tHyprseat test stick(\t.*)?$"
         try:
             wait_for(lambda: re.search(empty, self.cli("devices").stdout, re.M), 10, "the empty port, by what was on it")
         except TimeoutError:

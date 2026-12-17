@@ -283,6 +283,9 @@ pub struct Seat {
     greeter: Option<Greeter>,
     /// udev's events: a device of the seat may have come back (a replug, a resume).
     udev: Option<OwnedFd>,
+    /// How long each step of the start (then of the stop) took, for the log: where a slow start
+    /// or stop spends its time.
+    pub phases: Phases,
 }
 
 const EVIOCREVOKE: libc::c_ulong = 0x4004_4591; // _IOW('E', 0x91, int)
@@ -295,6 +298,40 @@ fn is_drm(fd: &OwnedFd) -> bool {
         libc::fstat(fd.as_raw_fd(), &mut st) == 0
             && st.st_mode & libc::S_IFMT == libc::S_IFCHR
             && libc::major(st.st_rdev) == 226
+    }
+}
+
+/// The steps of a start and how long each took.
+#[derive(Debug, Default)]
+pub struct Phases {
+    steps: Vec<(&'static str, Duration)>,
+    since: Option<Instant>,
+}
+
+impl Phases {
+    /// Starts timing the next step.
+    pub fn begin(&mut self) {
+        self.since = Some(Instant::now());
+    }
+
+    /// Ends the step begun last, under `name`, and begins the next.
+    pub fn mark(&mut self, name: &'static str) {
+        let now = Instant::now();
+        if let Some(t) = self.since {
+            self.steps.push((name, now - t));
+        }
+        self.since = Some(now);
+    }
+
+    /// "3.6 s: input 0.1, session 2.2, lease 1.1, devices 0.2".
+    pub fn summary(&self) -> String {
+        let total: Duration = self.steps.iter().map(|(_, d)| *d).sum();
+        let steps: Vec<String> = self
+            .steps
+            .iter()
+            .map(|(n, d)| format!("{n} {:.2}", d.as_secs_f64()))
+            .collect();
+        format!("{:.2} s: {}", total.as_secs_f64(), steps.join(", "))
     }
 }
 
@@ -315,9 +352,12 @@ impl Seat {
         greeter: Option<User>,
         splash: Option<crate::show::Splash>,
     ) -> Result<Seat> {
+        let mut phases = Phases::default();
+        phases.begin();
         // all or nothing by itself
         let uid = spec.user.as_ref().map(|u| u.uid);
         input::isolate(&cfg.host, &spec.name, &spec.devices, uid)?;
+        phases.mark("input");
         let live = Arc::new(Live::default());
         *live.user.lock().unwrap() = spec.user.as_ref().map(|u| u.name.clone());
         *live.splash.lock().unwrap() = splash;
@@ -333,6 +373,7 @@ impl Seat {
             udev: unix::udev_monitor()
                 .inspect_err(|e| eprintln!("hyprseatd: udev monitor: {e}"))
                 .ok(),
+            phases,
         };
         let started = match (&seat.spec.user, greeter) {
             (Some(u), _) => {
@@ -421,6 +462,8 @@ impl Seat {
         c.supervisor
             .hello(Duration::from_secs(10))
             .map_err(failed("the compositor did not start"))?;
+        // the session helper, PAM (and the user's systemd), the compositor's own start
+        self.phases.mark("session");
         let agent = self.agent.as_ref().ok_or_else(|| {
             Error::Failed(format!(
                 "{} is not available now",
@@ -434,7 +477,10 @@ impl Seat {
             let agent = self.agent.as_ref().unwrap();
             match agent.next(Some(left)).map_err(failed("the agent"))? {
                 Some(AgentEvent::Granted(lease)) => {
+                    // the primary session's side: its screens off, the lease made
+                    self.phases.mark("lease");
                     self.give_lease(lease)?;
+                    self.phases.mark("handed");
                     break;
                 }
                 Some(AgentEvent::Denied) => {
@@ -453,6 +499,7 @@ impl Seat {
             }
         }
         self.reconcile(cfg);
+        self.phases.mark("devices");
         if self
             .compositor
             .as_ref()
@@ -556,6 +603,7 @@ impl Seat {
         }
         stop_child(&mut c.child);
         self.live.pid.store(0, Ordering::SeqCst);
+        self.phases.mark("session");
         if self.live.leased.swap(false, Ordering::SeqCst) {
             if let Some(agent) = &self.agent {
                 let _ = agent.release();
@@ -577,6 +625,8 @@ impl Seat {
                 }
             }
         }
+        // the primary session's side: the lease ended, its screens back
+        self.phases.mark("lease");
         self.live.greeter.store(false, Ordering::SeqCst);
     }
 
@@ -1111,9 +1161,13 @@ impl Seat {
 
     /// Ends the seat; every step is attempted. Idempotent on what it already undid.
     pub fn stop(&mut self, cfg: &Config) {
+        self.phases = Phases::default();
+        self.phases.begin();
         // nobody will carry out what is still asked: whoever waits hears so
         self.live.requests.lock().unwrap().clear();
         self.audio_follows_user(cfg, None);
+        self.phases.mark("audio");
+        // marks "session" and "lease"
         self.retire();
         if let Some(agent) = self.agent.take() {
             let _ = agent.release();
@@ -1129,6 +1183,7 @@ impl Seat {
             }
             self.isolated = false;
         }
+        self.phases.mark("devices");
     }
 }
 

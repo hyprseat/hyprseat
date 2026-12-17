@@ -2744,7 +2744,7 @@ impl Daemon {
                 live: seat.live(),
             };
         }
-        log(format!("{id}: running"));
+        log(format!("{id}: running ({})", seat.phases.summary()));
         self.sync_audio();
         let d = Arc::clone(self);
         let port = Port {
@@ -2763,7 +2763,7 @@ impl Daemon {
                 b.unroute_seat(&id);
             }
             d.gone.notify_all();
-            log(format!("{id}: ended"));
+            log(format!("{id}: ended ({})", seat.phases.summary()));
             d.sync_audio();
         });
         Response::ok()
