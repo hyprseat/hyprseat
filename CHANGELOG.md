@@ -21,6 +21,10 @@
   rule says: bit depth, colours, VRR, not only mode, position, scale and turn. Hyprland patch 0010
   adds `inherit = true` to `hl.monitor`: a rule given at runtime starts as the one the screen has.
   Seats' layouts use it too.
+- Lending or taking back a screen no longer slides the desktop's other screens (and their windows)
+  to new places and back: they stay where they are.
+- A screen lent after another took that one's workspaces with it: taken back, it pulled them off
+  the first one, which came back on a new empty workspace. Each screen now takes back only its own.
 
 **Seats on two graphics cards**
 - A seat's screens can be on different graphics cards: on a hybrid laptop, one on Intel's ports and

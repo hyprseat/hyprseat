@@ -185,9 +185,15 @@ the desktop has it now. A compositor without 0010 refuses `inherit`: the rule is
 without it. A screen not there gets its rule when it comes.
 
 The same holds for the main desktop's screens: `lend`, `reclaim`, and the screens `reclaim` moves
-back. A screen taken back at a position of its own would push the screens the compositor places
-itself (`auto`) after it, so `reclaim` first keeps the desktop's other screens where they are
-(only with 0010: a rule without `inherit` would lose what their own rule says).
+back. When a screen goes or comes, the compositor places again the screens it places itself
+(`auto`): they slid, their windows with them, and one taken back at a position of its own pushed
+them after it. So `lend` and `reclaim` keep the desktop's other screens where they are, in the same
+`eval` as the screen's own rule (one change, nothing moves twice). Only with 0010: a rule without
+`inherit` would lose what their own rule says; whether the compositor knows it is asked with a
+rule that changes nothing (the screen as leasable as it is).
+
+A screen lent keeps the workspaces it had, to take them back with it; not those of a screen lent
+before it, which the compositor put on it when that one went: those go back to that one.
 
 A screen the user's own configuration places is theirs. `hyprctl monitorrules` (Hyprland patch 0009)
 lists the monitor rules with whether the configuration said each: a rule of the configuration that

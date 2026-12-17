@@ -1195,6 +1195,35 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: where() == before, 10, f"the screens where they were: {before}, not {where()}")
         self.assertEqual(mons()["Virtual-2"]["colorManagementPreset"], "wide")
 
+    def test_lending_and_taking_back_screens_leaves_the_others_as_they_were(self):
+        """Each screen shows its workspace with its window; the first and the last are lent, then
+        taken back: the one in the middle never moves nor changes workspace, the others come back
+        with theirs."""
+        config = 'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })\n' + "".join(
+            f'hl.window_rule({{ match = {{ class = "w{i}" }}, workspace = "{i} silent" }})\n' for i in (1, 2, 3))
+        a = self.start_a(outputs=3, leasable=False, config=config)
+        wait_for(lambda: all(a.monitors().get(f"Virtual-{i}") for i in (1, 2, 3)), 10, "three screens on A")
+        mons = lambda: {m["name"]: m for m in a.hyprctl("monitors", "all")}
+        for i in (1, 2, 3):
+            a.hyprctl("dispatch", f'hl.dsp.focus({{ monitor = "Virtual-{i}" }})', as_json=False)
+            a.hyprctl("dispatch", f'hl.dsp.focus({{ workspace = "{i}" }})', as_json=False)
+            a.eval(f'hl.exec_cmd("foot --app-id=w{i}")')
+        wait_for(lambda: len(a.hyprctl("clients")) == 3, 15, "three windows")
+        a.hyprctl("dispatch", 'hl.dsp.focus({ monitor = "Virtual-2" })', as_json=False)
+        state = lambda: {n: (m["x"], m["activeWorkspace"]["name"], m["focused"]) for n, m in mons().items() if not m["disabled"]}
+        wait_for(lambda: state()["Virtual-2"][1:] == ("2", True), 10, "Virtual-2 focused on 2")
+        before = state()
+        # taken back in the order they were lent, then the other way round
+        for back in (("Virtual-3", "Virtual-1"), ("Virtual-1", "Virtual-3")):
+            steps = []
+            for verb, o in [("lend", "Virtual-3"), ("lend", "Virtual-1")] + [("reclaim", o) for o in back]:
+                r = self.cli(verb, o)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                time.sleep(1.5)
+                steps.append((verb, o, state()))
+                self.assertEqual(state()["Virtual-2"], before["Virtual-2"], f"Virtual-2 changed: {steps}")
+            wait_for(lambda: state() == before, 10, f"as before: {before}, not {state()} ({steps})")
+
     def test_show_puts_a_seats_name_on_its_screen(self):
         self.start_a()
         self.start_seat()

@@ -333,6 +333,41 @@ fn put(rule: &str) -> Result<(), String> {
     }
 }
 
+/// Whether the compositor knows `inherit` (0010), asked with a rule that changes nothing: `output`
+/// stays as leasable as it is. One without it gets a rule of its own for `output`, as before.
+fn inherits(output: &str, leasable: bool) -> Result<bool, String> {
+    let ask = format!(
+        "hl.monitor({{ output = {}, leasable = {leasable} }})",
+        lua_str(output)
+    );
+    match eval(&inheriting(&ask)) {
+        Ok(()) => Ok(true),
+        Err(e) if no_inherit(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The rules that keep the desktop's screens but `output` (and `moved`) where they are: when one
+/// goes or comes, the compositor places those it places itself (`auto`) again, and they would
+/// slide, their windows with them. Only inheriting: else they would lose what their rule says.
+fn pins(mons: &[Monitor], output: &str, moved: &[(String, Placement)]) -> Vec<String> {
+    mons.iter()
+        .filter(|m| m.name != output && !m.disabled)
+        .filter(|m| !moved.iter().any(|(o, _)| o == &m.name))
+        .map(|m| inheriting(&pin_rule(&m.name, m)))
+        .collect()
+}
+
+/// Lends `output`, the other screens staying where they are (one change: they do not move twice).
+fn lend_among(output: &str, mons: &[Monitor]) -> Result<(), String> {
+    if !inherits(output, false)? {
+        return eval(&lend_rule(output));
+    }
+    let mut all = pins(mons, output, &[]);
+    all.push(inheriting(&lend_rule(output)));
+    eval(&all.join("\n"))
+}
+
 /// The rule that lends `output`.
 pub fn lend_rule(output: &str) -> String {
     format!("hl.monitor({{ output = \"{output}\", leasable = true }})")
@@ -400,6 +435,18 @@ fn keep(all: &BTreeMap<String, Placement>) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", f.display()))
 }
 
+/// Remembers where `output` (`m`) is, among the screens (`mons`), in the places of the screens lent
+/// (`all`): its workspaces but those of a screen still lent, which the compositor put on it when
+/// that one went, and which go back there.
+fn remember(all: &mut BTreeMap<String, Placement>, output: &str, m: &Monitor, mons: &[Monitor]) {
+    let mut place = Placement::with_workspaces(m, &workspaces(), mons);
+    place.workspaces.retain(|w| {
+        !all.iter()
+            .any(|(o, p)| o != output && p.workspaces.contains(w))
+    });
+    all.insert(output.to_string(), place);
+}
+
 /// A screen the desktop is shown on, for the rule that it keeps one: on, and not a headless
 /// output (one a streaming server or a test adds, which nobody sits in front of).
 fn shows(m: &Monitor) -> bool {
@@ -431,13 +478,10 @@ pub fn lend(output: &str) -> Result<(), String> {
             ));
         }
         let mut all = placements();
-        all.insert(
-            output.to_string(),
-            Placement::with_workspaces(m, &workspaces(), &mons),
-        );
+        remember(&mut all, output, m, &mons);
         keep(&all)?;
     }
-    put(&lend_rule(output))
+    lend_among(output, &mons)
 }
 
 /// Makes `output` leasable because a seat holds it and asks for it (the daemon's request to this
@@ -457,11 +501,9 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
             ));
         }
         let mut all = placements();
-        all.insert(
-            output.to_string(),
-            Placement::with_workspaces(m, &workspaces(), &mons),
-        );
+        remember(&mut all, output, m, &mons);
         let _ = keep(&all);
+        return lend_among(output, &mons);
     }
     put(&lend_rule(output))
 }
@@ -482,25 +524,18 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         None => (None, Vec::new()),
     };
     // a compositor that inherits: the screen is lent, so saying so again changes nothing
-    let inherits = match eval(&inheriting(&lend_rule(output))) {
-        Ok(()) => true,
-        Err(e) if no_inherit(&e) => false,
-        Err(e) => return Err(e),
-    };
-    let rule = |r: String| if inherits { inheriting(&r) } else { r };
-    // the other screens stay where they are, those that moved up go back: the compositor places
-    // those it places itself (`auto`) after the one that comes back, where it is put
-    if inherits && at.as_ref().is_some_and(|p| p.position != "auto") {
-        for m in mons.iter().filter(|m| m.name != output && !m.disabled) {
-            if !moves.iter().any(|(o, _)| o == &m.name) {
-                eval(&rule(pin_rule(&m.name, m)))?;
-            }
+    if inherits(output, true)? {
+        // the other screens stay where they are, those that moved up go back, all in one change
+        let mut rules = pins(&mons, output, &moves);
+        rules.extend(moves.iter().map(|(o, p)| inheriting(&place_rule(o, p))));
+        rules.push(inheriting(&back_rule(output, at.as_ref())));
+        eval(&rules.join("\n"))?;
+    } else {
+        for (other, place) in &moves {
+            eval(&place_rule(other, place))?;
         }
+        eval(&back_rule(output, at.as_ref()))?;
     }
-    for (other, place) in &moves {
-        eval(&rule(place_rule(other, place)))?;
-    }
-    eval(&rule(back_rule(output, at.as_ref())))?;
     if all.remove(output).is_some() {
         keep(&all)?;
     }
