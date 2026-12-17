@@ -1,4 +1,4 @@
-From 037e0efa28e2da9631a92c86d1e1e2ea9cfe9a86 Mon Sep 17 00:00:00 2001
+From af775c28d11e4cb7b53d0072fb3afd20a4c946e0 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Nico=20Marin=C3=B2?=
  <65745897+ImJstNickDev@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 04:41:14 +0100
@@ -10,12 +10,12 @@ has no VT and went on drawing on whatever the console and its lessor had left of
 supervisor's RESUMED (0x05) makes the session inactive and active again, as across a VT switch,
 and the DRM backend restores its outputs.
 ---
- src/backend/Supervisor.cpp | 21 +++++++++++++++++++++
+ src/backend/Supervisor.cpp | 59 ++++++++++++++++++++++++++++++++++++++
  src/backend/Supervisor.hpp |  1 +
- 2 files changed, 22 insertions(+)
+ 2 files changed, 60 insertions(+)
 
 diff --git a/src/backend/Supervisor.cpp b/src/backend/Supervisor.cpp
-index d8d2733..8d99708 100644
+index d8d2733..0a85bb9 100644
 --- a/src/backend/Supervisor.cpp
 +++ b/src/backend/Supervisor.cpp
 @@ -39,6 +39,7 @@ namespace {
@@ -34,10 +34,41 @@ index d8d2733..8d99708 100644
                  default: break;
              }
          }
-@@ -323,6 +325,25 @@ int32_t CSessionSupervisor::revokeDRMDevice() {
+@@ -323,6 +325,63 @@ int32_t CSessionSupervisor::revokeDRMDevice() {
      return 0;
  }
  
++// 0 if a commit on `fd` goes through now, otherwise its errno (EACCES: not the master).
++static int mayCommit(int fd) {
++    drmModeRes* res = drmModeGetResources(fd);
++    if (!res)
++        return errno;
++    int err = 0;
++    for (int i = 0; i < res->count_crtcs && !err; ++i) {
++        drmModeObjectProperties* props = drmModeObjectGetProperties(fd, res->crtcs[i], DRM_MODE_OBJECT_CRTC);
++        if (!props)
++            continue;
++        for (uint32_t p = 0; p < props->count_props; ++p) {
++            drmModePropertyRes* prop = drmModeGetProperty(fd, props->props[p]);
++            const bool          ACTIVE = prop && std::string_view{prop->name} == "ACTIVE";
++            drmModeFreeProperty(prop);
++            if (!ACTIVE)
++                continue;
++            drmModeAtomicReq* req = drmModeAtomicAlloc();
++            if (req && drmModeAtomicAddProperty(req, res->crtcs[i], props->props[p], props->prop_values[p]) >= 0) {
++                const int RET = drmModeAtomicCommit(fd, req, DRM_MODE_ATOMIC_TEST_ONLY, nullptr);
++                err           = RET == -1 ? errno : -RET;
++            }
++            drmModeAtomicFree(req);
++            break;
++        }
++        drmModeFreeObjectProperties(props);
++        break; // one CRTC says it
++    }
++    drmModeFreeResources(res);
++    return err;
++}
++
 +// The computer is back from a suspend. A session on a VT is told by the VT coming back, and
 +// restores its outputs then; a supervised one has no VT, so the supervisor says it: the session
 +// goes inactive and active again, as across a VT switch, and the DRM backend restores what it
@@ -49,6 +80,13 @@ index d8d2733..8d99708 100644
 +
 +    if (!drmDevice || drmRevoked)
 +        return 0;
++
++    // a lessee may commit only while its lessor is the device's master: right after a resume
++    // the primary session may not be back on its VT yet, and every commit is refused (EACCES). A
++    // test commit of a CRTC's ACTIVE as it is says whether we may (libdrm does not send an empty
++    // one); if not, the supervisor asks again a moment later.
++    if (mayCommit(drmDevice->fd) == EACCES)
++        return -EAGAIN;
 +
 +    SESSION->active = false;
 +    SESSION->events.changeActive.emit();

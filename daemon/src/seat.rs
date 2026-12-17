@@ -795,16 +795,35 @@ impl Seat {
         let Some(c) = &mut self.compositor else {
             return Ok(());
         };
-        eprintln!(
-            "hyprseatd: {}: back from a suspend: {} restored",
-            self.spec.name,
-            self.spec.outputs.join(",")
-        );
-        match c.supervisor.request(Supervisor::RESUMED, None, 0) {
-            Ok(()) => Ok(()),
-            // a compositor that does not know it: it goes on as it was
-            Err(e) if e.raw_os_error() == Some(libc::EPROTO) => Ok(()),
-            Err(e) => Err(format!("the compositor: {e}")),
+        // it can set modes only once the primary session is the device's master again (back on
+        // its VT, which may take a moment after a resume): until then it answers EAGAIN
+        let since = Instant::now();
+        let deadline = since + Duration::from_secs(15);
+        loop {
+            match c.supervisor.request(Supervisor::RESUMED, None, 0) {
+                Ok(()) => {
+                    eprintln!(
+                        "hyprseatd: {}: back from a suspend: {} restored ({:.2} s waiting for the primary session)",
+                        self.spec.name,
+                        self.spec.outputs.join(","),
+                        since.elapsed().as_secs_f64()
+                    );
+                    return Ok(());
+                }
+                Err(e) if e.raw_os_error() == Some(libc::EAGAIN) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(250))
+                }
+                Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => {
+                    eprintln!(
+                        "hyprseatd: {}: the primary session did not take its screens back within 15 s",
+                        self.spec.name
+                    );
+                    return Ok(());
+                }
+                // a compositor that does not know it: it goes on as it was
+                Err(e) if e.raw_os_error() == Some(libc::EPROTO) => return Ok(()),
+                Err(e) => return Err(format!("the compositor: {e}")),
+            }
         }
     }
 
