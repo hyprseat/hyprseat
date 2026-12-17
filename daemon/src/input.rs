@@ -968,6 +968,68 @@ pub fn replug(host: &Host, c: &Claim) -> Result<()> {
     udevadm(host, &["settle", "--timeout=10"])
 }
 
+/// `replug` of several claims at once: their ports go down together and come back together, so a
+/// start or a stop waits for one enumeration, not one per claim (a USB 3 hub is two). A claim on
+/// a port below another's comes back with it.
+pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
+    let below = |c: &Claim| {
+        claims
+            .iter()
+            .any(|p| p.port != c.port && c.port.starts_with(&format!("{}.", p.port)))
+    };
+    let here: Vec<&Claim> = claims
+        .iter()
+        .filter(|c| present(host, c).is_some() && !below(c))
+        .collect();
+    let mut ports = Vec::new();
+    for c in &here {
+        check_claim(c)?;
+        let port =
+            fs::canonicalize(host.sys.join("bus/usb/devices").join(&c.port).join("port"))?;
+        let rel = port
+            .strip_prefix(&host.sys)
+            .map_err(|_| Error::Refused(format!("{}: port outside sysfs", port.display())))?
+            .to_path_buf();
+        ports.push((pending_path(host, &c.port), port, rel));
+    }
+    let up = |ports: &[(PathBuf, PathBuf, PathBuf)]| {
+        for (pending, port, _) in ports {
+            let _ = fs::write(port.join("disable"), "0");
+            let _ = fs::remove_file(pending);
+        }
+    };
+    for (i, (pending, port, rel)) in ports.iter().enumerate() {
+        // as in `replug`: a port left disabled is enabled again at the next start
+        let down = fs::write(pending, rel.as_os_str().as_encoded_bytes())
+            .and_then(|()| fs::write(port.join("disable"), "1"));
+        if let Err(e) = down {
+            up(&ports[..=i]);
+            return Err(e.into());
+        }
+    }
+    if !wait_until(Duration::from_secs(5), || {
+        here.iter().all(|c| present(host, c).is_none())
+    }) {
+        up(&ports);
+        return Err(Error::Timeout(format!(
+            "{} did not go away",
+            here.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")
+        )));
+    }
+    up(&ports);
+    if !wait_until(Duration::from_secs(10), || {
+        here.iter().all(|c| present(host, c).is_some())
+    }) {
+        let gone: Vec<String> = here
+            .iter()
+            .filter(|c| present(host, c).is_none())
+            .map(|c| c.to_string())
+            .collect();
+        return Err(Error::Timeout(format!("{} did not come back", gone.join(", "))));
+    }
+    udevadm(host, &["settle", "--timeout=10"])
+}
+
 fn pending_path(host: &Host, port: &str) -> PathBuf {
     // not a .rules file: udev never reads it
     host.rules_dir
@@ -1097,8 +1159,9 @@ pub fn isolate(host: &Host, seat: &str, claims: &[Claim], user: Option<u32>) -> 
     }
     let result = (|| {
         write_rules(host, seat, &text)?;
+        replug_all(host, claims)?;
         for c in claims {
-            take_over(host, seat, c, user)?;
+            check_taken(host, seat, c, user)?;
         }
         Ok(())
     })();
@@ -1114,7 +1177,14 @@ fn take_over(host: &Host, seat: &str, c: &Claim, user: Option<u32>) -> Result<()
         return Ok(());
     }
     replug(host, c)?;
-    let dev = present(host, c).ok_or_else(|| Error::Timeout(format!("{c} is gone")))?;
+    check_taken(host, seat, c, user)
+}
+
+/// Whether what is on a claim, replugged into the seat's rules, came back isolated.
+fn check_taken(host: &Host, seat: &str, c: &Claim, user: Option<u32>) -> Result<()> {
+    let Some(dev) = present(host, c) else {
+        return Ok(());
+    };
     let v = check_isolated(host, &dev, seat, &[], Owners::of(host, seat, user))?;
     if v.is_empty() {
         Ok(())
@@ -1141,9 +1211,23 @@ pub fn release(host: &Host, seat: &str, claims: &[Claim]) -> Result<()> {
     udevadm(host, &["control", "--reload"])?;
     let mut first_err = None;
     let mut v = Vec::new();
-    for c in claims {
-        if let Err(e) = hand_back(host, seat, c, &mut v) {
-            first_err.get_or_insert(e);
+    // all at once; one by one if that fails, so that each still gets its chance
+    if replug_all(host, claims).is_ok() {
+        for c in claims {
+            if let Some(dev) = present(host, c) {
+                match check_released(host, &dev, seat) {
+                    Ok(left) => v.extend(left),
+                    Err(e) => {
+                        first_err.get_or_insert(e);
+                    }
+                }
+            }
+        }
+    } else {
+        for c in claims {
+            if let Err(e) = hand_back(host, seat, c, &mut v) {
+                first_err.get_or_insert(e);
+            }
         }
     }
     match first_err {
