@@ -139,6 +139,52 @@ impl Placement {
     }
 }
 
+/// The area a screen takes on the desktop (x, y, width, height), in the layout's units: its mode
+/// scaled down, turned a quarter by an odd transform.
+fn area(x: f64, y: f64, w: f64, h: f64, scale: f64, transform: u8) -> (f64, f64, f64, f64) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let (w, h) = if transform % 2 == 1 { (h, w) } else { (w, h) };
+    (x, y, w / scale, h / scale)
+}
+
+impl Placement {
+    /// Where it would be, if its mode and position say it (not `auto`, `preferred`).
+    fn area(&self) -> Option<(f64, f64, f64, f64)> {
+        let (x, y) = self.position.split_once('x')?;
+        let (w, rest) = self.mode.split_once('x')?;
+        let h = rest.split('@').next()?;
+        Some(area(
+            x.parse().ok()?,
+            y.parse().ok()?,
+            w.parse().ok()?,
+            h.parse().ok()?,
+            self.scale.parse().unwrap_or(1.0),
+            self.transform,
+        ))
+    }
+
+    /// Whether, put back where it was, `output` would cover another screen of the desktop as it is
+    /// now (one that came, or moved, while it was lent).
+    fn overlaps(&self, output: &str, mons: &[Monitor]) -> bool {
+        let Some((x, y, w, h)) = self.area() else {
+            return false;
+        };
+        mons.iter()
+            .filter(|m| m.name != output && !m.disabled)
+            .any(|m| {
+                let (mx, my, mw, mh) = area(
+                    m.x as f64,
+                    m.y as f64,
+                    m.width as f64,
+                    m.height as f64,
+                    m.scale,
+                    m.transform,
+                );
+                x < mx + mw && mx < x + w && y < my + mh && my < y + h
+            })
+    }
+}
+
 fn workspaces() -> Vec<Workspace> {
     hyprctl()
         .args(["-j", "workspaces"])
@@ -315,7 +361,13 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
 pub fn reclaim(output: &str) -> Result<(), String> {
     valid(output)?;
     let mut all = placements();
-    let at = all.get(output).cloned();
+    // where it was, unless another screen is there now: then where the compositor likes
+    let at = all.get(output).cloned().map(|mut p| {
+        if monitors().is_ok_and(|m| p.overlaps(output, &m)) {
+            p.position = "auto".into();
+        }
+        p
+    });
     eval(&back_rule(output, at.as_ref()))?;
     if all.remove(output).is_some() {
         keep(&all)?;
@@ -504,6 +556,46 @@ mod tests {
             r#"{"id":1,"name":"HDMI-A-1","disabled":true,"activeWorkspace":{"address":"","type":"","name":""}}"#,
         );
         assert!(off.disabled && off.active_workspace.is_none());
+    }
+
+    #[test]
+    fn a_screen_comes_back_where_it_was_unless_another_is_there_now() {
+        let mon = |name: &str, x: i32, width: u32, scale: f64| Monitor {
+            name: name.into(),
+            width,
+            height: 1440,
+            refresh_rate: 60.0,
+            x,
+            y: 0,
+            scale,
+            transform: 0,
+            disabled: false,
+            active_workspace: None,
+            focused: false,
+        };
+        let at = |position: &str| Placement {
+            mode: "3440x1440@50.00".into(),
+            position: position.into(),
+            scale: "1".into(),
+            transform: 0,
+            workspaces: Vec::new(),
+        };
+        // the TV at 0, 3840 wide: back at 2560 the monitor would cover a third of it
+        let now = [mon("HDMI-A-1", 0, 3840, 1.0), mon("eDP-1", 7280, 2560, 1.0)];
+        assert!(at("2560x0").overlaps("DP-2", &now));
+        assert!(!at("3840x0").overlaps("DP-2", &now));
+        // the TV at scale 1.5 takes 2560: no overlap
+        assert!(!at("2560x0").overlaps("DP-2", &[mon("HDMI-A-1", 0, 3840, 1.5)]));
+        // itself, a disabled (lent) screen, and a place the compositor picks do not count
+        let mut lent = mon("HDMI-A-1", 0, 3840, 1.0);
+        lent.disabled = true;
+        assert!(!at("0x0").overlaps("DP-2", &[mon("DP-2", 0, 3440, 1.0), lent]));
+        assert!(!at("auto").overlaps("DP-2", &now));
+        // turned a quarter, a 3440x1440 screen is 1440 wide
+        let mut turned = at("0x0");
+        turned.transform = 1;
+        assert!(!turned.overlaps("DP-2", &[mon("HDMI-A-1", 1440, 3840, 1.0)]));
+        assert!(turned.overlaps("DP-2", &[mon("HDMI-A-1", 1439, 3840, 1.0)]));
     }
 
     #[test]
