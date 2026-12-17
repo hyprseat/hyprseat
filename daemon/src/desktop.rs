@@ -76,6 +76,8 @@ pub struct WorkspaceRef {
 /// A workspace as `hyprctl -j workspaces` describes it (the fields we use).
 #[derive(Clone, Debug, Deserialize)]
 struct Workspace {
+    /// None of a special one's, in Hyprland 0.57 (0 here: it stays where it is anyway).
+    #[serde(default)]
     id: i64,
     #[serde(default)]
     name: String,
@@ -512,7 +514,8 @@ mod tests {
         let all: Vec<Workspace> = serde_json::from_str(
             r#"[{"id":1,"name":"1","monitor":"eDP-1"},{"id":4,"name":"4","monitor":"HDMI-A-1"},
                 {"id":3,"name":"3","monitor":"HDMI-A-1"},{"id":-98,"name":"special:magic","monitor":"HDMI-A-1"},
-                {"id":-1337,"name":"music","monitor":"HDMI-A-1"},{"id":2,"name":"2","monitor":"HDMI-A-1"}]"#,
+                {"id":-1337,"name":"music","monitor":"HDMI-A-1"},{"id":2,"name":"2","monitor":"HDMI-A-1"},
+                {"name":"special:sysmon","monitor":"HDMI-A-1"}]"#,
         )
         .unwrap();
         let p = Placement::with_workspaces(&m, &all);
