@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+**A monitor's sound on the integrated graphics' ports**
+- A seat's screen on a laptop's integrated graphics (an Intel USB-C port) now brings its sound to
+  the seat, as one on the NVIDIA card's ports did. That sound card is also the laptop's speakers
+  and microphone, so it stays the desktop's: the audio broker plays on that screen's output alone,
+  and only while the seat's user hears it.
+
 ## 0.3.1-alpha — 2026-12-17
 
 **Where a seat's screens go**

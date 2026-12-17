@@ -71,3 +71,9 @@ hyprseat audio HDMI-A-1 follow      # back to following its monitor
 ```
 
 A seat without its own sound hears only what is given or shared with it; a microphone likewise.
+
+On a laptop, a screen on the integrated graphics' ports (often the USB-C ones) has its sound in
+the same sound card as the speakers and the microphone. That card stays yours: Hyprseat plays the
+seat's sound on that screen's output alone, and only while a seat's user hears it. Meanwhile the
+screen's output still shows in your own sound settings; choosing it there plays nothing while the
+seat plays (whoever starts first plays).

@@ -77,3 +77,9 @@ hyprseat audio HDMI-A-1 follow      # torna a seguire il suo monitor
 
 Una postazione senza audio proprio sente solo ciò che le viene dato o condiviso; lo stesso per un
 microfono.
+
+Su un portatile, uno schermo sulle porte della grafica integrata (spesso quelle USB-C) ha l'audio
+nella stessa scheda audio degli altoparlanti e del microfono. Quella scheda resta tua: Hyprseat fa
+suonare l'audio della postazione solo sull'uscita di quello schermo, e solo mentre l'utente di una
+postazione lo sente. Nel frattempo l'uscita di quello schermo compare ancora nelle tue impostazioni
+audio; se la scegli lì non suona finché suona la postazione (suona chi comincia prima).

@@ -7,9 +7,10 @@
 //! (which the broker may reach through an ACL while the user is on a seat); its pulse tunnels each
 //! send to one node of the broker, named in its config. hyprseatd keeps every process running.
 
+use crate::audio::SharedOutput;
 use crate::input::Host;
 use crate::seat::User;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -36,6 +37,7 @@ pub struct Config {
     pub pipewire: PathBuf,
     pub wireplumber: PathBuf,
     pub pw_dump: PathBuf,
+    pub pw_cli: PathBuf,
     pub setfacl: PathBuf,
     /// Whether it takes the HDMI cards (not in tests, which must leave the desktop's audio alone).
     pub take_cards: bool,
@@ -75,6 +77,7 @@ impl Config {
             pipewire: "/usr/bin/pipewire".into(),
             wireplumber: "/usr/bin/wireplumber".into(),
             pw_dump: "/usr/bin/pw-dump".into(),
+            pw_cli: "/usr/bin/pw-cli".into(),
             setfacl: "/usr/bin/setfacl".into(),
             take_cards: true,
             outputs: BTreeMap::new(),
@@ -284,6 +287,47 @@ pub struct Broker {
     routes: Mutex<BTreeMap<String, String>>,
     /// The seats with a user logged in: their outputs and the user. Held while their bridges change.
     seats: Mutex<BTreeMap<String, (Vec<String>, u32)>>,
+    /// The integrated GPU's HDMI PCMs it plays on now (a seat's user hears their output), by node.
+    pcms: Mutex<BTreeMap<String, Taken>>,
+    /// The outputs whose audio is such a PCM, as last seen (until a discrete GPU's has them): the
+    /// desktop plays on them itself.
+    shared: Mutex<BTreeSet<String>>,
+}
+
+/// A PCM of a card the desktop keeps, taken while a seat's user hears it: the broker may open it
+/// (an ACL beside the desktop's user, on it and its card's control), and a node of the broker
+/// plays on it for as long as the process that made it runs.
+struct Taken {
+    out: SharedOutput,
+    kept: Kept,
+}
+
+/// Whether `path`'s ACL lets `uid` read and write (an entry of its own: `system.posix_acl_access`,
+/// version 2, then 8-byte entries: tag, permissions, id).
+fn acl_has(path: &Path, uid: u32) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut buf = [0u8; 2048];
+    // SAFETY: c is a NUL-terminated path, buf is ours and its length is given.
+    let n = unsafe {
+        libc::getxattr(
+            c.as_ptr(),
+            c"system.posix_acl_access".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if n < 4 {
+        return false;
+    }
+    const ACL_USER: u16 = 2;
+    buf[4..n as usize].as_chunks::<8>().0.iter().any(|e| {
+        u16::from_le_bytes([e[0], e[1]]) == ACL_USER
+            && u16::from_le_bytes([e[2], e[3]]) & 6 == 6
+            && u32::from_le_bytes([e[4], e[5], e[6], e[7]]) == uid
+    })
 }
 
 /// Where an output's audio goes.
@@ -380,6 +424,8 @@ impl Broker {
             cards,
             routes: Mutex::new(BTreeMap::new()),
             seats: Mutex::new(BTreeMap::new()),
+            pcms: Mutex::new(BTreeMap::new()),
+            shared: Mutex::new(BTreeSet::new()),
         });
         if !b.cards.is_empty() {
             b.take_cards()?;
@@ -498,6 +544,122 @@ impl Broker {
         Ok(())
     }
 
+    /// The integrated GPU's HDMI PCMs that play on a connector (none in tests: they leave the
+    /// desktop's audio alone).
+    fn shared_outputs(&self) -> Vec<SharedOutput> {
+        if !self.cfg.take_cards {
+            return Vec::new();
+        }
+        crate::audio::shared_outputs(&self.host, |card, pcm| {
+            crate::audio::read_eld(&self.host, card, pcm).ok()
+        })
+        .unwrap_or_default()
+    }
+
+    /// The integrated GPU's HDMI PCMs: the broker plays on one while a seat's user hears its
+    /// output (`seats`: those logged in); else it is the desktop's alone again. The desktop's user
+    /// keeps their access all along: without it their PipeWire would drop the whole card, the
+    /// speakers too. Whoever opens the PCM first plays on it.
+    fn share_pcms(&self, seats: &BTreeMap<String, (Vec<String>, u32)>) {
+        let routes = self.routes();
+        let want: Vec<SharedOutput> = if seats.is_empty() {
+            Vec::new()
+        } else {
+            self.shared_outputs()
+        }
+        .into_iter()
+        .filter(|o| {
+            let holder = seats
+                .iter()
+                .find(|(_, (own, _))| own.contains(&o.connector))
+                .map(|(s, _)| s.as_str());
+            matches!(
+                route_of(routes.get(&o.connector).map(String::as_str), holder, |s| {
+                    seats.contains_key(s)
+                }),
+                Target::Seat(_)
+            )
+        })
+        .collect();
+        let mut taken = self.pcms.lock().unwrap();
+        let gone: Vec<String> = taken
+            .iter()
+            .filter(|(_, t)| !want.contains(&t.out))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for n in gone {
+            if let Some(mut t) = taken.remove(&n) {
+                t.kept.stop();
+                let [pcm, control] = t.out.nodes();
+                self.acl(&pcm, false);
+                // the card's control, unless another of its PCMs is still taken
+                if !taken.values().any(|o| o.out.card == t.out.card) {
+                    self.acl(&control, false);
+                }
+                eprintln!("hyprseatd: audio: {} back to the desktop", t.out.connector);
+            }
+        }
+        for o in want {
+            // (again each time: logind may have rewritten the ACLs)
+            for n in o.nodes() {
+                self.acl(&n, true);
+            }
+            if let std::collections::btree_map::Entry::Vacant(e) = taken.entry(o.node()) {
+                eprintln!(
+                    "hyprseatd: audio: {} played by the broker (hw:{},{})",
+                    o.connector, o.id, o.pcm
+                );
+                let kept = self.pcm_node(&o);
+                e.insert(Taken { out: o, kept });
+            }
+        }
+    }
+
+    /// Gives (or takes back) the broker an ACL entry on a sound device node (`pcmC2D3p`).
+    fn acl(&self, node: &str, on: bool) {
+        let path = self.host.dev.join("snd").join(node);
+        let uid = self.user.uid;
+        if acl_has(&path, uid) == on {
+            return;
+        }
+        let mut c = Command::new(&self.cfg.setfacl);
+        match on {
+            true => c.arg("-m").arg(format!("u:{uid}:rw")),
+            false => c.arg("-x").arg(format!("u:{uid}")),
+        };
+        if let Err(e) = c.arg(&path).stderr(Stdio::null()).status() {
+            eprintln!("hyprseatd: audio: setfacl {}: {e}", path.display());
+        }
+    }
+
+    /// The broker's node for a PCM of a card it does not own: made by a `pw-cli` that keeps it
+    /// while it runs (without WirePlumber, which would set up the whole card).
+    fn pcm_node(&self, o: &SharedOutput) -> Kept {
+        let (cfg, user) = (self.cfg.clone(), self.user.clone());
+        let socket = cfg.run_dir.join("pipewire-0");
+        let props = format!(
+            "{{ factory.name = api.alsa.pcm.sink node.name = \"{}\" node.description = \"{}\" \
+             media.class = Audio/Sink api.alsa.path = \"hw:{},{}\" }}",
+            o.node(),
+            o.connector,
+            o.id,
+            o.pcm
+        );
+        let log_path = cfg.run_dir.join(format!("{}.log", o.node()));
+        Kept::start(format!("{} audio", o.connector), move || {
+            let mut c = command(&cfg, &user, &cfg.pw_cli);
+            // a client: the system's client.conf, not the broker's server configs
+            c.env_remove("PIPEWIRE_CONFIG_DIR")
+                .arg("-r")
+                .arg(&socket)
+                .arg("-m")
+                .args(["create-node", "adapter"])
+                .arg(&props)
+                .stderr(log(&log_path));
+            Ok(c)
+        })
+    }
+
     /// The outputs with audio in the broker: (output, the broker's node), named ones first.
     pub fn outputs(&self) -> Vec<(String, String)> {
         let live: BTreeMap<String, String> = crate::audio::hdmi_outputs(&self.host, |card, pcm| {
@@ -507,6 +669,15 @@ impl Broker {
         .into_iter()
         .map(|o| (o.connector.clone(), o.node()))
         .collect();
+        let mut live = live;
+        let shared = self.shared_outputs();
+        {
+            // remembered as the known nodes are: a monitor nobody drives has no ELD
+            let mut s = self.shared.lock().unwrap();
+            s.retain(|o| !live.contains_key(o));
+            s.extend(shared.iter().map(|o| o.connector.clone()));
+        }
+        live.extend(shared.iter().map(|o| (o.connector.clone(), o.node())));
         let mut known = self.known.lock().unwrap();
         // what another output shows now is no longer the remembered one's
         known.retain(|o, n| live.contains_key(o) || !live.values().any(|l| l == n));
@@ -562,6 +733,7 @@ impl Broker {
     }
 
     fn bridge_seats(&self, seats: &BTreeMap<String, (Vec<String>, u32)>, only: Option<&str>) {
+        self.share_pcms(seats);
         if let Some(s) = only.filter(|s| !seats.contains_key(*s)) {
             self.unbridge(s);
             return;
@@ -590,8 +762,12 @@ impl Broker {
     /// holds which output's monitor.
     pub fn admin_sinks(&self, holders: &BTreeMap<String, String>) -> Vec<Endpoint> {
         let routes = self.routes();
-        self.outputs()
+        let outputs = self.outputs();
+        // the desktop plays on an integrated GPU's HDMI itself
+        let shared = self.shared.lock().unwrap().clone();
+        outputs
             .into_iter()
+            .filter(|(o, _)| !shared.contains(o))
             .filter(|(o, _)| {
                 route_of(
                     routes.get(o).map(String::as_str),
@@ -793,6 +969,7 @@ impl Broker {
         for s in seats {
             self.unbridge(&s);
         }
+        self.share_pcms(&BTreeMap::new());
         for mut k in self.procs.lock().unwrap().drain(..).rev() {
             k.stop();
         }

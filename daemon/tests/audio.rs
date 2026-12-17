@@ -1,6 +1,6 @@
 //! The broker's view of HDMI audio, on a fake sysfs.
 
-use hyprseatd::audio::{edid_name, eld_name, hdmi_cards, hdmi_outputs};
+use hyprseatd::audio::{edid_name, eld_name, hdmi_cards, hdmi_outputs, shared_outputs};
 use hyprseatd::input::Host;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -85,6 +85,9 @@ impl Fixture {
             },
         );
         write(&d.join("edid"), &monitor.map(edid).unwrap_or_default());
+        let class = self.root.join("sys/class/drm");
+        fs::create_dir_all(&class).unwrap();
+        let _ = symlink(&d, class.join(format!("{card}-{name}")));
     }
 }
 
@@ -245,4 +248,55 @@ fn device_names_without_the_pro_audio_profile() {
     let airpods = "bluez_output.AA_BB.1";
     assert_eq!(plain_description(airpods, "AirPods Pro"), "AirPods Pro");
     assert_eq!(plain_description(yeti, "Pro"), "Pro");
+}
+
+#[test]
+fn an_integrated_gpus_hdmi_pcms_by_monitor_on_any_card() {
+    let f = Fixture::new("shared");
+    // a discrete GPU and its audio: the broker's card, not listed here
+    let gpu = f.pci("0000:02:00.0", "0x030000");
+    let audio = f.pci("0000:02:00.1", "0x040300");
+    f.card(&audio, 1, &[3]);
+    f.connector(&gpu, "card1", "HDMI-A-1", Some("LG TV SSCR2"));
+    // the chipset's audio: speakers (0) and the iGPU's HDMI and DisplayPort (3, 4, 5)
+    let pch = f.pci("0000:00:1f.3", "0x040380");
+    f.card(&pch, 2, &[0, 3, 4, 5]);
+    write(&f.root.join("sys/class/sound/card2/id"), b"sofhdadsp\n");
+    let igpu = f.pci("0000:00:02.0", "0x030000");
+    f.connector(&igpu, "card0", "DP-2", Some("C34H89x"));
+    f.connector(&igpu, "card0", "DP-3", None);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let outs = shared_outputs(&f.host(), |card, pcm| {
+        asked.borrow_mut().push((card, pcm));
+        match (card, pcm) {
+            (2, 3) => Some(eld("C34H89x")),
+            // the speakers have no ELD
+            (2, 0) => None,
+            _ => Some(vec![0x10, 0, 0, 0]),
+        }
+    })
+    .unwrap();
+    let got: Vec<_> = outs
+        .iter()
+        .map(|o| (o.connector.as_str(), o.card, o.pcm, o.node(), o.nodes()))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            "DP-2",
+            2,
+            3,
+            "hyprseat.sofhdadsp-pcm3".to_string(),
+            ["pcmC2D3p".to_string(), "controlC2".to_string()]
+        )]
+    );
+    assert!(
+        !asked.borrow().iter().any(|(c, _)| *c == 1),
+        "the discrete GPU's card is not asked: {:?}",
+        asked.borrow()
+    );
+    // twin monitors: neither
+    f.connector(&igpu, "card0", "DP-3", Some("C34H89x"));
+    let outs = shared_outputs(&f.host(), |_, _| Some(eld("C34H89x"))).unwrap();
+    assert!(outs.is_empty(), "{outs:?}");
 }

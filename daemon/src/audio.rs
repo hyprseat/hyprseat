@@ -4,7 +4,8 @@
 //! controller `0000:02:00.0`), one card for all the GPU's connectors, with a PCM per connector. Which
 //! PCM plays on which connector is not fixed (the driver assigns them as monitors come and go): the
 //! ALSA `ELD` control of each PCM names the monitor plugged there, and the EDID of each DRM connector
-//! names it too. An integrated GPU's HDMI audio shares a card with the speakers and is not listed.
+//! names it too. An integrated GPU's HDMI audio shares a card with the speakers: the desktop keeps that card, and
+//! the broker plays on one of its PCMs only while a seat's user hears it (`SharedOutput`).
 
 use crate::input::Host;
 use std::fs;
@@ -191,16 +192,7 @@ pub fn hdmi_outputs(
 ) -> io::Result<Vec<HdmiOutput>> {
     let mut out = Vec::new();
     for card in hdmi_cards(host)? {
-        let monitors: Vec<(String, String)> = card
-            .connectors
-            .iter()
-            .filter(|c| fs::read_to_string(c.join("status")).is_ok_and(|s| s.trim() == "connected"))
-            .filter_map(|c| {
-                let name = c.file_name()?.to_string_lossy().into_owned();
-                let connector = name.split_once('-')?.1.to_string();
-                Some((edid_name(&fs::read(c.join("edid")).ok()?)?, connector))
-            })
-            .collect();
+        let monitors = monitors_on(&card.connectors);
         for pcm in playback_pcms(host, card.card) {
             let Some(monitor) = read_eld(card.card, pcm).as_deref().and_then(eld_name) else {
                 continue;
@@ -210,6 +202,100 @@ pub fn hdmi_outputs(
                 out.push(HdmiOutput {
                     card: card.card,
                     pci: card.pci.clone(),
+                    pcm,
+                    connector: connector.clone(),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// An HDMI (or DisplayPort) PCM of a sound card the desktop keeps: an integrated GPU's, in the card
+/// of the laptop's speakers and microphone. The broker plays on that PCM alone, and only while a
+/// seat's user hears its output; the rest of the card, and the PCM otherwise, stay the desktop's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedOutput {
+    pub card: u32,
+    /// The card's ALSA id (`sofhdadsp`): its node's name does not change with the card's number.
+    pub id: String,
+    pub pcm: u32,
+    /// The connector, as compositors name it (`DP-2`).
+    pub connector: String,
+}
+
+impl SharedOutput {
+    /// The broker's node for it, made for it (`hyprseat.sofhdadsp-pcm3`).
+    pub fn node(&self) -> String {
+        format!("hyprseat.{}-pcm{}", self.id, self.pcm)
+    }
+
+    /// Its device node (`pcmC2D3p`), and its card's control (`controlC2`), under `/dev/snd`.
+    pub fn nodes(&self) -> [String; 2] {
+        [
+            format!("pcmC{}D{}p", self.card, self.pcm),
+            format!("controlC{}", self.card),
+        ]
+    }
+}
+
+/// The monitors on the connectors that have one: (its EDID name, the connector as compositors name
+/// it).
+fn monitors_on(connectors: &[PathBuf]) -> Vec<(String, String)> {
+    connectors
+        .iter()
+        .filter(|c| fs::read_to_string(c.join("status")).is_ok_and(|s| s.trim() == "connected"))
+        .filter_map(|c| {
+            let name = c.file_name()?.to_string_lossy().into_owned();
+            let connector = name.split_once('-')?.1.to_string();
+            Some((edid_name(&fs::read(c.join("edid")).ok()?)?, connector))
+        })
+        .collect()
+}
+
+/// The HDMI PCMs of the sound cards that are no discrete GPU's (an integrated GPU's, in the card of
+/// the speakers): those whose ELD names the monitor of one connector, of any graphics card. A name
+/// shared by two connectors (twin monitors) matches neither.
+pub fn shared_outputs(
+    host: &Host,
+    read_eld: impl Fn(u32, u32) -> Option<Vec<u8>>,
+) -> io::Result<Vec<SharedOutput>> {
+    let discrete: Vec<u32> = hdmi_cards(host)?.iter().map(|c| c.card).collect();
+    let connectors: Vec<PathBuf> = fs::read_dir(host.sys.join("class/drm"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("card") && n.contains('-')
+        })
+        .map(|e| e.path())
+        .collect();
+    let monitors = monitors_on(&connectors);
+    let mut cards: Vec<u32> = fs::read_dir(host.sys.join("class/sound"))?
+        .flatten()
+        .filter_map(|e| number_after(&e.file_name().to_string_lossy(), "card"))
+        .filter(|c| !discrete.contains(c))
+        .collect();
+    cards.sort_unstable();
+    let mut out = Vec::new();
+    for card in cards {
+        let Ok(id) = fs::read_to_string(host.sys.join(format!("class/sound/card{card}/id"))) else {
+            continue;
+        };
+        let id = id.trim().to_string();
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        for pcm in playback_pcms(host, card) {
+            let Some(monitor) = read_eld(card, pcm).as_deref().and_then(eld_name) else {
+                continue;
+            };
+            let mut on = monitors.iter().filter(|(m, _)| *m == monitor);
+            if let (Some((_, connector)), None) = (on.next(), on.next()) {
+                out.push(SharedOutput {
+                    card,
+                    id: id.clone(),
                     pcm,
                     connector: connector.clone(),
                 });
