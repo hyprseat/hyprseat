@@ -301,11 +301,27 @@ impl Daemon {
     fn watch(d: std::sync::Weak<Daemon>) {
         thread::spawn(move || {
             let mut last = Vec::new();
+            let mut slept = slept_so_far();
             loop {
                 let Some(d) = d.upgrade() else { return };
                 if d.quitting.load(Ordering::SeqCst) {
                     return;
                 }
+                // the computer slept since the last round: the seats take their outputs again
+                let now = slept_so_far();
+                if now > slept + Duration::from_secs(1) {
+                    log(format!(
+                        "back from a suspend of {} s",
+                        (now - slept).as_secs()
+                    ));
+                    let d2 = Arc::clone(&d);
+                    // after the primary session restored its own screens (when its VT is back)
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(2));
+                        d2.relet_seats();
+                    });
+                }
+                slept = now;
                 if let Some(broker) = &d.cfg.audio {
                     let now = broker.outputs();
                     if now != last && (!last.is_empty() || !now.is_empty()) {
@@ -859,6 +875,16 @@ impl Daemon {
     }
 
     /// Tells the seats of `uid` waiting for their output that a provider is there.
+    /// Every running seat asks for its outputs again, on a new lease (`seat::Seat::relet`).
+    fn relet_seats(&self) {
+        for e in self.seats.lock().unwrap().values() {
+            if let State::Running { wake, live, .. } = &e.state {
+                live.relet.store(true, Ordering::SeqCst);
+                let _ = write_byte(wake);
+            }
+        }
+    }
+
     fn wake(&self, uid: u32) {
         for e in self.seats.lock().unwrap().values() {
             if let State::Running { wake, .. } = &e.state {
@@ -3391,4 +3417,19 @@ pub fn default_config() -> Config {
             compositor: here.join("hyprseat-login-compositor"),
         }),
     }
+}
+
+/// How long the computer has slept since it booted: what CLOCK_BOOTTIME counts and
+/// CLOCK_MONOTONIC does not.
+fn slept_so_far() -> Duration {
+    let read = |clock| {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: a valid timespec to fill.
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    read(libc::CLOCK_BOOTTIME).saturating_sub(read(libc::CLOCK_MONOTONIC))
 }

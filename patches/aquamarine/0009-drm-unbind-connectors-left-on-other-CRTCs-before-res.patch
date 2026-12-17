@@ -1,0 +1,144 @@
+From 308743b6fc517b729b0e78e11a73fe2a0c91f4c8 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 04:26:33 +0100
+Subject: [PATCH] drm: unbind connectors left on other CRTCs before restoring
+ after a VT switch
+
+While the session was away (a VT switch, a suspend's) the console bound the connectors to CRTCs
+in its own order, so that a connector may sit on the CRTC we keep for another, and every
+per-CRTC restore is refused: seen on nvidia after S3, with HDMI-A-1 on the eDP's CRTC and the
+eDP on the leased CRTC of HDMI-A-1, whose lessee then drew on the panel. Unbind first, in one
+commit, every connector that is not where we keep it, and turn off the CRTCs left driving
+nothing; a leased output is not restored here (its lessee's, on a new lease).
+---
+ include/aquamarine/backend/DRM.hpp |  1 +
+ src/backend/drm/DRM.cpp            | 87 ++++++++++++++++++++++++++++++
+ 2 files changed, 88 insertions(+)
+
+diff --git a/include/aquamarine/backend/DRM.hpp b/include/aquamarine/backend/DRM.hpp
+index 7bbb4ba..d446257 100644
+--- a/include/aquamarine/backend/DRM.hpp
++++ b/include/aquamarine/backend/DRM.hpp
+@@ -514,6 +514,7 @@ namespace Aquamarine {
+         void     scanConnectors();
+         void     scanLeases();
+         void     restoreAfterVT();
++        void     untangleAfterVT();
+         void     recheckOutputs();
+         void     recheckCRTCs();
+         void     markRedundantTiles();
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 245bece..0ece2d4 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -596,6 +596,87 @@ bool Aquamarine::CDRMBackend::sessionActive() {
+     return backend->session->active;
+ }
+ 
++// The value the kernel holds now for property `prop` of object `obj`, 0 when it has none.
++static uint64_t currentValue(int fd, uint32_t obj, uint32_t type, uint32_t prop) {
++    if (!prop)
++        return 0;
++    drmModeObjectProperties* props = drmModeObjectGetProperties(fd, obj, type);
++    if (!props)
++        return 0;
++    uint64_t value = 0;
++    for (uint32_t i = 0; i < props->count_props; ++i) {
++        if (props->props[i] == prop) {
++            value = props->prop_values[i];
++            break;
++        }
++    }
++    drmModeFreeObjectProperties(props);
++    return value;
++}
++
++// While we were away (a VT switch, a suspend's), whoever had the screens, the console usually,
++// bound the connectors to CRTCs in its own order: a connector may now sit on the CRTC we keep for
++// another, and each per-CRTC restore is then refused (EINVAL), as the connector it wants is still
++// held by a CRTC the restore does not touch. Seen on nvidia after S3: HDMI-A-1 on the eDP's CRTC
++// and the eDP on HDMI's, which was leased, so that the lessee's frames went to the panel. First
++// unbind, in one commit, every connector that is not where we keep it (a leased one included: its
++// lessee gets it back from a new lease), and turn off the CRTCs then left driving nothing.
++void Aquamarine::CDRMBackend::untangleAfterVT() {
++    if (!atomic)
++        return;
++
++    const int                      fd = gpu->fd;
++    std::vector<SP<SDRMConnector>> detach;
++    std::vector<uint32_t>          kept;
++    for (auto const& c : connectors) {
++        const auto now = sc<uint32_t>(currentValue(fd, c->id, DRM_MODE_OBJECT_CONNECTOR, c->props.values.crtc_id));
++        if (!now)
++            continue;
++        if (c->crtc && c->crtc->id == now) {
++            kept.emplace_back(now);
++            continue;
++        }
++        detach.emplace_back(c);
++    }
++
++    if (detach.empty())
++        return;
++
++    std::vector<SP<SDRMCRTC>> off;
++    for (auto const& crtc : crtcs) {
++        if (std::ranges::find(kept, crtc->id) != kept.end())
++            continue;
++        if (currentValue(fd, crtc->id, DRM_MODE_OBJECT_CRTC, crtc->props.values.active))
++            off.emplace_back(crtc);
++    }
++
++    CDRMAtomicRequest request(self);
++    std::string       what;
++    for (auto const& c : detach) {
++        request.add(c->id, c->props.values.crtc_id, 0);
++        what += std::format(" {}", c->szName);
++    }
++    for (auto const& crtc : off) {
++        request.add(crtc->id, crtc->props.values.mode_id, 0);
++        request.add(crtc->id, crtc->props.values.active, 0);
++        what += std::format(" crtc {} off", crtc->id);
++    }
++    for (auto const& plane : planes) {
++        const auto on = sc<uint32_t>(currentValue(fd, plane->id, DRM_MODE_OBJECT_PLANE, plane->props.values.crtc_id));
++        if (on && std::ranges::any_of(off, [on](const auto& crtc) { return crtc->id == on; }))
++            request.planeProps(plane, nullptr, 0, {});
++    }
++
++    backend->log(AQ_LOG_WARNING, std::format("drm: connectors on other CRTCs than ours after the VT switch, unbinding:{}", what));
++    if (!request.commit(DRM_MODE_ATOMIC_ALLOW_MODESET)) {
++        backend->log(AQ_LOG_ERROR, "drm: unbinding them failed");
++        return;
++    }
++    for (auto const& crtc : off) {
++        crtc->atomic.ctmStateKnown = false;
++    }
++}
++
+ void Aquamarine::CDRMBackend::restoreAfterVT() {
+     backend->log(AQ_LOG_DEBUG, "drm: Restoring after VT switch");
+ 
+@@ -622,12 +703,18 @@ void Aquamarine::CDRMBackend::restoreAfterVT() {
+ 
+     backend->log(AQ_LOG_DEBUG, "drm: Rescanned connectors");
+ 
++    untangleAfterVT();
++
+     std::vector<SP<SDRMConnector>> noMode;
+ 
+     for (auto const& c : connectors) {
+         if (!c->crtc || !c->output)
+             continue;
+ 
++        // its lessee's, which restores it (or gets a new lease)
++        if (c->output->lease && c->output->lease->active)
++            continue;
++
+         auto&                   STATE = c->output->state->state();
+ 
+         SDRMConnectorCommitData data = {
+-- 
+2.56.1
+

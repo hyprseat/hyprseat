@@ -248,6 +248,9 @@ pub struct Live {
     /// What its screens show while a compositor of it starts and ends; None: black (the
     /// transition setting is off). The daemon keeps it up to date.
     pub splash: Mutex<Option<crate::show::Splash>>,
+    /// Back from a suspend: the seat asks for its outputs again, on a new lease (the wake byte
+    /// announces it).
+    pub relet: AtomicBool,
 }
 
 /// What a seat asks of the daemon while it runs.
@@ -780,6 +783,36 @@ impl Seat {
         Ok(())
     }
 
+    /// Back from a suspend: the outputs again, on a new lease. While the computer slept the
+    /// console had the screens and may have bound them to other CRTCs (nvidia: HDMI on the
+    /// panel's, the panel on the leased one); the primary session unbinds what is not where it
+    /// keeps it, and the compositor, which has no VT and restores nothing by itself, lights its
+    /// outputs from scratch on the new lease.
+    fn relet(&mut self, daemon: &dyn Daemon) -> std::result::Result<(), String> {
+        if !self.live.leased.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        eprintln!(
+            "hyprseatd: {}: back from a suspend: {} on a new lease",
+            self.spec.name,
+            self.spec.outputs.join(",")
+        );
+        if let Some(agent) = self.agent.take() {
+            let _ = agent.release();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match agent.next(Some(left)) {
+                    Ok(Some(AgentEvent::Finished)) | Ok(None) | Err(_) => break,
+                    Ok(Some(_)) => continue,
+                }
+            }
+        }
+        self.lose_output()?;
+        self.find_output(daemon);
+        Ok(())
+    }
+
     /// Asks the primary session for the output again, through a new agent.
     fn find_output(&mut self, daemon: &dyn Daemon) {
         match daemon.new_agent() {
@@ -908,7 +941,11 @@ impl Seat {
             }
             if ready(Some(3)) {
                 drain(wake);
-                if self.agent.is_none() {
+                if self.live.relet.swap(false, Ordering::SeqCst) {
+                    if let Err(why) = self.relet(daemon) {
+                        return Event::End(why);
+                    }
+                } else if self.agent.is_none() {
                     self.find_output(daemon);
                 }
             }
