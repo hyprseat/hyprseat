@@ -69,6 +69,25 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         wait: bool,
     },
+    /// Unlocks an encrypted volume (LUKS) on a device, with its passphrase; what is in it is then
+    /// mounted as any drive. For admins and whoever has a door to the device.
+    Unlock {
+        device: String,
+        /// The volume (`/dev/sdb1`), when the device has more than one locked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume: Option<String>,
+        passphrase: Passphrase,
+    },
+    /// Erases a device's disk and makes one new filesystem on it: `exfat` (by default), `vfat`
+    /// or `ext4`, with a name if given. Refused while something is open on it. For admins, and for
+    /// a seat's user on the seat's own stick (nobody else has a door to it).
+    Format {
+        device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fs: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// Opens again the caller's doors to the filesystems of a device they ejected, while the
     /// device is still theirs to use.
     Mount {
@@ -571,6 +590,29 @@ pub struct Media {
     /// caller, for anyone but admins). Everyone in it: it can be unplugged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ejected: Vec<String>,
+    /// An encrypted volume nobody unlocked: `unlock` opens it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+}
+
+/// A passphrase on its way to cryptsetup: never printed, wiped when dropped.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Passphrase(pub String);
+
+impl std::fmt::Debug for Passphrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Passphrase(..)")
+    }
+}
+
+impl Drop for Passphrase {
+    fn drop(&mut self) {
+        // SAFETY: zeroes are valid UTF-8.
+        for b in unsafe { self.0.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+    }
 }
 
 /// A file a program has open on a drive (see `Response::open`).

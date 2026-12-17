@@ -64,6 +64,38 @@ sola quando li chiude.
 In un file manager, un'azione personalizzata `hyprseat eject %f` espelle la chiavetta su cui sta
 un file.
 
+### Chiavette cifrate
+
+Una chiavetta cifrata con LUKS (come la fanno Dischi di GNOME o `cryptsetup luksFormat`) compare
+**bloccata** in Unità. **Sblocca…** chiede la sua passphrase, e poi si apre come ogni chiavetta. Si
+blocca di nuovo quando viene espulsa, quando la postazione si ferma, quando passa a un'altra
+postazione o viene staccata: chi la riceve dopo scrive di nuovo la passphrase.
+
+```sh
+hyprseat unlock 4-5.3:0951:1666   # chiede la passphrase, senza mostrarla mentre scrivi
+```
+
+La passphrase va al servizio e da lì a `cryptsetup`, sul suo standard input: mai in una riga di
+comando o in un log. La sbloccano gli admin e chi ha la chiavetta.
+
+### Formattare
+
+**Formatta…** in Unità, oppure `hyprseat format`, cancella una chiavetta e ci crea un filesystem
+nuovo:
+
+| | |
+|---|---|
+| exFAT (di default) | si apre su Windows, macOS, Linux, TV e fotocamere; file di qualsiasi dimensione |
+| FAT32 | si apre quasi ovunque, anche su dispositivi vecchi; file fino a 4 GB |
+| ext4 | solo Linux: tiene proprietari e permessi |
+
+```sh
+hyprseat format 4-5.3:0951:1666 --fs exfat --label FOTO   # chiede di scrivere yes; --yes lo salta
+```
+
+Rifiuta finché qualcosa è aperto lì. L'utente di una postazione formatta la chiavetta della sua
+postazione; una condivisa, un admin. exFAT vuole `exfatprogs`, FAT32 `dosfstools`.
+
 ## Audio
 
 L'audio di ogni schermo (HDMI, DisplayPort) **segue il suo monitor**: la postazione che lo tiene,

@@ -14,7 +14,7 @@ function __hyprseat_setups
     hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}'
 end
 
-set -l commands status devices outputs identify notices show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount audio setups setup settings colour layout keyboard watch provide policy login-screen recover doctor pieces help
+set -l commands status devices outputs identify notices show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount unlock format audio setups setup settings colour layout keyboard watch provide policy login-screen recover doctor pieces help
 complete -c hyprseat -f
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a status -d 'the seats'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a devices -d 'USB devices, hubs and ports'
@@ -35,6 +35,8 @@ complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a unshare -
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a media -d 'the sticks mounted'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a eject -d 'close your side of a stick'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a mount -d 'open again a stick you ejected'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a unlock -d 'unlock an encrypted stick'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a format -d 'erase a stick and make a new filesystem'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a audio -d "where each screen's sound goes"
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a setups -d 'the saved setups'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a setup -d 'save, apply or delete a setup'
@@ -56,7 +58,10 @@ complete -c hyprseat -n "__fish_seen_subcommand_from stop assign" -a "(__hyprsea
 complete -c hyprseat -n "__fish_seen_subcommand_from share" -a "seat0 (__hyprseat_seats)"
 complete -c hyprseat -n "__fish_seen_subcommand_from audio" -a "seat0 follow (__hyprseat_seats)"
 complete -c hyprseat -n "__fish_seen_subcommand_from show lend reclaim audio" -a "(__hyprseat_outputs)"
-complete -c hyprseat -n "__fish_seen_subcommand_from assign unassign share unshare mount eject" -a "(__hyprseat_claims)"
+complete -c hyprseat -n "__fish_seen_subcommand_from assign unassign share unshare mount eject unlock format" -a "(__hyprseat_claims)"
+complete -c hyprseat -n "__fish_seen_subcommand_from format" -l fs -xa "exfat vfat ext4" -d 'the filesystem'
+complete -c hyprseat -n "__fish_seen_subcommand_from format" -l label -x -d 'its name'
+complete -c hyprseat -n "__fish_seen_subcommand_from format" -l yes -d 'do not ask'
 complete -c hyprseat -n "__fish_seen_subcommand_from eject" -l force -F
 complete -c hyprseat -n "__fish_seen_subcommand_from start" -l output -xa "(__hyprseat_outputs)"
 complete -c hyprseat -n "__fish_seen_subcommand_from start" -l device -xa "(__hyprseat_claims)"

@@ -30,6 +30,8 @@ _hyprseat() {
         'media:the sticks mounted for seats and shares'
         'eject:close your side of a stick'
         'mount:open again a stick you ejected'
+        'unlock:unlock an encrypted stick'
+        'format:erase a stick and make a new filesystem'
         "audio:where each screen's sound goes"
         'setups:the saved setups'
         'setup:save, apply or delete a setup'
@@ -54,7 +56,13 @@ _hyprseat() {
     case $words[2] in
         stop) _hyprseat_seats ;;
         show|lend|reclaim) _hyprseat_outputs ;;
-        unassign|unshare|mount) _hyprseat_claims ;;
+        unassign|unshare|mount|unlock) _hyprseat_claims ;;
+        format)
+            case $words[CURRENT-1] in
+                --fs) _values 'filesystem' exfat vfat ext4 ;;
+                --label) ;;
+                *) _alternative 'devices:device:_hyprseat_claims' 'options:option:(--fs --label --yes)' ;;
+            esac ;;
         eject) _alternative 'devices:device:_hyprseat_claims' 'files:path:_files' ;;
         assign) if (( CURRENT == 3 )); then _hyprseat_claims; else _hyprseat_seats; fi ;;
         share)

@@ -154,6 +154,18 @@ they are told which of their files are open, and it is ejected by itself once th
 .TP
 .BI mount " claim"
 Opens again what you ejected, while the device is still yours to use.
+.TP
+.BI unlock " claim" " \fR[\fIvolume\fR]"
+Unlocks an encrypted (LUKS) stick: asks its passphrase at a terminal, without showing it, else
+reads a line from standard input. What is in it then opens as any stick; it locks again when it is
+ejected, when the seat stops, when it moves or is unplugged.
+.TP
+.BI format " claim\fR|\fIpath" " \fR[\fB\-\-fs\fR exfat|vfat|ext4] [\fB\-\-label\fI name\fR] [\fB\-\-yes\fR]"
+Erases a stick and makes one new filesystem on it: exFAT (the default), FAT32 or ext4, named.
+Asks to type yes;
+.B \-\-yes
+when not at a terminal. Refused while something is open there. A seat's user formats the seat's
+own stick; a shared one, an admin.
 .SS Sound
 .TP
 .BR audio " [\fIoutput\fR \fIseat\fR|" seat0 | follow ]

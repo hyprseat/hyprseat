@@ -727,6 +727,38 @@ fn device_at(socket: &std::path::Path, path: &str) -> Result<String, String> {
         .ok_or(format!("{} is on no stick of yours", path.display()))
 }
 
+/// A secret from the terminal, not echoed; else a line of standard input.
+fn read_secret(prompt: &str) -> Result<String, String> {
+    use std::io::BufRead;
+    // SAFETY: plain query.
+    let tty = unsafe { libc::isatty(0) } == 1;
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    if tty {
+        eprint!("{prompt}");
+        // SAFETY: a termios the call fills, then the same with echo off.
+        unsafe {
+            if libc::tcgetattr(0, &mut old) == 0 {
+                let mut quiet = old;
+                quiet.c_lflag &= !libc::ECHO;
+                quiet.c_lflag |= libc::ECHONL;
+                libc::tcsetattr(0, libc::TCSANOW, &quiet);
+            }
+        }
+    }
+    let mut line = String::new();
+    let r = std::io::stdin().lock().read_line(&mut line);
+    if tty {
+        // SAFETY: the settings read above.
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &old) };
+    }
+    r.map_err(|e| e.to_string())?;
+    let s = line.trim_end_matches(['\n', '\r']).to_string();
+    if s.is_empty() {
+        return Err("no passphrase".into());
+    }
+    Ok(s)
+}
+
 /// Shows `seat0` on one of the caller's own outputs, in their own session.
 /// A device's `about`, as one field of `devices`: "battery=55% charging=no 480Mbit/s 500mA
 /// can=photos,network chip=A17 Pro".
@@ -1080,6 +1112,8 @@ const HELP: &[(&str, &str, &str)] = &[
     ("media", "media", "the sticks mounted for seats and shares"),
     ("eject", "eject [--force] [--user <user> [--wait]] <claim>|<path>", "close your side of a stick (--user: theirs, for admins; --wait: tell them and wait for their files)"),
     ("mount", "mount <claim>", "open again a stick you ejected"),
+    ("unlock", "unlock <claim> [<volume>]", "unlock an encrypted stick: asks its passphrase (or reads a line from standard input)"),
+    ("format", "format <claim>|<path> [--fs exfat|vfat|ext4] [--label <name>] [--yes]", "erase a stick and make a new filesystem on it (exFAT by default)"),
     ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
     ("setups", "setups", "the saved setups (*: the one running)"),
     ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
@@ -1383,6 +1417,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 for u in m.ejected {
                     println!("\t{u}\tejected");
                 }
+                if m.locked {
+                    println!("\t-\tlocked");
+                }
             }
         }
         "eject" => {
@@ -1446,6 +1483,69 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("{}\t{}", m.dev, d.path);
                 }
             }
+        }
+        "unlock" => {
+            let device = args.next().ok_or("unlock needs a device")?;
+            let volume = args.next();
+            let passphrase = read_secret(&format!("Passphrase for {device}: "))?;
+            let media = call(
+                &socket,
+                Op::Unlock {
+                    device: device.clone(),
+                    volume,
+                    passphrase: api::Passphrase(passphrase),
+                },
+            )?
+            .media
+            .unwrap_or_default();
+            for m in media {
+                for d in m.doors {
+                    println!("{}\t{}", m.dev, d.path);
+                }
+            }
+        }
+        "format" => {
+            let (mut fs, mut label, mut yes, mut device) = (None, None, false, None);
+            while let Some(a) = args.next() {
+                match a.as_str() {
+                    "--fs" => fs = Some(args.next().ok_or("--fs needs exfat, vfat or ext4")?),
+                    "--label" => label = Some(args.next().ok_or("--label needs a name")?),
+                    "--yes" => yes = true,
+                    _ if device.is_none() => device = Some(a),
+                    _ => return Err(format!("unknown argument {a}")),
+                }
+            }
+            let mut device = device.ok_or("format needs a device")?;
+            if device.starts_with('/') {
+                device = device_at(&socket, &device)?;
+            }
+            if !yes {
+                // SAFETY: plain query.
+                if unsafe { libc::isatty(0) } != 1 {
+                    return Err(
+                        "format erases everything on it: --yes, when not asked at a terminal"
+                            .into(),
+                    );
+                }
+                eprint!("Everything on {device} is erased. Type yes to go on: ");
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .map_err(|e| e.to_string())?;
+                if line.trim() != "yes" {
+                    return Err("not formatted".into());
+                }
+            }
+            let _ = std::env::set_current_dir("/");
+            call(
+                &socket,
+                Op::Format {
+                    device: device.clone(),
+                    fs,
+                    label,
+                },
+            )?;
+            println!("{device} formatted");
         }
         "audio" => {
             let output = args.next();

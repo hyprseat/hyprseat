@@ -75,6 +75,10 @@ S = {
         dev("1-4.4:0781:5581", "SanDisk Ultra", ["storage"], seat="tv"),
         dev("2-3:05ac:024f", "Keychron K2", ["keyboard"], seat="studio"),
         dev("2-4:046d:c53f", "Logitech G305", ["pointer"], seat="studio"),
+        # encrypted, nobody unlocked it yet
+        dev("2-5:0781:5583", "SanDisk Cruzer", ["storage"], seat="studio"),
+        # nothing on it opens: new, or a filesystem Hyprseat does not know
+        dev("3-3:18a5:0302", "Verbatim Store 'n' Go", ["storage"], seat="ospite"),
         dev("2-1:046d:c534", "Logitech MK270", ["keyboard", "pointer"], seat="bimbi"),
         dev("3-2:1997:2433", "Rii mini K12", ["keyboard", "touchpad"], seat="ospite"),
         dev("1-2:045e:0b12", "Controller Xbox", ["controller"], seat="tv", present=False),
@@ -94,9 +98,9 @@ S = {
     ],
     "seats": [
         seat("tv", "giulia", ["HDMI-A-1"], ["1-4", "1-2:045e:0b12"], 2),
-        seat("studio", "marco", ["DP-2"], ["2-3:05ac:024f", "2-4:046d:c53f"], 3),
+        seat("studio", "marco", ["DP-2"], ["2-3:05ac:024f", "2-4:046d:c53f", "2-5:0781:5583"], 3),
         seat("bimbi", None, ["DP-3"], ["2-1:046d:c534", "2-2"], 4, state="greeter"),
-        seat("ospite", "sara", ["HDMI-A-2"], ["3-2:1997:2433"], 5),
+        seat("ospite", "sara", ["HDMI-A-2"], ["3-2:1997:2433", "3-3:18a5:0302"], 5),
     ],
     "media": [
         {"device": "1-4.4:0781:5581", "dev": "/dev/sdb1", "fstype": "vfat", "label": "SANDISK", "size": 32_000_000_000,
@@ -108,6 +112,8 @@ S = {
                    {"user": "marco", "path": "/run/media/marco/WD", "readonly": True}]},
         {"device": "3-6:0951:1666", "dev": "/dev/sdd1", "fstype": "vfat", "label": "KINGSTON", "size": 16_000_000_000,
          "used": 1_920_000_000, "ejected": [ADMIN], "doors": []},
+        {"device": "2-5:0781:5583", "dev": "/dev/sde1", "fstype": "crypto_LUKS", "label": "", "size": 64_000_000_000,
+         "ejected": [], "doors": [], "locked": True},
     ],
     # files open on a drive, by whose door: what a refused eject answers
     "open": {("1-4.4:0781:5581", "giulia"): [{"program": "libreoffice", "pid": 4711, "path": "tesi.odt"},
@@ -458,6 +464,22 @@ def answer(req):
             notice("unplug", user, device=req["device"], name=m["label"])
         changed("media")
         return {**ok, "unplug": unplug, "media": [m]}
+    if op == "unlock":
+        m = next((m for m in S["media"] if m["device"] == req["device"] and m.get("locked")), None)
+        if not m:
+            return refuse("nothing on it is locked")
+        # the stand-in's own passphrase
+        if req.get("passphrase") != "prova":
+            return refuse("wrong passphrase")
+        m.update({"locked": False, "fstype": "vfat", "label": "CRUZER", "dev": "/dev/dm-0", "used": 9_000_000_000,
+                  "doors": [{"user": "marco", "path": "/run/media/marco/CRUZER", "readonly": False}]})
+        changed("media")
+        return ok
+    if op == "format":
+        if req.get("fs", "exfat") not in ("exfat", "vfat", "ext4"):
+            return refuse("no filesystem")
+        time.sleep(1.5)
+        return ok
     if op == "mount":
         m = next((m for m in S["media"] if m["device"] == req["device"]), None)
         if not m:

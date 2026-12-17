@@ -1041,6 +1041,14 @@ impl Daemon {
                 wait,
             } => self.eject(peer, &device, force, user.as_deref(), wait),
             Op::Mount { device } => self.mount(peer, &device),
+            Op::Unlock {
+                device,
+                volume,
+                passphrase,
+            } => self.unlock(peer, &device, volume.as_deref(), &passphrase),
+            Op::Format { device, fs, label } => {
+                self.format(peer, &device, fs.as_deref(), label.as_deref())
+            }
             Op::Media => Response {
                 media: Some(self.media(peer)),
                 ..Response::ok()
@@ -2879,9 +2887,206 @@ impl Daemon {
                     size: m.size,
                     used: m.used,
                     ejected,
+                    locked: false,
                 })
             })
+            .chain(self.locked_media(peer))
             .collect()
+    }
+
+    /// The locked volumes on the drives the caller may use (all, for admins).
+    fn locked_media(&self, peer: unix::Peer) -> Vec<api::Media> {
+        let all = peer.uid == 0 || self.is_admin(peer).is_ok();
+        self.wanted_storage()
+            .into_iter()
+            .filter(|(_, doors)| all || doors.iter().any(|d| d.user.uid == peer.uid))
+            .flat_map(|(c, _)| {
+                storage::claim_blocks(&self.cfg.host, &c)
+                    .into_iter()
+                    .filter(|b| b.locked())
+                    .map(move |b| api::Media {
+                        device: device_string(&c),
+                        dev: b.dev.display().to_string(),
+                        fstype: b.fstype,
+                        label: b.label,
+                        doors: Vec::new(),
+                        size: Some(b.size),
+                        used: None,
+                        ejected: Vec::new(),
+                        locked: true,
+                    })
+            })
+            .collect()
+    }
+
+    /// Who may unlock or format a device's volumes: admins and root; the users with a door to it
+    /// (`only`: the one user with a writable door, nobody else having one). The claim as wanted.
+    fn may_touch_drive(
+        &self,
+        peer: unix::Peer,
+        device: &str,
+        only: bool,
+    ) -> Result<Claim, (ErrorKind, String)> {
+        let refused = |m: String| (ErrorKind::Refused, m);
+        if self.cfg.storage.is_none() {
+            return Err(refused("no storage here".into()));
+        }
+        let id = parse_device(device).ok_or_else(|| refused(format!("bad device {device:?}")))?;
+        let wanted = self.wanted_storage();
+        let (claim, doors) = wanted
+            .iter()
+            .find(|(c, _)| c.overlaps(&id))
+            .ok_or_else(|| refused(format!("{device} is not on a seat that runs")))?;
+        if peer.uid == 0 || self.is_admin(peer).is_ok() {
+            return Ok(claim.clone());
+        }
+        let mine = doors.iter().any(|d| d.user.uid == peer.uid && !d.readonly);
+        let others = doors.iter().any(|d| d.user.uid != peer.uid);
+        if !mine && !doors.iter().any(|d| d.user.uid == peer.uid) {
+            return Err(refused(format!("{device} is not yours")));
+        }
+        if only && (!mine || others) {
+            return Err(refused(format!("{device} is shared: an admin formats it")));
+        }
+        Ok(claim.clone())
+    }
+
+    /// `unlock` (see `Op::Unlock`).
+    fn unlock(
+        &self,
+        peer: unix::Peer,
+        device: &str,
+        volume: Option<&str>,
+        passphrase: &api::Passphrase,
+    ) -> Response {
+        let claim = match self.may_touch_drive(peer, device, false) {
+            Ok(c) => c,
+            Err((k, m)) => return Response::err(k, m),
+        };
+        let st = self.cfg.storage.as_ref().expect("checked");
+        let locked: Vec<crate::volumes::Block> = storage::claim_blocks(&self.cfg.host, &claim)
+            .into_iter()
+            .filter(|b| b.locked())
+            .filter(|b| volume.is_none_or(|v| b.dev == Path::new(v)))
+            .collect();
+        let b = match locked.as_slice() {
+            [] => {
+                return Response::err(ErrorKind::Refused, format!("nothing on {device} is locked"))
+            }
+            [b] => b,
+            _ => {
+                return Response::err(
+                    ErrorKind::Refused,
+                    format!("{device} has several locked volumes: name one"),
+                )
+            }
+        };
+        if passphrase.0.is_empty() {
+            return Response::err(ErrorKind::Refused, "the passphrase is empty");
+        }
+        let secret = crate::secret::Secret::new(passphrase.0.as_bytes().to_vec());
+        match st.unlock(b, &secret) {
+            Ok(()) => {}
+            Err(crate::volumes::UnlockError::Wrong) => {
+                return Response::err(ErrorKind::Refused, "wrong passphrase")
+            }
+            Err(crate::volumes::UnlockError::Other(e)) => {
+                return Response::err(ErrorKind::Failed, e)
+            }
+        }
+        log(format!("unlock {} by uid {}", b.dev.display(), peer.uid));
+        {
+            let _one = self.assigning.lock().unwrap();
+            self.sync_storage();
+        }
+        let devs: Vec<String> = storage::claim_filesystems(&self.cfg.host, &claim)
+            .iter()
+            .map(|f| f.dev.display().to_string())
+            .collect();
+        Response {
+            media: Some(
+                self.media(peer)
+                    .into_iter()
+                    .filter(|m| devs.contains(&m.dev))
+                    .collect(),
+            ),
+            ..Response::ok()
+        }
+    }
+
+    /// `format` (see `Op::Format`).
+    fn format(
+        &self,
+        peer: unix::Peer,
+        device: &str,
+        fstype: Option<&str>,
+        label: Option<&str>,
+    ) -> Response {
+        let claim = match self.may_touch_drive(peer, device, true) {
+            Ok(c) => c,
+            Err((k, m)) => return Response::err(k, m),
+        };
+        let fstype = fstype.unwrap_or("exfat");
+        let label = match crate::volumes::label_for(fstype, label.unwrap_or("")) {
+            Ok(l) => l,
+            Err(e) => return Response::err(ErrorKind::Refused, e),
+        };
+        let st = self.cfg.storage.as_ref().expect("checked");
+        let disks: Vec<crate::volumes::Block> = storage::claim_blocks(&self.cfg.host, &claim)
+            .into_iter()
+            .filter(|b| !b.partition)
+            .collect();
+        let disk = match disks.as_slice() {
+            [] => return Response::err(ErrorKind::Refused, format!("{device} has no disk")),
+            [d] => d.clone(),
+            _ => {
+                return Response::err(
+                    ErrorKind::Refused,
+                    format!("{device} has several disks (a card reader?): not formatted"),
+                )
+            }
+        };
+        // nothing of anyone's open there
+        let busy: Vec<String> = st
+            .media()
+            .iter()
+            .filter(|m| {
+                storage::claim_filesystems(&self.cfg.host, &claim)
+                    .iter()
+                    .any(|f| f.dev == m.dev)
+            })
+            .flat_map(|m| {
+                m.doors
+                    .iter()
+                    .flat_map(|(uid, p, _)| {
+                        storage::open_under(&self.cfg.host, std::slice::from_ref(p), *uid)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map(|o| format!("{} ({})", o.program, o.pid))
+            .collect();
+        if !busy.is_empty() {
+            return Response::err(
+                ErrorKind::Refused,
+                format!("open in {}: close it first", busy.join(", ")),
+            );
+        }
+        log(format!(
+            "format {} ({fstype}) of {device} by uid {}",
+            disk.dev.display(),
+            peer.uid
+        ));
+        let hold = st.hold(std::slice::from_ref(&claim));
+        let r = st.format(&hold, &disk, fstype, &label);
+        drop(hold);
+        {
+            let _one = self.assigning.lock().unwrap();
+            self.sync_storage();
+        }
+        match r {
+            Ok(()) => Response::ok(),
+            Err(e) => Response::err(ErrorKind::Failed, e),
+        }
     }
 
     /// Changes what is remembered and, if `f` says it changed something, writes it.

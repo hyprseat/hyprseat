@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::input::{self, Claim, Host};
 use crate::seat::User;
+use crate::secret::Secret;
+use crate::volumes::{self, Block, UnlockError};
 
 /// A filesystem on a claimed device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +111,12 @@ pub fn filesystems(host: &Host, dev: &Path) -> Vec<Fs> {
         if !is_block {
             continue;
         }
+        // an encrypted volume Hyprseat opened: what is in it is the stick's too
+        for h in volumes::holders(&dir) {
+            if volumes::dm_name(&h).is_some_and(|n| n.starts_with(volumes::PREFIX)) {
+                stack.push(h);
+            }
+        }
         let Some((major, minor)) = fs::read_to_string(dir.join("dev")).ok().and_then(|s| {
             let (a, b) = s.trim().split_once(':')?;
             Some((a.parse().ok()?, b.parse().ok()?))
@@ -148,6 +156,15 @@ fn udev_props(host: &Host, id: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The block devices on a claim, as it is now (its peer port included): disks, partitions.
+pub fn claim_blocks(host: &Host, c: &Claim) -> Vec<Block> {
+    input::with_peer(host, c)
+        .iter()
+        .filter_map(|c| input::present(host, c))
+        .flat_map(|d| volumes::blocks(host, &d.sysfs))
+        .collect()
+}
+
 /// The filesystems on a claim, as it is now (its peer port included).
 pub fn claim_filesystems(host: &Host, c: &Claim) -> Vec<Fs> {
     input::with_peer(host, c)
@@ -174,6 +191,8 @@ pub struct Config {
     /// Where users find their doors, as with udisks (`/run/media`).
     pub user_media: PathBuf,
     pub setfacl: PathBuf,
+    /// cryptsetup and what formats.
+    pub tools: volumes::Tools,
 }
 
 impl Config {
@@ -182,6 +201,7 @@ impl Config {
             media_dir: run_dir.join("media"),
             user_media: PathBuf::from("/run/media"),
             setfacl: PathBuf::from("/usr/bin/setfacl"),
+            tools: volumes::Tools::system(),
         }
     }
 }
@@ -228,6 +248,8 @@ struct State {
     ejected: BTreeMap<(String, u32), Fs>,
     /// Claims being moved: their filesystems stay unmounted meanwhile.
     held: Vec<Claim>,
+    /// Volumes just unlocked: kept open a moment though nothing is mounted from them yet.
+    unlocked: BTreeMap<String, std::time::Instant>,
 }
 
 pub struct Storage {
@@ -317,6 +339,10 @@ impl Storage {
             if let Some(m) = st.mounted.remove(&k) {
                 self.unmount(m, true);
             }
+        }
+        // locked again: whoever gets the stick next unlocks it themselves
+        for c in &claims {
+            self.lock_volumes(c);
         }
         Hold {
             storage: Arc::clone(self),
@@ -411,6 +437,81 @@ impl Storage {
                 }
             }
         }
+        self.close_unused(&mut st);
+    }
+
+    /// Closes the volumes Hyprseat opened that nothing is mounted from (but those just unlocked):
+    /// ejected, their stick gone or given to someone else.
+    fn close_unused(&self, st: &mut State) {
+        let now = std::time::Instant::now();
+        st.unlocked
+            .retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(15));
+        for (name, dir, on) in volumes::mappings(&self.host) {
+            let in_use = volumes::block_at(&self.host, &dir).is_some_and(|b| {
+                let key = format!("{}:{}:{}", b.major, b.minor, b.uuid);
+                st.mounted.contains_key(&key)
+            });
+            if in_use {
+                // mounted: from now on it closes as soon as nothing is
+                st.unlocked.remove(&name);
+                continue;
+            }
+            if on && st.unlocked.contains_key(&name) {
+                continue;
+            }
+            match volumes::lock(&self.cfg.tools, &name) {
+                Ok(()) => log(format!("{name} locked")),
+                Err(e) => log(format!("{name}: {e}")),
+            }
+        }
+    }
+
+    /// Closes the volumes Hyprseat opened on a claim's devices.
+    fn lock_volumes(&self, c: &Claim) {
+        for b in claim_blocks(&self.host, c) {
+            for h in volumes::holders(&b.sysfs) {
+                if let Some(name) = volumes::dm_name(&h).filter(|n| n.starts_with(volumes::PREFIX))
+                {
+                    match volumes::lock(&self.cfg.tools, &name) {
+                        Ok(()) => log(format!("{name} locked")),
+                        Err(e) => log(format!("{name}: {e}")),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Unlocks an encrypted volume of a claim; the next `reconcile` mounts what is in it.
+    pub fn unlock(&self, b: &Block, passphrase: &Secret) -> Result<(), UnlockError> {
+        if !b.locked() {
+            return Err(UnlockError::Other(format!(
+                "{} is not a locked volume",
+                b.dev.display()
+            )));
+        }
+        let name = b.mapping();
+        let mut st = self.state.lock().unwrap();
+        st.unlocked.insert(name.clone(), std::time::Instant::now());
+        drop(st);
+        let r = volumes::unlock(&self.cfg.tools, b, passphrase);
+        match &r {
+            Ok(()) => log(format!("{} unlocked as {name}", b.dev.display())),
+            Err(UnlockError::Wrong) => log(format!("{}: a wrong passphrase", b.dev.display())),
+            Err(UnlockError::Other(e)) => log(format!("{}: {e}", b.dev.display())),
+        }
+        r
+    }
+
+    /// Erases a claim's disk and makes a new filesystem on it, while `_hold` keeps it unmounted.
+    pub fn format(
+        &self,
+        _hold: &Hold,
+        disk: &Block,
+        fstype: &str,
+        label: &str,
+    ) -> Result<(), String> {
+        log(format!("{}: formatting ({fstype})", disk.dev.display()));
+        volumes::format(&self.cfg.tools, disk, fstype, label)
     }
 
     /// Closes `uid`'s doors to the filesystems of `claims`, if nothing is open through them or
@@ -476,6 +577,8 @@ impl Storage {
             }
             out.push((dev, last));
         }
+        // an encrypted volume nobody has open any more: locked again
+        self.close_unused(&mut st);
         Ok(out)
     }
 

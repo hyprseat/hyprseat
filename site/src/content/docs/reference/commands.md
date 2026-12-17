@@ -63,6 +63,8 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `media` | the filesystems mounted for seats and shares (yours only, unless you are an admin) |
 | `eject [--force] [--user <user> [--wait]] <claim>\|<path>` | closes your side of a stick, and says when it can be unplugged. Refuses while a program of yours has something open there; `--force` closes it anyway. Admins: `--user` for someone else's side, `--wait` to eject it once they close their files (within ten minutes). |
 | `mount <claim>` | opens again what you ejected, while the device is still yours to use |
+| `unlock <claim> [<volume>]` | [unlocks an encrypted stick](/hyprseat/guides/devices/#encrypted-sticks): asks its passphrase at a terminal, else reads a line from standard input |
+| `format <claim>\|<path> [--fs exfat\|vfat\|ext4] [--label <name>] [--yes]` | [erases a stick](/hyprseat/guides/devices/#formatting) and makes one new filesystem on it (exFAT by default). Asks to type yes; `--yes` when not at a terminal. |
 
 ## Sound
 

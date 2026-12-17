@@ -210,15 +210,34 @@ class Stick(Token):
 
     VID, PID = "1209", "5ef2"
     LABEL = "HSTEST"
+    # a synthetic passphrase of the test's own encrypted stick (kind "luks"), nobody's real one
+    PASSPHRASE = "e2e-synthetic-passphrase"
 
-    def __init__(self, mouse_gadget, image):
+    def __init__(self, mouse_gadget, image, kind="vfat"):
         super().__init__(mouse_gadget)
         self.dir = GADGETS / "hyprseat-stick"
         self.image = image
+        self.kind = kind
+
+    def make_luks(self):
+        """LUKS2 (a quick key derivation, for the test) with a FAT filesystem labelled HSTEST in it."""
+        subprocess.run(["cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
+                        "--pbkdf-force-iterations", "1000", "--key-file", "-", str(self.image)],
+                       input=self.PASSPHRASE.encode(), check=True, capture_output=True)
+        name = "hstest-make"
+        subprocess.run(["cryptsetup", "open", "--key-file", "-", str(self.image), name],
+                       input=self.PASSPHRASE.encode(), check=True, capture_output=True)
+        try:
+            subprocess.run(["mkfs.vfat", "-n", self.LABEL, f"/dev/mapper/{name}"], check=True, capture_output=True)
+        finally:
+            subprocess.run(["cryptsetup", "close", name], check=True)
 
     def up(self):
         subprocess.run(["truncate", "-s", "64M", str(self.image)], check=True)
-        subprocess.run(["mkfs.vfat", "-n", self.LABEL, str(self.image)], check=True, capture_output=True)
+        if self.kind == "luks":
+            self.make_luks()
+        else:
+            subprocess.run(["mkfs.vfat", "-n", self.LABEL, str(self.image)], check=True, capture_output=True)
         self.PARK.write_text(f'ACTION!="remove", ATTRS{{idVendor}}=="{self.VID}", ATTRS{{idProduct}}=="{self.PID}", '
                              'ENV{ID_SEAT}="seat-hyprseat-park", ENV{UDISKS_IGNORE}="1"\n')
         subprocess.run(["udevadm", "control", "--reload"], check=True)
@@ -241,6 +260,7 @@ class Stick(Token):
         wait_for(lambda: self.find(), 10, "the stick to show up")
         self.port = self.find()
         wait_for(lambda: self.fs_dev(), 15, "the stick's filesystem")
+        self.port = self.find()
         subprocess.run(["udevadm", "settle", "--timeout=10"], check=False)
 
     def fs_dev(self):
@@ -254,7 +274,8 @@ class Stick(Token):
             node = Path("/dev") / d.parent.name
             out = subprocess.run(["udevadm", "info", "--query=property", str(node)], capture_output=True,
                                  text=True).stdout
-            if f"ID_FS_LABEL={self.LABEL}" in out:
+            want = "ID_FS_TYPE=crypto_LUKS" if self.kind == "luks" else f"ID_FS_LABEL={self.LABEL}"
+            if want in out:
                 return node
         return None
 
@@ -559,12 +580,13 @@ class DaemonSeat(unittest.TestCase):
         except (OSError, AttributeError):
             return ""
 
-    def cli(self, *args, user=None):
+    def cli(self, *args, user=None, input=None):
         """Runs hyprseat as `user` (default: the invoking user, inside A's session)."""
         uid, gid = user or self.user
         env = self.a_env() if self.a else {"PATH": "/usr/bin"}
         return subprocess.run([str(self.cli_path), "--socket", str(self.socket), *args], capture_output=True, text=True,
-                              timeout=120, env=env, user=uid, group=gid, extra_groups=[])
+                              timeout=120, env=env, user=uid, group=gid, extra_groups=[],
+                              input=input if input is not None else "")
 
     def start_seat(self, seat="e2e", user="mslab14", output="Virtual-2", mouse=0):
         """`output`: one output, or a list of them."""
@@ -1893,10 +1915,10 @@ class DaemonSeat(unittest.TestCase):
 
     # storage: a stick on a seat, shared, ejected
 
-    def stick(self):
+    def stick(self, kind="vfat"):
         if len(self.mice) < 3:
             self.skipTest("needs the third test controller")
-        st = Stick(GADGETS / "hyprseat-test3", self.root / "stick.img")
+        st = Stick(GADGETS / "hyprseat-test3", self.root / "stick.img", kind)
         self.addCleanup(st.down)
         st.up()
         return st
@@ -2027,6 +2049,99 @@ class DaemonSeat(unittest.TestCase):
             wait_for(lambda: re.search(empty, self.cli("devices").stdout, re.M), 20, "the empty port, by what was on it")
         except TimeoutError:
             self.fail(self.cli("devices").stdout)
+
+    def start_with_stick(self, st):
+        self.start_a()
+        r = self.cli("start", "e2e", "--user", "mslab14", "--output", "Virtual-2",
+                     "--device", self.mice[0].id, "--device", st.port)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+
+    def test_a_seats_user_formats_their_stick(self):
+        st = self.stick()
+        self.start_with_stick(st)
+        media = Path(str(self.run_dir) + "-media") / "mslab14"
+        door = self.door("mslab14")
+        wait_for(lambda: os.path.ismount(door), 15, "mslab14's door to the stick")
+        self.assertEqual(self.as_user("mslab14", "sh", "-c", f"echo hi > '{door}/note'").returncode, 0)
+        # not someone else's; not without being sure; not while something is open there
+        r = self.cli("format", st.port, "--yes", user=ids("mslab15"))
+        self.assertIn("is not yours", r.stderr)
+        r = self.cli("format", st.port, user=ids("mslab14"))
+        self.assertIn("--yes", r.stderr)
+        held = subprocess.Popen(["sh", "-c", f"exec 3<'{door}/note'; exec sleep 30"], user=ids("mslab14")[0],
+                                group=ids("mslab14")[1], extra_groups=[])
+        self.addCleanup(held.kill)
+        time.sleep(0.5)
+        r = self.cli("format", st.port, "--yes", user=ids("mslab14"))
+        self.assertIn(f"open in sleep ({held.pid})", r.stderr)
+        self.assertTrue(os.path.ismount(door))
+        held.kill()
+        held.wait()
+        self.assertIn("too long", self.cli("format", st.port, "--fs", "vfat", "--label", "A" * 12, "--yes",
+                                           user=ids("mslab14")).stderr)
+        # each filesystem: erased, named, back at once as theirs
+        kinds = [("vfat", "Nuova", "NUOVA"), ("ext4", "Lavoro", "Lavoro")]
+        if Path("/usr/bin/mkfs.exfat").exists():
+            kinds.append(("exfat", "Chiavetta", "Chiavetta"))
+        for fs, label, shown in kinds:
+            r = self.cli("format", st.port, "--fs", fs, "--label", label, "--yes", user=ids("mslab14"))
+            self.assertEqual(r.returncode, 0, f"{fs}: {r.stderr}\n{self.daemon.tail(20)}")
+            wait_for(lambda: os.path.ismount(media / shown), 20, f"the new {fs} filesystem mounted for mslab14")
+            line = next(l for l in self.cli("media").stdout.splitlines() if l.startswith(st.port))
+            self.assertEqual(line.split("\t")[2:4], [fs, shown], line)
+            w = self.as_user("mslab14", "sh", "-c", f"ls -A '{media / shown}' | grep -vx lost+found; "
+                                                    f"echo x > '{media / shown}/f' && stat -c %U '{media / shown}/f'")
+            self.assertEqual(w.stdout.split(), ["mslab14"], f"{fs}: {w.stdout} {w.stderr}")
+        self.assertNotIn("HSTEST", self.cli("media").stdout)
+
+    def test_an_encrypted_stick_is_unlocked_by_its_seats_user(self):
+        st = self.stick("luks")
+        self.start_with_stick(st)
+        door = self.door("mslab14")
+        mapped = lambda: sorted(p.name for p in Path("/dev/mapper").glob("hyprseat-*"))
+        # locked: listed so, nothing mounted
+        wait_for(lambda: "\t-\tlocked" in self.cli("media", user=ids("mslab14")).stdout, 15, "the locked stick")
+        self.assertFalse(os.path.ismount(door))
+        self.assertNotIn("crypto_LUKS", self.cli("media", user=ids("mslab15")).stdout)
+        # not by someone else; not with a wrong passphrase
+        r = self.cli("unlock", st.port, user=ids("mslab15"), input=Stick.PASSPHRASE + "\n")
+        self.assertIn("is not yours", r.stderr)
+        r = self.cli("unlock", st.port, user=ids("mslab14"), input="not-it\n")
+        self.assertIn("wrong passphrase", r.stderr)
+        self.assertEqual(mapped(), [])
+        # theirs with the right one: mounted as any stick
+        r = self.cli("unlock", st.port, user=ids("mslab14"), input=Stick.PASSPHRASE + "\n")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        self.assertIn(str(door), r.stdout)
+        self.assertTrue(os.path.ismount(door))
+        w = self.as_user("mslab14", "sh", "-c", f"echo hi > '{door}/note' && stat -c %U '{door}/note'")
+        self.assertEqual(w.stdout.split(), ["mslab14"], w.stderr)
+        self.assertEqual(len(mapped()), 1)
+        self.assertNotIn(Stick.PASSPHRASE, self.daemon.log.read_text(errors="replace"))
+        # ejected: locked again
+        r = self.cli("eject", st.port, user=ids("mslab14"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: mapped() == [], 10, "the volume locked after the eject")
+        wait_for(lambda: "\t-\tlocked" in self.cli("media", user=ids("mslab14")).stdout, 10, "locked in media")
+        # the seat stopping locks it too
+        r = self.cli("unlock", st.port, user=ids("mslab14"), input=Stick.PASSPHRASE + "\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.as_user("mslab14", "cat", f"{door}/note").stdout, "hi\n")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        wait_for(lambda: mapped() == [], 15, "the volume locked once the seat stopped")
+        # and unplugging it
+        r = self.cli("start", "e2e", "--user", "mslab14", "--output", "Virtual-2",
+                     "--device", self.mice[0].id, "--device", st.port)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.seats.append("e2e")
+        wait_for(lambda: "\t-\tlocked" in self.cli("media", user=ids("mslab14")).stdout, 15, "the locked stick")
+        r = self.cli("unlock", st.port, user=ids("mslab14"), input=Stick.PASSPHRASE + "\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (st.dir / "UDC").write_text("\n")
+        wait_for(lambda: mapped() == [], 20, "the volume closed once unplugged")
+        wait_for(lambda: not os.path.ismount(door), 10, "the door gone")
 
     def test_a_seat_stops_after_its_grace_or_at_once(self):
         self.start_a()

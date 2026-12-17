@@ -59,6 +59,37 @@ itself once they close them.
 
 In a file manager, a custom action `hyprseat eject %f` ejects the stick a file is on.
 
+### Encrypted sticks
+
+A stick encrypted with LUKS (as GNOME Disks or `cryptsetup luksFormat` make them) shows as
+**locked** in Drives. **Unlock…** asks its passphrase, and then it opens as any stick. It locks
+again when it is ejected, when the seat stops, when it moves to another seat or is unplugged: who
+gets it next types the passphrase again.
+
+```sh
+hyprseat unlock 4-5.3:0951:1666   # asks the passphrase, not shown as you type
+```
+
+The passphrase goes to the service and on to `cryptsetup`, on its standard input: never in a
+command line or a log. Admins and whoever has the stick may unlock it.
+
+### Formatting
+
+**Format…** in Drives, or `hyprseat format`, erases a stick and makes one new filesystem on it:
+
+| | |
+|---|---|
+| exFAT (the default) | opens on Windows, macOS, Linux, TVs and cameras; files of any size |
+| FAT32 | opens on almost anything, older devices too; files up to 4 GB |
+| ext4 | Linux only: it keeps owners and permissions |
+
+```sh
+hyprseat format 4-5.3:0951:1666 --fs exfat --label PHOTOS   # asks to type yes; --yes skips it
+```
+
+It refuses while something is open there. A seat's user formats the seat's own stick; a shared one,
+an admin. exFAT needs `exfatprogs`, FAT32 `dosfstools`.
+
 ## Sound
 
 Each screen's sound (HDMI, DisplayPort) **follows its monitor** by default: the seat holding it,

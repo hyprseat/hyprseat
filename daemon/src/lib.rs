@@ -28,3 +28,4 @@ pub mod setups;
 pub mod show;
 pub mod storage;
 pub mod unix;
+pub mod volumes;

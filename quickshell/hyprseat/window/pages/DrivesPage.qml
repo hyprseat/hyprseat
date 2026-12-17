@@ -34,6 +34,8 @@ Page {
         }
         if ((m.ejected || []).length && !(m.doors || []).length)
             parts.push(T.f("ejected by {users}", { users: T.list(m.ejected) }));
+        if (m.locked)
+            parts.push(T.tr("encrypted, locked"));
         return parts.join(" · ");
     }
     // the seat a door's user is at (the main seat when none)
@@ -60,6 +62,8 @@ Page {
             readonly property var mine: (m.doors || []).find(d => d.user === Service.me) || null
             readonly property var sharedTo: dev ? (dev.shared || []).filter(w => !w.startsWith("seat0")) : []
             readonly property real fill: m.size ? (m.used || 0) / m.size : 0
+            // an admin's, or the seat's user's when nobody else has it
+            readonly property bool formats: page.admin || (card.m.locked ? !!card.dev && card.dev.seat === Service.mySeat : !!card.mine && !card.mine.readonly && (card.m.doors || []).length === 1)
 
             Layout.fillWidth: true
             radius: Theme.px(24)
@@ -82,9 +86,9 @@ Page {
                         box: 52
                         iconSize: 24
                         radius: Theme.px(16)
-                        name: page.big(card.m) ? "hard_drive" : "usb"
-                        color: card.gone ? Theme.okc : Theme.sc
-                        fg: card.gone ? Theme.onokc : Theme.onsc
+                        name: card.m.locked ? "lock" : page.big(card.m) ? "hard_drive" : "usb"
+                        color: card.gone ? Theme.okc : card.m.locked ? Theme.c3 : Theme.sc
+                        fg: card.gone ? Theme.onokc : card.m.locked ? Theme.onv : Theme.onsc
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -128,12 +132,29 @@ Page {
                         text: T.tr("Open")
                         onClicked: Qt.openUrlExternally("file://" + card.mine.path)
                     }
+                    Btn {
+                        visible: !!card.m.locked
+                        kind: "tonal"
+                        size: "sm"
+                        icon: "lock_open"
+                        text: T.tr("Unlock…")
+                        onClicked: Nav.ask("unlock", { device: card.m.device, volume: card.m.dev, name: page.nameOf(card.m) })
+                    }
+                    Btn {
+                        visible: !card.gone && card.formats
+                        kind: "ghost"
+                        size: "sm"
+                        icon: "delete_sweep"
+                        tip: T.tr("Erase it and make a new filesystem")
+                        text: T.tr("Format…")
+                        onClicked: Nav.ask("format", { device: card.m.device, name: page.nameOf(card.m) })
+                    }
                 }
 
                 // how full
                 ColumnLayout {
                     Layout.fillWidth: true
-                    visible: !card.gone && !!card.m.size
+                    visible: !card.gone && !!card.m.size && !card.m.locked
                     spacing: Theme.px(6)
 
                     Rectangle {
@@ -278,7 +299,7 @@ Page {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: page.admin && !card.gone && !!card.dev
+                    visible: page.admin && !card.gone && !!card.dev && !card.m.locked
                     spacing: Theme.px(8)
 
                     Btn {
@@ -330,6 +351,7 @@ Page {
 
             required property var modelData
             readonly property var d: modelData
+            readonly property bool running: !!d.seat && Model.seats.some(s => s.seat === d.seat && s.state === "running")
 
             Layout.fillWidth: true
             radius: Theme.px(24)
@@ -364,8 +386,16 @@ Page {
                         Layout.fillWidth: true
                         style: "sub"
                         wrapMode: Text.Wrap
-                        text: deskCard.d.seat ? T.f("{port} · for {seat}, when it starts", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : T.f("{port} · on the main seat: your desktop opens it, as any stick", { port: Model.port(deskCard.d) })
+                        text: deskCard.running ? T.f("{port} · {seat}: nothing on it opens (not formatted, or a filesystem Hyprseat does not know)", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : deskCard.d.seat ? T.f("{port} · for {seat}, when it starts", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : T.f("{port} · on the main seat: your desktop opens it, as any stick", { port: Model.port(deskCard.d) })
                     }
+                }
+                Btn {
+                    visible: deskCard.running && (page.admin || deskCard.d.seat === Service.mySeat)
+                    kind: "ghost"
+                    size: "sm"
+                    icon: "delete_sweep"
+                    text: T.tr("Format…")
+                    onClicked: Nav.ask("format", { device: deskCard.d.id, name: Model.name(deskCard.d) })
                 }
                 Btn {
                     visible: page.admin && !deskCard.d.seat

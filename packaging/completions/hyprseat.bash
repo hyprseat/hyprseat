@@ -5,7 +5,7 @@ _hyprseat() {
     local cur prev words cword
     _init_completion || return
     local commands="status devices outputs identify notices show lend reclaim start stop lock sign-out
-        assign unassign share unshare media eject mount audio setups setup settings colour layout keyboard watch
+        assign unassign share unshare media eject mount unlock format audio setups setup settings colour layout keyboard watch
         provide policy login-screen recover doctor pieces help"
     local seats outputs claims setups
     seats() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}'; }
@@ -20,7 +20,13 @@ _hyprseat() {
     case ${words[1]} in
     stop) COMPREPLY=($(compgen -W "$(seats)" -- "$cur")) ;;
     show | lend | reclaim) COMPREPLY=($(compgen -W "$(outputs)" -- "$cur")) ;;
-    unassign | unshare | mount) COMPREPLY=($(compgen -W "$(claims)" -- "$cur")) ;;
+    unassign | unshare | mount | unlock) COMPREPLY=($(compgen -W "$(claims)" -- "$cur")) ;;
+    format)
+        case $prev in
+        --fs) COMPREPLY=($(compgen -W "exfat vfat ext4" -- "$cur")) ;;
+        --label) ;;
+        *) COMPREPLY=($(compgen -W "--fs --label --yes $(claims)" -- "$cur")) ;;
+        esac ;;
     eject) COMPREPLY=($(compgen -W "--force $(claims)" -- "$cur")) ;;
     assign)
         if ((cword == 2)); then COMPREPLY=($(compgen -W "$(claims)" -- "$cur"))

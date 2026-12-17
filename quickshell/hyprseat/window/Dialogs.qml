@@ -66,6 +66,8 @@ Item {
                 pick: "dialogs/PickDialog.qml",
                 keys: "dialogs/KeysDialog.qml",
                 keyboard: "dialogs/KeyboardDialog.qml",
+                unlock: "dialogs/UnlockDialog.qml",
+                format: "dialogs/FormatDialog.qml",
                 "new-seat": "dialogs/NewSeatDialog.qml"
             }[Nav.dialog];
             return d || "";

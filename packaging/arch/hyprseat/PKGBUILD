@@ -75,7 +75,10 @@ package_hyprseat() {
 	depends=("hyprseat-compositor=$pkgver" cairo glib2 glibc hicolor-icon-theme libgcc pam pango pipewire polkit quickshell
 	         sddm systemd ttf-material-symbols-variable wayland wireplumber)
 	optdepends=('uwsm: starts the user services with your Hyprland session'
-	            'hyprlock: hyprseat lock at a seat')
+	            'hyprlock: hyprseat lock at a seat'
+	            'cryptsetup: unlock encrypted sticks'
+	            'exfatprogs: format a stick as exFAT'
+	            'dosfstools: format a stick as FAT32')
 	backup=(etc/hyprseat/policy.conf etc/pam.d/hyprseat etc/pam.d/hyprseat-login)
 	install=hyprseat.install
 	cd "$srcdir/$_src"

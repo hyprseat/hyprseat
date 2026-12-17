@@ -13,6 +13,11 @@
 - Super+L locks it (with hyprlock).
 
 **Small things that were missing**
+- Encrypted sticks (LUKS): locked in Drives, **Unlock…** (or `hyprseat unlock`) asks the
+  passphrase and it opens as any stick; it locks again when ejected, when the seat stops, when it
+  moves or goes. The passphrase reaches cryptsetup on its standard input only.
+- **Format…** (or `hyprseat format`): a seat's user erases their stick and makes exFAT, FAT32 or
+  ext4 on it, named; refused while something is open there.
 - **Show** on a free screen: the service lights it a moment with its name (drawn straight on it,
   through a lease from the desktop, as nobody), so that you know which one is the projector
   before giving it to a seat. A seat that takes it meanwhile ends the show.

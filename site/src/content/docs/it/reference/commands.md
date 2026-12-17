@@ -64,6 +64,8 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `media` | i filesystem montati per postazioni e condivisioni (solo i tuoi, se non sei admin) |
 | `eject [--force] [--user <utente> [--wait]] <claim>\|<percorso>` | chiude la tua parte di una chiavetta e dice quando si può staccare. Rifiuta finché un tuo programma ha qualcosa aperto lì; `--force` chiude lo stesso. Admin: `--user` per la parte di un altro, `--wait` per espellerla quando chiude i suoi file (entro dieci minuti). |
 | `mount <claim>` | riapre ciò che hai espulso, finché il dispositivo è ancora tuo |
+| `unlock <claim> [<volume>]` | [sblocca una chiavetta cifrata](/hyprseat/it/guides/devices/#chiavette-cifrate): chiede la passphrase al terminale, altrimenti legge una riga dallo standard input |
+| `format <claim>\|<percorso> [--fs exfat\|vfat\|ext4] [--label <nome>] [--yes]` | [cancella una chiavetta](/hyprseat/it/guides/devices/#formattare) e ci crea un filesystem nuovo (exFAT di default). Chiede di scrivere yes; `--yes` fuori da un terminale. |
 
 ## Audio
 
