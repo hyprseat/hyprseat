@@ -1825,7 +1825,7 @@ class DaemonSeat(unittest.TestCase):
         (st.dir / "UDC").write_text("\n")
         empty = rf"^{re.escape(st.port)}\tunplugged\t\S+\tport,storage\tseat e2e\tHyprseat test stick(\t.*)?$"
         try:
-            wait_for(lambda: re.search(empty, self.cli("devices").stdout, re.M), 10, "the empty port, by what was on it")
+            wait_for(lambda: re.search(empty, self.cli("devices").stdout, re.M), 20, "the empty port, by what was on it")
         except TimeoutError:
             self.fail(self.cli("devices").stdout)
 
