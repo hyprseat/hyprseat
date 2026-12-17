@@ -64,6 +64,7 @@ fn hyprseats_desktop_has_the_launcher_a_terminal_a_browser_and_the_keyboard() {
         "app .. \" --terminal\"",
         "app .. \" --browser\"",
         "cli .. \" sign-out\"",
+        "cli .. \" lock\"",
         "kb_layout = \"it\"",
     ] {
         assert!(c.contains(want), "{want} in\n{c}");

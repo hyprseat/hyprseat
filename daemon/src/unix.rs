@@ -373,3 +373,42 @@ pub fn udev_input_events(fd: &OwnedFd) -> bool {
             .any(|kv| kv == b"SUBSYSTEM=input");
     }
 }
+
+/// Whether process `pid`'s program was replaced on disk by a different one since it started (an
+/// upgrade: the kernel says ` (deleted)` after the path it ran, and what is at that path now is
+/// not what it runs; a rebuild of the same program does not count). None when it cannot be read
+/// (not ours, or gone).
+pub fn program_replaced(proc_: &std::path::Path, pid: u32) -> Option<bool> {
+    let exe = proc_.join(pid.to_string()).join("exe");
+    let link = std::fs::read_link(&exe).ok()?;
+    let link = link.to_string_lossy();
+    let Some(path) = link.strip_suffix(" (deleted)") else {
+        return Some(false);
+    };
+    Some(!same_bytes(&exe, std::path::Path::new(path)))
+}
+
+/// Whether two files hold the same bytes (false when either cannot be read).
+fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::io::Read;
+    let (Ok(mut a), Ok(mut b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    match (a.metadata(), b.metadata()) {
+        (Ok(x), Ok(y)) if x.len() == y.len() => {}
+        _ => return false,
+    }
+    let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = match a.read(&mut x) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if n == 0 {
+            return true;
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+    }
+}

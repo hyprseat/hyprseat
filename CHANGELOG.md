@@ -10,6 +10,14 @@
   configuration (kitty, dolphin, hyprlauncher) is no longer written in their home.
 - The login screen and that desktop type with the computer's keyboard layout (localectl), not
   always US: a password is typed as on the console.
+- Super+L locks it (with hyprlock).
+
+**Small things that were missing**
+- `hyprseat doctor` says what an upgrade left running an older version (the service, the
+  interface, your desktop's Hyprland) and how to restart it; a rebuild that changed nothing in a
+  program is not counted.
+- The shell completions (bash, zsh, fish) know `notices`, `settings`, `colour` and `layout`; a test
+  now fails when a command is missing from them or from the man page.
 
 **A seat's layout at its login screen**
 - A seat's kept layout (scale, rotation, place, mode) is put at its login screen too, not only once

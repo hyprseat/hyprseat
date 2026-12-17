@@ -62,6 +62,7 @@ barebone on purpose, with the computer's keyboard layout:
 | <kbd>Super</kbd> <kbd>B</kbd> | their browser (the default for web links), else the first installed |
 | <kbd>Super</kbd> <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>V</kbd> | close the window / full screen / floating |
 | <kbd>Super</kbd> <kbd>1</kbd>…<kbd>0</kbd>, with <kbd>Shift</kbd> | go to a workspace / move the window there |
+| <kbd>Super</kbd> <kbd>L</kbd> | lock the screen (`hyprseat lock`: with hyprlock installed) |
 | <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | sign out |
 
 To have a desktop of their own, they write `~/.config/hypr/hyprland.lua`: from the next sign-in it

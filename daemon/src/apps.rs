@@ -213,6 +213,7 @@ hl.bind(mod .. " + B", hl.dsp.exec_cmd(app .. " --browser"), {{ description = "B
 hl.bind(mod .. " + Q", hl.dsp.window.close(), {{ description = "Close the window" }})
 hl.bind(mod .. " + F", hl.dsp.window.fullscreen(), {{ description = "Full screen" }})
 hl.bind(mod .. " + V", hl.dsp.window.float({{ action = "toggle" }}), {{ description = "Floating" }})
+hl.bind(mod .. " + L", hl.dsp.exec_cmd(cli .. " lock"), {{ description = "Lock" }})
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exec_cmd(cli .. " sign-out"), {{ description = "Sign out" }})
 hl.bind(mod .. " + left", hl.dsp.focus({{ direction = "left" }}))
 hl.bind(mod .. " + right", hl.dsp.focus({{ direction = "right" }}))

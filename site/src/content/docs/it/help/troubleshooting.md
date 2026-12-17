@@ -62,6 +62,18 @@ prima che il tuo desktop riprenda la scheda video). `journalctl -u hyprseatd` mo
 "back from a suspend". Se uno schermo resta nero, ferma e riavvia la postazione; se è il tuo
 desktop a fare i capricci, esci e rientra.
 
+## Dopo un aggiornamento
+
+Ciò che gira tiene la versione con cui è partito. `hyprseat doctor` dice cosa gira ancora con una
+versione più vecchia, e come riavviarlo:
+
+- il servizio: `sudo systemctl restart hyprseatd`, quando nessuna postazione è accesa (le
+  postazioni finiscono con lui);
+- l'interfaccia: `systemctl --user restart hyprseat-panel`;
+- lo Hyprland del tuo desktop: esci e rientra.
+
+Una ricompilazione che non ha cambiato nulla in un programma non conta.
+
 ## La schermata d'accesso non compare
 
 Da una console di testo (Ctrl+Alt+F3), accedi e ridai a SDDM la sua schermata d'accesso:

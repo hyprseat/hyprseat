@@ -14,12 +14,13 @@ function __hyprseat_setups
     hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}'
 end
 
-set -l commands status devices outputs identify show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount audio setups setup watch provide policy login-screen recover doctor pieces help
+set -l commands status devices outputs identify notices show lend reclaim start stop lock sign-out assign unassign share unshare media eject mount audio setups setup settings colour layout watch provide policy login-screen recover doctor pieces help
 complete -c hyprseat -f
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a status -d 'the seats'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a devices -d 'USB devices, hubs and ports'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a outputs -d 'the screens'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a identify -d 'it names the device you use'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a notices -d 'what you were told lately'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a show -d 'the name of its seat on a screen'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a lend -d 'take a screen off your desktop'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a reclaim -d 'put a screen back on your desktop'
@@ -37,6 +38,9 @@ complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a mount -d 
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a audio -d "where each screen's sound goes"
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a setups -d 'the saved setups'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a setup -d 'save, apply or delete a setup'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a settings -d 'what holds for the whole computer'
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a colour -d "a seat's colour"
+complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a layout -d "where a seat's screens go"
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a watch -d 'a line each time something changes'
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a provide -d "lend this session's screens"
 complete -c hyprseat -n "not __fish_seen_subcommand_from $commands" -a policy -d 'who may do what'
@@ -65,6 +69,14 @@ complete -c hyprseat -n "__fish_seen_subcommand_from save" -l starts -xa "manual
 complete -c hyprseat -n "__fish_seen_subcommand_from policy; and not __fish_seen_subcommand_from add remove" -a "add remove"
 complete -c hyprseat -n "__fish_seen_subcommand_from add remove" -a "admin user greeter lender (__fish_complete_users)"
 complete -c hyprseat -n "__fish_seen_subcommand_from login-screen" -a "on off"
+complete -c hyprseat -n "__fish_seen_subcommand_from settings" -a "transition notices countdown terminal on off auto"
+complete -c hyprseat -n "__fish_seen_subcommand_from colour layout" -a "(__hyprseat_seats)"
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -a "(__hyprseat_outputs)"
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -l mode -x
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -l at -x
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -l scale -x
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -l rotate -xa "0 90 180 270"
+complete -c hyprseat -n "__fish_seen_subcommand_from layout" -l forget
 complete -c hyprseat -n "__fish_seen_subcommand_from identify" -l seconds -x
 complete -c hyprseat -n "__fish_seen_subcommand_from identify" -l exclude -xa "(__hyprseat_claims)"
 complete -c hyprseat -n "__fish_seen_subcommand_from help" -a "$commands"

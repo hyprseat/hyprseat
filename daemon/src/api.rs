@@ -665,6 +665,10 @@ pub struct Response {
     /// `settings`: the settings for the whole computer now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<crate::memory::Settings>,
+    /// `hello`: the daemon's own program was replaced since it started (an upgrade): it runs the
+    /// old one until restarted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated: Option<bool>,
     /// `settings`: the known terminals installed here, in the order tried (`apps::TERMINALS`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminals: Option<Vec<String>>,

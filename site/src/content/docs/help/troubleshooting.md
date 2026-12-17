@@ -62,6 +62,17 @@ your desktop to take the graphics card back first). `journalctl -u hyprseatd` sh
 "back from a suspend". If a screen stays black, stop and start the seat; if your own desktop
 misbehaves, sign out and back in.
 
+## After an upgrade
+
+What runs keeps the version it started with. `hyprseat doctor` says what still runs an older one,
+and how to restart it:
+
+- the service: `sudo systemctl restart hyprseatd`, when no seat runs (the seats end with it);
+- the interface: `systemctl --user restart hyprseat-panel`;
+- your desktop's Hyprland: sign out and in again.
+
+A rebuild that changed nothing in a program is not counted.
+
 ## The login screen does not come up
 
 From a text console (Ctrl+Alt+F3), sign in and give SDDM its own login screen back:

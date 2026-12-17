@@ -4,9 +4,9 @@
 _hyprseat() {
     local cur prev words cword
     _init_completion || return
-    local commands="status devices outputs identify show lend reclaim start stop lock sign-out assign
-        unassign share unshare media eject mount audio setups setup watch provide policy login-screen
-        recover doctor pieces help"
+    local commands="status devices outputs identify notices show lend reclaim start stop lock sign-out
+        assign unassign share unshare media eject mount audio setups setup settings colour layout watch
+        provide policy login-screen recover doctor pieces help"
     local seats outputs claims setups
     seats() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}'; }
     outputs() { hyprseat outputs 2>/dev/null | awk -F'\t' '{print $1}'; }
@@ -57,6 +57,25 @@ _hyprseat() {
         4) COMPREPLY=($(compgen -u -- "$cur")) ;;
         esac ;;
     login-screen) COMPREPLY=($(compgen -W "on off" -- "$cur")) ;;
+    settings)
+        case $prev in
+        transition | notices | countdown) COMPREPLY=($(compgen -W "on off" -- "$cur")) ;;
+        terminal) COMPREPLY=($(compgen -W "auto foot kitty alacritty ghostty wezterm konsole gnome-terminal kgx xfce4-terminal xterm" -- "$cur")) ;;
+        *) COMPREPLY=($(compgen -W "transition notices countdown terminal" -- "$cur")) ;;
+        esac ;;
+    colour)
+        if ((cword == 2)); then COMPREPLY=($(compgen -W "$(seats)" -- "$cur"))
+        elif ((cword == 3)); then COMPREPLY=($(compgen -W "$(seq 1 16)" -- "$cur")); fi ;;
+    layout)
+        if ((cword == 2)); then COMPREPLY=($(compgen -W "$(seats)" -- "$cur"))
+        elif ((cword == 3)); then COMPREPLY=($(compgen -W "$(outputs)" -- "$cur"))
+        else
+            case $prev in
+            --rotate) COMPREPLY=($(compgen -W "0 90 180 270" -- "$cur")) ;;
+            --mode | --at | --scale) ;;
+            *) COMPREPLY=($(compgen -W "--mode --at --scale --rotate --forget" -- "$cur")) ;;
+            esac
+        fi ;;
     identify) COMPREPLY=($(compgen -W "--seconds --exclude" -- "$cur")) ;;
     help) ((cword == 2)) && COMPREPLY=($(compgen -W "$commands" -- "$cur")) ;;
     esac

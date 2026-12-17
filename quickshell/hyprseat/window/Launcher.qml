@@ -200,6 +200,7 @@ PanelWindow {
                         { keys: ["Super", "↵"], what: T.tr("Terminal") },
                         { keys: ["Super", "B"], what: T.tr("Browser") },
                         { keys: ["Super", "Q"], what: T.tr("Close the window") },
+                        { keys: ["Super", "L"], what: T.tr("Lock") },
                         { keys: ["Super", "Shift", "E"], what: T.tr("Sign out") }
                     ]
 

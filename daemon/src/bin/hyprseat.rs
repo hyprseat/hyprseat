@@ -543,7 +543,61 @@ fn interface_dir() -> Option<PathBuf> {
 
 /// `doctor`: what Hyprseat adds to Hyprland, and the panel and icon at sign-in. Only in a
 /// Hyprland session.
+/// This user's own programs that an upgrade replaced while they run: (what, how to restart it).
+fn stale_here() -> Vec<(&'static str, &'static str)> {
+    // SAFETY: plain query.
+    let me = unsafe { libc::getuid() };
+    let proc_ = std::path::Path::new("/proc");
+    let mut out = Vec::new();
+    let Ok(dir) = std::fs::read_dir(proc_) else {
+        return out;
+    };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        if std::fs::metadata(e.path())
+            .ok()
+            .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+            != Some(me)
+        {
+            continue;
+        }
+        if unix::program_replaced(proc_, pid) != Some(true) {
+            continue;
+        }
+        let exe = std::fs::read_link(e.path().join("exe")).unwrap_or_default();
+        let exe = exe.to_string_lossy();
+        let found = if exe.starts_with("/opt/hyprseat/bin/Hyprland") {
+            ("your desktop's Hyprland", "sign out and in again")
+        } else if exe.starts_with("/opt/hyprseat/bin/hyprseat-app") {
+            (
+                "Hyprseat's interface",
+                "systemctl --user restart hyprseat-panel",
+            )
+        } else if exe.starts_with("/opt/hyprseat/bin/hyprseat ") {
+            (
+                "this session's screen lending",
+                "systemctl --user restart hyprseat-provide",
+            )
+        } else {
+            continue;
+        };
+        if !out.contains(&found) {
+            out.push(found);
+        }
+    }
+    out
+}
+
 fn doctor_desktop(r: &mut Report) {
+    for (what, how) in stale_here() {
+        r.warn(
+            "session-updated",
+            what,
+            format!("{what} was updated and still runs the old version: {how}"),
+        );
+    }
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
     }
@@ -735,6 +789,13 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
                 h.version.unwrap_or_default()
             );
             r.ok("service", d.clone(), format!("{d} at {}", socket.display()));
+            if h.updated == Some(true) {
+                r.warn(
+                    "service-updated",
+                    "restart",
+                    "hyprseatd was updated and still runs the old version: restart it when no seat runs (sudo systemctl restart hyprseatd)",
+                );
+            }
             r.check(
                 "provider",
                 h.provider == Some(true),

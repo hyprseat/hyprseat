@@ -914,6 +914,7 @@ impl Daemon {
                 daemon: Some(env!("CARGO_PKG_VERSION").into()),
                 provider: Some(self.providers.has(peer.uid)),
                 login_screen: self.cfg.login_screen.as_ref().map(|l| l.is_on()),
+                updated: unix::program_replaced(Path::new("/proc"), std::process::id()),
                 ..Response::ok()
             },
             Op::LoginScreen { on } => self.login_screen(peer, on),

@@ -15,6 +15,7 @@ _hyprseat() {
         'devices:USB devices, hubs and ports'
         'outputs:the screens'
         'identify:press a key or move a mouse: it names that device'
+        'notices:what you were told in the last ten minutes'
         'show:the name of its seat on a screen'
         'lend:take a screen off your desktop, for the seats'
         'reclaim:put a screen back on your desktop'
@@ -32,6 +33,9 @@ _hyprseat() {
         "audio:where each screen's sound goes"
         'setups:the saved setups'
         'setup:save, apply or delete a setup'
+        'settings:what holds for the whole computer'
+        "colour:a seat's colour"
+        "layout:where a seat's screens go"
         'watch:a line each time something changes'
         "provide:lend this session's screens"
         'policy:who may do what'
@@ -84,6 +88,25 @@ _hyprseat() {
                 5) _users ;;
             esac ;;
         login-screen) compadd on off ;;
+        settings)
+            case $words[CURRENT-1] in
+                transition|notices|countdown) compadd on off ;;
+                terminal) compadd auto foot kitty alacritty ghostty wezterm konsole gnome-terminal kgx xfce4-terminal xterm ;;
+                *) compadd transition notices countdown terminal ;;
+            esac ;;
+        colour)
+            if (( CURRENT == 3 )); then _hyprseat_seats
+            elif (( CURRENT == 4 )); then compadd {1..16}; fi ;;
+        layout)
+            if (( CURRENT == 3 )); then _hyprseat_seats
+            elif (( CURRENT == 4 )); then _hyprseat_outputs
+            else
+                case $words[CURRENT-1] in
+                    --rotate) compadd 0 90 180 270 ;;
+                    --mode|--at|--scale) ;;
+                    *) compadd -- --mode --at --scale --rotate --forget ;;
+                esac
+            fi ;;
         identify) compadd -- --seconds --exclude ;;
         help) (( CURRENT == 3 )) && _describe command commands ;;
     esac

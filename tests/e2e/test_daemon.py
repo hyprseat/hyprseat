@@ -1087,7 +1087,7 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(desk.stat().st_uid, 0, "root's: the user cannot change what the daemon wrote")
         # its keys, and the computer's keyboard
         binds = {b.get("description") for b in json.loads(self.b_hyprctl("-j", "binds") or "[]")}
-        self.assertTrue({"Apps", "Terminal", "Browser", "Sign out"} <= binds, binds)
+        self.assertTrue({"Apps", "Terminal", "Browser", "Lock", "Sign out"} <= binds, binds)
         layout = next((l.split("=", 1)[1].strip().strip('"') for l in Path("/etc/vconsole.conf").read_text().splitlines()
                        if l.startswith("XKBLAYOUT=")), "")
         if layout:

@@ -64,6 +64,7 @@ Hyprseat, essenziale di proposito, con il layout di tastiera del computer:
 | <kbd>Super</kbd> <kbd>B</kbd> | il suo browser (quello predefinito per i link web), altrimenti il primo installato |
 | <kbd>Super</kbd> <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>V</kbd> | chiude la finestra / schermo intero / mobile |
 | <kbd>Super</kbd> <kbd>1</kbd>…<kbd>0</kbd>, con <kbd>Shift</kbd> | va a uno spazio di lavoro / ci sposta la finestra |
+| <kbd>Super</kbd> <kbd>L</kbd> | blocca lo schermo (`hyprseat lock`: con hyprlock installato) |
 | <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | esce |
 
 Per avere un desktop suo, scrive `~/.config/hypr/hyprland.lua`: dall'accesso successivo viene usato
