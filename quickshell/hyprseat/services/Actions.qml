@@ -170,7 +170,10 @@ Singleton {
 
     // one more screen for a seat, among the free ones
     function askScreen(seat: var): void {
+        // on the seat's graphics card: a seat's screens come from one (its lease is one card's)
+        const card = (Model.output(seat.outputs[0]) || {}).card || "";
         const free = Service.outputs.filter(o => o.connected && !o.seat && !o.enabled);
+        const same = o => !card || !o.card || o.card === card;
         Nav.ask("pick", {
             title: T.f("A screen more for {seat}", { seat: seat.seat }),
             sub: T.tr("The seat starts again with it: what is open there closes."),
@@ -178,10 +181,11 @@ Singleton {
             options: free.map(o => ({
                         value: o.name,
                         label: Model.outputName(o),
-                        sub: o.name + " · " + Model.resolution(o),
-                        icon: Model.outputIcon(o)
+                        sub: same(o) ? o.name + " · " + Model.resolution(o) : T.tr("On another graphics card"),
+                        icon: Model.outputIcon(o),
+                        disabled: !same(o)
                     })),
-            value: free.length === 1 ? free[0].name : null,
+            value: free.filter(same).length === 1 ? free.filter(same)[0].name : null,
             action: T.tr("Restart with it"),
             run: v => root.restart(seat, { outputs: seat.outputs.concat([v]) })
         });

@@ -2593,6 +2593,7 @@ impl Daemon {
         };
         let id = seat::seat_id(name).ok_or(format!("bad seat name {name:?}"))?;
         seat::check_outputs(outputs)?;
+        crate::outputs::one_card(&crate::outputs::list(&self.cfg.host), outputs)?;
         if devices.is_empty() {
             return Err("a seat needs at least one input device".into());
         }

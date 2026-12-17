@@ -21,8 +21,8 @@ FIX = sys.argv[2] if len(sys.argv) > 2 else None
 NOW = int(time.time())
 
 
-def out(name, maker, model, mode, seat=None, size=(527, 296), connected=True, enabled=True):
-    return {"name": name, "card": "card1", "connected": connected, "enabled": enabled if connected else False,
+def out(name, maker, model, mode, seat=None, size=(527, 296), connected=True, enabled=True, card="card1"):
+    return {"name": name, "card": card, "connected": connected, "enabled": enabled if connected else False,
             "maker": maker, "model": model, "mode": mode if connected else None, "seat": seat,
             "size_mm": list(size) if connected else None}
 
@@ -49,6 +49,8 @@ S = {
         out("DP-3", "AOC", "24G2", "1920x1080", "bimbi"),
         out("HDMI-A-2", "SEC", "EH-TW740", "1920x1080", "ospite", size=(0, 0)),
         out("DP-4", "BNQ", "GW2480", "1920x1080", enabled=False),
+        # on the other graphics card (a laptop's USB-C wired to its integrated GPU)
+        out("DP-7", "LEN", "L24q-35", "2560x1440", enabled=False, card="card0"),
         out("DP-5", "", "", None, connected=False),
         out("DP-6", "", "", None, connected=False),
         out("HDMI-A-3", "", "", None, connected=False),

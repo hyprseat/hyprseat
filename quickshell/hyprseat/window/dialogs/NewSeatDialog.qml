@@ -84,9 +84,17 @@ Rectangle {
     }
     // what a screen cannot be chosen for, if anything: another seat's, the last screen of your
     // desktop (the Main seat keeps at least one; the laptop's own too, with another plugged in)
+    // a seat's screens are on one graphics card (its lease is one card's): once one is chosen,
+    // those of another card cannot be
+    function otherCard(o: var): bool {
+        const first = root.picked.find(p => p.name !== o.name);
+        return !!first && !root.outs.includes(o.name) && !!first.card && !!o.card && first.card !== o.card;
+    }
     function locked(o: var): string {
         if (o.seat)
             return o.seat;
+        if (otherCard(o))
+            return T.tr("Other graphics card");
         if (Model.desktopScreens.some(x => x.name === o.name) && !outs.includes(o.name) && staying.length <= 1)
             return T.tr("Your only screen");
         return "";
@@ -476,9 +484,9 @@ Rectangle {
                                     readonly property bool held: !!s || lock !== ""
                                     readonly property string lock: root.locked(o)
                                     readonly property bool on: root.outs.includes(o.name)
-                                    readonly property bool open: root.free(o) || (root.mine(o) && !lock)
+                                    readonly property bool open: (root.free(o) || (root.mine(o) && !lock)) && !root.otherCard(o)
                                     readonly property color k: s ? Theme.seat(s.colour) : Theme.seat(1)
-                                    readonly property string whoText: o.seat ? o.seat : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
+                                    readonly property string whoText: o.seat ? o.seat : root.otherCard(o) ? T.tr("Other graphics card") : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
 
                                     width: sz[0] + Theme.px(10)
                                     height: tiles.tallest + Theme.px(52)
@@ -612,6 +620,13 @@ Rectangle {
                         style: "sub"
                         wrapMode: Text.Wrap
                         text: T.tr("The other seats’ screens cannot be taken here: first stop the seat, or take the screen off on its page.")
+                    }
+                    Txt {
+                        Layout.fillWidth: true
+                        visible: root.screens.some(o => root.otherCard(o))
+                        style: "sub"
+                        wrapMode: Text.Wrap
+                        text: T.tr("A seat’s screens are all on one graphics card: those on the other card can make a seat of their own.")
                     }
                 }
 

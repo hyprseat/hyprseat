@@ -33,6 +33,29 @@ pub struct Monitor {
     pub size_mm: Option<(u32, u32)>,
 }
 
+/// A seat's screens come from one graphics card: its lease is one card's (two cards would need a
+/// lease of each, and a compositor drawing on one and copying to the other). The error names two
+/// that are not on the same; outputs it does not know are left to the lease to refuse.
+pub fn one_card(list: &[Connector], outputs: &[String]) -> Result<(), String> {
+    let mut first: Option<(&str, &str)> = None;
+    for o in outputs {
+        let Some(c) = list.iter().find(|c| c.name == *o) else {
+            continue;
+        };
+        match first {
+            None => first = Some((o, &c.card)),
+            Some((a, card)) if card != c.card => {
+                return Err(format!(
+                    "{a} and {o} are on different graphics cards ({card}, {}): a seat's screens all come from one",
+                    c.card
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// Every connector of every card, sorted by card and name.
 pub fn list(host: &Host) -> Vec<Connector> {
     let dir = host.sys.join("class/drm");
@@ -137,6 +160,31 @@ fn descriptor_text(b: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_seats_screens_are_on_one_card() {
+        let c = |name: &str, card: &str| Connector {
+            name: name.into(),
+            card: card.into(),
+            connected: true,
+            enabled: true,
+            monitor: None,
+            mode: None,
+        };
+        let all = [
+            c("HDMI-A-1", "card1"),
+            c("DP-1", "card1"),
+            c("DP-2", "card0"),
+        ];
+        let o = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(one_card(&all, &o(&["HDMI-A-1", "DP-1"])).is_ok());
+        assert!(one_card(&all, &o(&["DP-2"])).is_ok());
+        let e = one_card(&all, &o(&["HDMI-A-1", "DP-2"])).unwrap_err();
+        assert!(e.starts_with("HDMI-A-1 and DP-2 are on different graphics cards (card1, card0)"));
+        // one it does not know: the lease says
+        assert!(one_card(&all, &o(&["HDMI-A-1", "DP-9"])).is_ok());
+    }
+
     use super::*;
 
     fn edid(maker: &str, model: &str, serial: &str) -> Vec<u8> {
