@@ -39,12 +39,30 @@ pub struct Monitor {
     /// Not on the desktop: disabled, or leasable.
     #[serde(default)]
     pub disabled: bool,
-    /// The workspace it shows.
-    #[serde(default)]
+    /// The workspace it shows. A disabled monitor's has no id (`{"address":"","name":""}`):
+    /// none.
+    #[serde(default, deserialize_with = "shown_workspace")]
     pub active_workspace: Option<WorkspaceRef>,
     /// The one with the keyboard's focus.
     #[serde(default)]
     pub focused: bool,
+}
+
+fn shown_workspace<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<WorkspaceRef>, D::Error> {
+    #[derive(Deserialize)]
+    struct Any {
+        id: Option<i64>,
+        #[serde(default)]
+        name: String,
+    }
+    Ok(Option::<Any>::deserialize(d)?.and_then(|w| {
+        Some(WorkspaceRef {
+            id: w.id?,
+            name: w.name,
+        })
+    }))
 }
 
 /// A workspace as `hyprctl -j` names it.
@@ -479,6 +497,11 @@ mod tests {
         let bare = mon(r#"{"name":"DP-2","disabled":true}"#);
         assert!(bare.disabled);
         assert_eq!(bare.scale, 1.0);
+        // a disabled monitor, as Hyprland 0.57 tells it: a workspace with no id
+        let off = mon(
+            r#"{"id":1,"name":"HDMI-A-1","disabled":true,"activeWorkspace":{"address":"","type":"","name":""}}"#,
+        );
+        assert!(off.disabled && off.active_workspace.is_none());
     }
 
     #[test]
