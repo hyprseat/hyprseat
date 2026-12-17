@@ -225,3 +225,24 @@ fn where_an_outputs_audio_goes() {
         Target::Admins
     );
 }
+
+#[test]
+fn device_names_without_the_pro_audio_profile() {
+    use hyprseatd::broker::plain_description;
+    let yeti = "alsa_output.usb-Blue_Microphones_Yeti_X-00.pro-output-0";
+    let hdmi = "alsa_output.pci-0000_02_00.1.pro-output-7";
+    assert_eq!(plain_description(yeti, "Yeti X Pro"), "Yeti X");
+    assert_eq!(
+        plain_description(hdmi, "GB203 High Definition Audio Controller Pro 7"),
+        "GB203 High Definition Audio Controller"
+    );
+    // a device called so keeps its name: once under pro-audio, as it is elsewhere
+    let kraken = "alsa_input.usb-Razer_Kraken-00.pro-input-0";
+    assert_eq!(
+        plain_description(kraken, "Razer Kraken Pro Pro"),
+        "Razer Kraken Pro"
+    );
+    let airpods = "bluez_output.AA_BB.1";
+    assert_eq!(plain_description(airpods, "AirPods Pro"), "AirPods Pro");
+    assert_eq!(plain_description(yeti, "Pro"), "Pro");
+}

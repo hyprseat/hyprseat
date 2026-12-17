@@ -187,6 +187,25 @@ pub fn valid_node(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
+/// A node's description without what the pro-audio profile adds to its nodes (`….pro-output-0`:
+/// "Yeti X Pro", "… Controller Pro 7"): the device's name, as the desktop shows it. Others keep
+/// theirs ("AirPods Pro").
+pub fn plain_description(node: &str, d: &str) -> String {
+    if !node.contains(".pro-output-") && !node.contains(".pro-input-") {
+        return d.to_string();
+    }
+    let words: Vec<&str> = d.split(' ').collect();
+    let cut = match words.as_slice() {
+        [.., "Pro", n] if n.chars().all(|c| c.is_ascii_digit()) => 2,
+        [.., "Pro"] => 1,
+        _ => 0,
+    };
+    if cut == 0 || words.len() <= cut {
+        return d.to_string();
+    }
+    words[..words.len() - cut].join(" ")
+}
+
 /// The config of a bridge: a pulse tunnel per endpoint, a sink or a source.
 pub fn bridge_config(pulse: &Path, endpoints: &[Endpoint]) -> String {
     let mut s = String::from(
@@ -715,7 +734,9 @@ impl Broker {
             };
             if mine {
                 eps.push(Endpoint {
-                    description: text("node.description").unwrap_or_else(|| name.clone()),
+                    description: text("node.description")
+                        .map(|d| plain_description(&name, &d))
+                        .unwrap_or_else(|| name.clone()),
                     node: name,
                     source,
                 });

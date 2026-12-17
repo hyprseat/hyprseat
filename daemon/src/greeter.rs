@@ -112,6 +112,8 @@ hl.config({{
     decoration = {{ rounding = 0 }},
     -- the login screen goes without shrinking away when someone signs in
     animations = {{ enabled = false }},
+    -- the login screen's account has no home to keep the cursor theme in
+    cursor = {{ sync_gsettings_theme = false }},
     misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0,
               disable_watchdog_warning = true }},
     ecosystem = {{ no_update_news = true, no_donation_nag = true }},
