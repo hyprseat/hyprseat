@@ -20,6 +20,7 @@
 </p>
 
 <p align="center">
+  <a href="https://hyprseat.github.io/hyprseat/"><b>Documentation</b></a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#status">Status</a> ·
   <a href="#install">Install</a> ·
@@ -83,7 +84,8 @@ flowchart LR
 - **`hyprseatd`** (root) runs each seat's compositor under supervision. A patched Aquamarine takes
   its DRM device and input from the daemon (`AQ_SUPERVISOR_FD`), logins go through PAM, and sound
   goes through a system PipeWire that gives each seat only what is its own.
-- Design notes are in [`docs/design/`](docs/design/).
+- Design notes are in [`docs/design/`](docs/design/); the whole guide is at
+  **[hyprseat.github.io/hyprseat](https://hyprseat.github.io/hyprseat/)**.
 
 ## Status
 
@@ -217,16 +219,18 @@ for whatever is plugged in there.
   hardware tests are still to do (a shared headset and webcam, hubs, a seat with two monitors).
 - [x] **M5**: the app, the seat user's panel, saved setups, a tray icon and settings; the login
   screen lending the seats their screens while nobody is signed in.
-- [ ] **M6**: a design of the new interface, approved before it is built.
-- [ ] **M7**: the interface rebuilt with Quickshell: a "riced" look in the colours of your desktop
+- [x] **M6**: a design of the new interface, approved before it is built.
+- [x] **M7**: the interface rebuilt with Quickshell: a "riced" look in the colours of your desktop
   (Caelestia, matugen, wallust/pywal, GTK), a quick panel that opens from the tray, a transition
   screen instead of black on a seat's screen; Hyprseat's keybindings and window rules applied at
   run time, never written into anyone's config.
-- [ ] **M8**: robustness: resume from suspend, locking and VT switches, a crash of the desktop
+- [x] **M8**: robustness: resume from suspend, locking and VT switches, a crash of the desktop
   lending the screens; faster handovers.
-- [ ] **M9**: a documentation site (English and Italian) on GitHub Pages.
+- [x] **M9**: [a documentation site](https://hyprseat.github.io/hyprseat/), in English and Italian.
 - [ ] **M10**: packages (AUR), following Hyprland's releases (a rebase of the patches on each,
   tested), more hardware (hybrid laptops, other GPUs).
+- [ ] **M11**: a seat with screens on two graphics cards (a hybrid laptop's ports are split
+  between them).
 
 ## Repository
 
@@ -241,6 +245,7 @@ for whatever is plugged in there.
 | `packaging/` | services, launcher entries, icon, man pages, completions, the audio broker's configuration, system accounts |
 | `scripts/` | building the compositor, installing, the E2E tests, translations |
 | `docs/` | design notes and the compositor supervisor protocol |
+| `site/` | the documentation site (Astro Starlight, English and Italian): `npm ci && npm run dev` |
 | `tests/e2e/` | end-to-end tests on VKMS and USB gadgets (`sudo scripts/e2e.sh`; they need throwaway test accounts) |
 | `tests/ui/` | the interface against a stand-in service, in a nested Hyprland: screenshots; the tray icon |
 

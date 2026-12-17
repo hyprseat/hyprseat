@@ -1,0 +1,39 @@
+---
+title: Impostazioni
+description: Le impostazioni di ognuno, e quelle per tutto il computer.
+---
+
+## Le tue
+
+Le **Impostazioni** dell'app sono di ognuno, in `~/.config/hyprseat/app.json` (sotto
+`$XDG_CONFIG_HOME`). Ogni finestra aperta segue subito un cambiamento.
+
+| Impostazione | Chiave in `app.json` | Valori |
+|---|---|---|
+| Colori | `colours` | `auto` (la prima fonte trovata) o una fonte: `caelestia`, `matugen`, `wal`, `gtk`, `hyprland`, `hyprseat`. Vedi [Colori](/hyprseat/it/reference/colours/). |
+| Animazioni | `motion` | `rich` (ricche) o `calm` (misurate). Si fermano comunque se il sistema chiede meno movimento. |
+| Dimensione | `size` | testo, icone e controlli insieme, da 90 a 200 (percento) |
+| Lingua | `language` | `en`, `it`, o vuota: quella del sistema |
+| Icona nel tray | `tray` | `true` / `false` |
+| Il pannello si apre per una chiavetta | `panel_on_stick` | `true` / `false` |
+| Dove si apre il pannello | `panel_where` | `icon` (vicino all'icona, dal lato della barra) o `corner` (l'angolo più vicino al puntatore) |
+| Attaccato alla barra di Caelestia | `panel_attached` | `true` / `false` |
+| Volume e uscita audio nel pannello | `panel_volume` | `true` / `false` (a una postazione) |
+| Dispositivi della postazione nel pannello | `panel_devices` | `true` / `false` (a una postazione) |
+| Pagina Postazioni | `seats_view` | `auto` (schede fino a sei, poi elenco), `cards`, `list` |
+| Finestra flottante e centrata | `piece_window` | `true` / `false`: [pezzi a runtime](/hyprseat/it/reference/runtime-pieces/) |
+| Sfocatura dietro al pannello | `piece_blur` | `true` / `false` |
+| Scorciatoie | `piece_keys`, `key_panel`, `key_window` | sì/no, e le combinazioni (`SUPER ALT, P`, `SUPER ALT, H`) |
+| Icona e pannello all'accesso | `piece_autostart` | abilita o disabilita l'unità utente `hyprseat-panel.service` |
+
+## Per tutto il computer
+
+Le cambiano gli admin, in **Impostazioni → Per tutto il computer** o con `hyprseat settings`.
+Chiunque le può leggere. Il servizio le tiene in `/var/lib/hyprseat/memory.json`.
+
+| Impostazione | Comando | Fa |
+|---|---|---|
+| Schermata con il nome nei passaggi | `settings transition on\|off` | gli schermi di una postazione mostrano numero, nome e colore mentre il suo desktop parte e si chiude, invece del nero |
+| Avvisi alle postazioni | `settings notices on\|off` | gli avvisi del servizio alle postazioni (una chiavetta che si può staccare…) |
+| Conto alla rovescia quando una postazione viene chiusa | `settings countdown on\|off` | con `stop --grace`, gli schermi della postazione mostrano il tempo che resta ed **Esci davvero** |
+| La schermata di accesso presta gli schermi | `login-screen on\|off` | [la schermata d'accesso](/hyprseat/it/guides/login-screen/) |

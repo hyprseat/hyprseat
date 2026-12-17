@@ -1,0 +1,79 @@
+---
+title: Dispositivi
+description: Dare e condividere dispositivi, chiavette USB, audio e webcam.
+---
+
+Vedi [Concetti](/hyprseat/it/start/concepts/#dispositivi-i-claim) per cos'è un claim.
+
+## Trovare il dispositivo
+
+```sh
+hyprseat devices     # porte, hub e dispositivi, cos'è ognuno, chi lo tiene
+hyprseat identify    # premi un tasto o muovi un mouse: nomina quel dispositivo
+```
+
+`devices` elenca anche un dispositivo di una postazione che è staccato, col nome che aveva, e ciò
+che il kernel dice di ognuno (batteria, velocità, l'energia che chiede). I numeri di serie non
+vengono mostrati.
+
+## Dare e riprendere
+
+```sh
+hyprseat assign 3-7:1532:0098 tv   # spostalo ora a una postazione accesa, anche se è in uso
+hyprseat unassign 3-7:1532:0098    # ridallo a te
+```
+
+Un dispositivo spostato a un'altra postazione viene prima revocato: chi lo teneva aperto smette di
+riceverne.
+
+## Condividere
+
+```sh
+hyprseat share 3-8:046d:0aaf tv seat0     # cuffie: nell'audio di tv e nel tuo
+hyprseat share 4-5.3:0951:1666 tv:ro      # una chiavetta: tv può solo leggerla
+hyprseat unshare 3-8:046d:0aaf
+```
+
+Un dispositivo condiviso va alle postazioni nominate, insieme, e a nessun altro (`seat0` è il tuo
+desktop):
+
+- una **scheda audio** o un **microfono** compare nell'audio di ognuna, col nome seguito da "(shared)";
+- una **webcam** si apre a ognuna;
+- una **chiavetta** viene montata per ogni utente (`:ro`: in sola lettura per quella postazione).
+
+L'input non si condivide mai: una tastiera o un mouse appartengono a una postazione alla volta.
+
+## Chiavette USB
+
+Una chiavetta data a una postazione viene montata solo per il suo utente, in
+`/run/media/<utente>/<etichetta>`. Una chiavetta condivisa ha una porta d'accesso per ogni utente,
+con i file mostrati come suoi.
+
+```sh
+hyprseat media                 # i filesystem montati per postazioni e condivisioni
+hyprseat eject 4-5.3:0951:1666 # chiudi la tua parte; dice quando si può staccare
+hyprseat eject /run/media/$USER/STICK/note.txt   # va bene anche un percorso al suo interno
+hyprseat mount 4-5.3:0951:1666 # riaprila
+```
+
+`eject` rifiuta finché un tuo programma ha qualcosa aperto lì, e lo nomina; `--force` chiude lo
+stesso (ciò che non era salvato si perde). Un admin può chiudere la parte di un altro con
+`--user <utente>`; con `--wait` gli viene detto quali suoi file sono aperti, e viene espulsa da
+sola quando li chiude.
+
+In un file manager, un'azione personalizzata `hyprseat eject %f` espelle la chiavetta su cui sta
+un file.
+
+## Audio
+
+L'audio di ogni schermo (HDMI, DisplayPort) **segue il suo monitor**: la postazione che lo tiene,
+o gli admin quando nessuna lo tiene.
+
+```sh
+hyprseat audio                      # dove va l'audio di ogni schermo
+hyprseat audio HDMI-A-1 desk        # mandalo a un'altra postazione, finché quella resta accesa
+hyprseat audio HDMI-A-1 follow      # torna a seguire il suo monitor
+```
+
+Una postazione senza audio proprio sente solo ciò che le viene dato o condiviso; lo stesso per un
+microfono.

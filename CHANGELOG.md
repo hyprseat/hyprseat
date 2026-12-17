@@ -14,6 +14,20 @@
 - `hyprseat-app` now opens the interface (`--page`, `--seat`, `--panel`, `--background`) and is its
   bridge to the service; it needs Quickshell, no more GTK or libadwaita.
 
+**Sturdier** (M8)
+- A seat starts in about 1.4 s and stops in 1.5 s: the ports it takes are replugged together.
+- Back from a suspend, every seat restores its screens by itself, once your desktop has the
+  graphics card again; screens the console moved to other outputs during the suspend are sorted
+  out first.
+- A screen the kernel keeps refusing (a console switch, a suspend) no longer makes a compositor
+  retry at full speed: the retries are spaced out up to a second, and nothing is drawn meanwhile.
+- `start` refuses screens on two graphics cards with a clear message; the app does not offer them.
+- The service creates `/run/udev/rules.d` itself (it failed on a fresh boot without it).
+
+**Documentation**
+- A guide, in English and Italian: https://hyprseat.github.io/hyprseat/. The app's Guide opens
+  it, in its language.
+
 **Fixed**
 - After a resume from suspend the laptop panel could stay black (input and the lock screen still
   working) until logging out: when the driver refuses to restore a screen, the compositor now turns

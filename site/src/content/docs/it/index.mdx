@@ -1,0 +1,43 @@
+---
+title: Hyprseat
+description: Un computer, più persone insieme, tutte direttamente sull'hardware. Multiseat dinamico per Hyprland.
+template: splash
+hero:
+  tagline: Un computer, più persone insieme, tutte direttamente sull'hardware. Presta un monitor e una tastiera dal tuo desktop Hyprland e qualcun altro accede lì, sulla stessa scheda video, a piena velocità.
+  image:
+    dark: ../../../assets/logo-dark.svg
+    light: ../../../assets/logo-light.svg
+  actions:
+    - text: Installa
+      link: /hyprseat/it/start/install/
+      icon: right-arrow
+    - text: Come funziona
+      link: /hyprseat/it/start/concepts/
+      variant: minimal
+---
+
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Alpha">
+Provato su una macchina: Arch Linux, una scheda video NVIDIA, Hyprland 0.57 con le patch di
+Hyprseat. Tieni una via di ritorno: tastiera e touchpad integrati non vengono mai presi.
+</Aside>
+
+<CardGrid>
+	<Card title="Postazioni" icon="laptop">
+		Una postazione è uno o più monitor e qualche dispositivo USB. Mostra una schermata d'accesso,
+		poi il desktop Hyprland completo di chi entra. Tante quanti sono gli schermi.
+	</Card>
+	<Card title="Senza uscire" icon="rocket">
+		Continui a lavorare mentre le postazioni vanno e vengono: il tuo desktop presta i suoi schermi
+		e li riprende, senza ripartire.
+	</Card>
+	<Card title="Dispositivi, dati o condivisi" icon="puzzle">
+		Dai a una postazione un dispositivo, un hub intero o una porta. Condividi cuffie, webcam o una
+		chiavetta con le postazioni che scegli.
+	</Card>
+	<Card title="Sicuro per costruzione" icon="approve-check">
+		Chi usa una postazione non è mai root e non riceve gruppi in più. Non può sospendere né
+		spegnere il computer. Un solo servizio root, con un insieme chiuso di operazioni.
+	</Card>
+</CardGrid>

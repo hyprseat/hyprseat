@@ -1,0 +1,43 @@
+---
+title: Hyprseat
+description: One computer, more users at once, all on bare metal. Dynamic multiseat for Hyprland.
+template: splash
+hero:
+  tagline: One computer, more users at once, all on bare metal. Lend a monitor and a keyboard from your Hyprland desktop, and someone else signs in there, on the same graphics card, at full speed.
+  image:
+    dark: ../../assets/logo-dark.svg
+    light: ../../assets/logo-light.svg
+  actions:
+    - text: Install
+      link: /hyprseat/start/install/
+      icon: right-arrow
+    - text: How it works
+      link: /hyprseat/start/concepts/
+      variant: minimal
+---
+
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Alpha">
+Tested on one machine: Arch Linux, an NVIDIA graphics card, Hyprland 0.57 with Hyprseat's patches.
+Keep a way back: the built-in keyboard and touchpad are never taken.
+</Aside>
+
+<CardGrid>
+	<Card title="Seats" icon="laptop">
+		A seat is one or more monitors and some USB devices. It shows a login screen, then the full
+		Hyprland desktop of whoever signs in there. As many as you have screens for.
+	</Card>
+	<Card title="No logout" icon="rocket">
+		You keep working while seats come and go: your desktop lends its screens and takes them back,
+		without restarting.
+	</Card>
+	<Card title="Devices, given or shared" icon="puzzle">
+		Give a seat a device, a whole hub or a port. Share a headset, a webcam or a USB stick with the
+		seats you choose.
+	</Card>
+	<Card title="Safe by design" icon="approve-check">
+		Seat users are never root and get no extra groups. They cannot suspend or power off the
+		computer. One root service, with a closed set of operations.
+	</Card>
+</CardGrid>

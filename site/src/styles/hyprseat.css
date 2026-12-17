@@ -1,0 +1,32 @@
+/* Hyprseat's own palette (the interface's when no desktop colours are found) */
+:root {
+	--sl-color-accent-low: #1d4b6b;
+	--sl-color-accent: #86cbff;
+	--sl-color-accent-high: #cbe6ff;
+	--sl-color-white: #e8ecf5;
+	--sl-color-gray-1: #c9d6e8;
+	--sl-color-gray-2: #a4adbf;
+	--sl-color-gray-3: #6e7890;
+	--sl-color-gray-4: #39404f;
+	--sl-color-gray-5: #212734;
+	--sl-color-gray-6: #141821;
+	--sl-color-black: #0a0c11;
+	--sl-border-radius: 14px;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #cbe6ff;
+	--sl-color-accent: #1f6a9c;
+	--sl-color-accent-high: #00344f;
+	--sl-color-white: #0a0c11;
+	--sl-color-gray-1: #141821;
+	--sl-color-gray-2: #39404f;
+	--sl-color-gray-3: #6e7890;
+	--sl-color-gray-4: #a4adbf;
+	--sl-color-gray-5: #d6dde9;
+	--sl-color-gray-6: #eef2f8;
+	--sl-color-gray-7: #f7f9fc;
+	--sl-color-black: #ffffff;
+}
+.sl-markdown-content table { display: table; width: 100%; }
+.sl-markdown-content code { border-radius: 6px; }
+.card { border-radius: var(--sl-border-radius); }

@@ -1,0 +1,100 @@
+---
+title: Commands
+description: Every command of hyprseat, the command line.
+---
+
+```
+hyprseat [--socket <path>] <command> [<args>]
+hyprseat help [<command>]
+hyprseat --version
+```
+
+`hyprseat` runs as any user; the service decides what each may do (see
+[the policy](/hyprseat/start/concepts/#the-policy)). It exits 0 on success, and 1 with the
+service's reason on standard error. `man hyprseat` says the same.
+
+A **claim** is `<port>:<vendor>:<product>` for one device (a hub: with everything plugged into it;
+a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (`3-7`, `3-10.2`).
+
+## Looking
+
+| Command | Does |
+|---|---|
+| `status` | the seats: name, state, screens, user, devices |
+| `devices` | USB devices, hubs and ports: what each is (keyboard, pointer, touchpad, controller, audio, webcam, storage, hub) and who holds it. A seat's unplugged device is listed with the name it had. The last field is what the kernel tells of it: battery and charging, speed and power, what else it offers. Serial numbers are not shown. |
+| `outputs` | the graphics cards' connectors: whether a monitor is plugged in, which, and the seat it belongs to |
+| `identify [--seconds <n>] [--exclude <claim>]... [--held]` | waits for a key, a button or a movement on a device a seat could take and nobody holds, and names it. What you press is not read. `--held` also listens to the devices of seats and shares, and says whose it is. |
+| `notices` | what you were told in the last ten minutes |
+| `show <output> [--seconds <n>]` | the name of the seat holding that screen, on it, for a few seconds (5 by default) |
+| `watch` | a line each time something the other commands report changes, until interrupted |
+
+## Screens
+
+| Command | Does |
+|---|---|
+| `lend <output>` | takes a screen off your desktop, for the seats (through your compositor, as you). The last screen of your desktop stays. |
+| `reclaim <output>` | puts it back on your desktop, where it was. A screen a seat uses is not reclaimed: stop the seat first. |
+| `provide` | lends this session's screens to the seats for the session's whole life. The user service `hyprseat-provide` runs it. |
+
+## Seats
+
+| Command | Does |
+|---|---|
+| `start <seat> --output <output>... --device <claim>... [--user <user>]` | starts a seat on those screens and devices. Without `--user` it shows the login screen. Its screens are all on one graphics card. |
+| `stop [--grace <n>] <seat>` | ends a seat: its devices come back to you, its screens stay free. With `--grace`, whoever is signed in has `n` seconds (1 to 600) to save. |
+| `lock` | at a seat: locks your screen (hyprlock, or logind) |
+| `sign-out` | at a seat: ends your desktop; the seat shows its login screen again |
+| `colour <seat> <n>` | gives a seat one of the 16 seat colours. Admins. |
+
+## Devices
+
+| Command | Does |
+|---|---|
+| `assign <claim> <seat>` | moves a device to a running seat now, even while someone uses it |
+| `unassign <claim>` | gives it back to you |
+| `share <claim> <seat>[:ro]...` | shares a device with the seats named, together, and nobody else (`seat0`: your session; `:ro`: read-only storage). Never its input. |
+| `unshare <claim>` | ends the share: the device comes back to you |
+
+## Storage
+
+| Command | Does |
+|---|---|
+| `media` | the filesystems mounted for seats and shares (yours only, unless you are an admin) |
+| `eject [--force] [--user <user> [--wait]] <claim>\|<path>` | closes your side of a stick, and says when it can be unplugged. Refuses while a program of yours has something open there; `--force` closes it anyway. Admins: `--user` for someone else's side, `--wait` to eject it once they close their files (within ten minutes). |
+| `mount <claim>` | opens again what you ejected, while the device is still yours to use |
+
+## Sound
+
+| Command | Does |
+|---|---|
+| `audio` | where each screen's sound goes |
+| `audio <output> <seat>\|seat0\|follow` | sends it to that seat until the seat ends; `follow`: back to following its monitor |
+
+## Setups
+
+| Command | Does |
+|---|---|
+| `setups` | the saved setups; `*` marks the one running now |
+| `setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual\|login\|outputs]` | saves what runs now (all of it, or only what is named) |
+| `setup apply <name>` | makes what runs what the setup says |
+| `setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...\|--no-shares [--audio <output>]...\|--no-audio` | changes a saved setup without running it |
+| `setup delete <name>` | |
+
+## This computer
+
+| Command | Does |
+|---|---|
+| `policy` | shows the policy |
+| `policy add\|remove admin\|user\|greeter\|lender <name>` | edits it (admins and root); the service writes `/etc/hyprseat/policy.conf` |
+| `login-screen [on\|off]` | [the login screen lends screens](/hyprseat/guides/login-screen/). Admins and root. |
+| `settings [transition on\|off] [notices on\|off] [countdown on\|off]` | [what holds for the whole computer](/hyprseat/reference/settings/#for-the-whole-computer). Anyone reads; admins change. |
+| `recover` | gives back input no seat holds (left by a service that died) and enables ports a replug left disabled |
+| `doctor [--json]` | what a seat needs and what is missing; changes nothing. `--json` for programs, with the versions running. |
+| `pieces [--conf]` | prints [what the interface adds to Hyprland](/hyprseat/reference/runtime-pieces/), in Lua or (`--conf`) hyprland.conf |
+
+## Environment
+
+| Variable | |
+|---|---|
+| `HYPRSEAT_AGENT` | the lease agent `provide` starts (`/opt/hyprseat/bin/hyprseat-lease-agent`) |
+| `HYPRSEAT_OVERLAY` | what `show` runs for a screen of your own |
