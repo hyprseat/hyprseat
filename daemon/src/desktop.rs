@@ -113,6 +113,10 @@ pub struct Placement {
     /// The workspaces it had (as a dispatcher names them), the one it showed last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspaces: Vec<String>,
+    /// Where the desktop's other screens were (`XxY`): those the compositor places itself move
+    /// up when one goes, and go back so that it comes back where it was.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, String>,
 }
 
 impl Placement {
@@ -123,19 +127,58 @@ impl Placement {
             scale: format!("{}", m.scale),
             transform: m.transform,
             workspaces: Vec::new(),
+            others: BTreeMap::new(),
         }
     }
 
-    /// The same, with the workspaces `m` has now (`all`, as `hyprctl -j workspaces` lists them).
-    fn with_workspaces(m: &Monitor, all: &[Workspace]) -> Placement {
+    /// The same, with the workspaces `m` has now (`all`, as `hyprctl -j workspaces` lists them),
+    /// and where the desktop's other screens (`mons`) are.
+    fn with_workspaces(m: &Monitor, all: &[Workspace], mons: &[Monitor]) -> Placement {
         let shown = m.active_workspace.as_ref().map(|w| w.id);
         let mut on: Vec<&Workspace> = all.iter().filter(|w| w.monitor == m.name).collect();
         // by number, the one shown last: moved back last, it is the one shown again
         on.sort_by_key(|w| (Some(w.id) == shown, w.id));
         Placement {
             workspaces: on.iter().filter_map(|w| selector(w.id, &w.name)).collect(),
+            others: mons
+                .iter()
+                .filter(|o| o.name != m.name && !o.disabled)
+                .map(|o| (o.name.clone(), format!("{}x{}", o.x, o.y)))
+                .collect(),
             ..Placement::of(m)
         }
+    }
+
+    /// How `output` comes back among the screens as they are now (`mons`): where it was, and the
+    /// screens that moved up meanwhile back where they were then, if that makes it fit; where
+    /// it was if nothing is there; else where the compositor likes. Returns the place, and the
+    /// other screens to move (output, `XxY`).
+    fn back_among(&self, output: &str, mons: &[Monitor]) -> (Placement, Vec<(String, String)>) {
+        let mut at = self.clone();
+        if !self.overlaps(output, mons) {
+            return (at, Vec::new());
+        }
+        let mut then: Vec<Monitor> = mons.to_vec();
+        let mut moves = Vec::new();
+        for m in then.iter_mut().filter(|m| m.name != output && !m.disabled) {
+            let Some((x, y)) = self
+                .others
+                .get(&m.name)
+                .and_then(|p| p.split_once('x'))
+                .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+            else {
+                continue;
+            };
+            if (x, y) != (m.x, m.y) {
+                (m.x, m.y) = (x, y);
+                moves.push((m.name.clone(), format!("{x}x{y}")));
+            }
+        }
+        if moves.is_empty() || self.overlaps(output, &then) || crowded(&then, output) {
+            at.position = "auto".into();
+            return (at, Vec::new());
+        }
+        (at, moves)
     }
 }
 
@@ -183,6 +226,29 @@ impl Placement {
                 x < mx + mw && mx < x + w && y < my + mh && my < y + h
             })
     }
+}
+
+/// Whether two of the desktop's screens (not `output`, nor one off the desktop) cover each other.
+fn crowded(mons: &[Monitor], output: &str) -> bool {
+    let on: Vec<(f64, f64, f64, f64)> = mons
+        .iter()
+        .filter(|m| m.name != output && !m.disabled)
+        .map(|m| {
+            area(
+                m.x as f64,
+                m.y as f64,
+                m.width as f64,
+                m.height as f64,
+                m.scale,
+                m.transform,
+            )
+        })
+        .collect();
+    on.iter().enumerate().any(|(i, a)| {
+        on[i + 1..]
+            .iter()
+            .any(|b| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3)
+    })
 }
 
 fn workspaces() -> Vec<Workspace> {
@@ -323,7 +389,7 @@ pub fn lend(output: &str) -> Result<(), String> {
         let mut all = placements();
         all.insert(
             output.to_string(),
-            Placement::with_workspaces(m, &workspaces()),
+            Placement::with_workspaces(m, &workspaces(), &mons),
         );
         keep(&all)?;
     }
@@ -349,7 +415,7 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
         let mut all = placements();
         all.insert(
             output.to_string(),
-            Placement::with_workspaces(m, &workspaces()),
+            Placement::with_workspaces(m, &workspaces(), &mons),
         );
         let _ = keep(&all);
     }
@@ -361,13 +427,22 @@ pub fn lend_for_seat(output: &str) -> Result<(), String> {
 pub fn reclaim(output: &str) -> Result<(), String> {
     valid(output)?;
     let mut all = placements();
-    // where it was, unless another screen is there now: then where the compositor likes
-    let at = all.get(output).cloned().map(|mut p| {
-        if monitors().is_ok_and(|m| p.overlaps(output, &m)) {
-            p.position = "auto".into();
+    // where it was: the screens that moved up into its place go back first; if it still would
+    // cover one, where the compositor likes
+    let mons = monitors().unwrap_or_default();
+    let (at, moves) = match all.get(output) {
+        Some(p) => {
+            let (at, moves) = p.back_among(output, &mons);
+            (Some(at), moves)
         }
-        p
-    });
+        None => (None, Vec::new()),
+    };
+    for (other, position) in &moves {
+        eval(&format!(
+            "hl.monitor({{ output = {}, position = \"{position}\" }})",
+            lua_str(other)
+        ))?;
+    }
     eval(&back_rule(output, at.as_ref()))?;
     if all.remove(output).is_some() {
         keep(&all)?;
@@ -579,6 +654,7 @@ mod tests {
             scale: "1".into(),
             transform: 0,
             workspaces: Vec::new(),
+            others: BTreeMap::new(),
         };
         // the TV at 0, 3840 wide: back at 2560 the monitor would cover a third of it
         let now = [mon("HDMI-A-1", 0, 3840, 1.0), mon("eDP-1", 7280, 2560, 1.0)];
@@ -599,6 +675,60 @@ mod tests {
     }
 
     #[test]
+    fn the_screens_that_moved_up_go_back_where_they_were() {
+        let mon = |name: &str, x: i32, width: u32| Monitor {
+            name: name.into(),
+            width,
+            height: 1440,
+            refresh_rate: 60.0,
+            x,
+            y: 0,
+            scale: 1.0,
+            transform: 0,
+            disabled: false,
+            active_workspace: None,
+            focused: false,
+        };
+        // lent: the TV at 0, the laptop at 3840 and the Samsung at 6400, which the compositor
+        // places itself; the laptop moved up to 0 while the TV was lent
+        let tv = mon("HDMI-A-1", 0, 3840);
+        let then = [
+            tv.clone(),
+            mon("eDP-1", 3840, 2560),
+            mon("DP-2", 6400, 3440),
+        ];
+        let p = Placement::with_workspaces(&tv, &[], &then);
+        assert_eq!(p.others.get("eDP-1").map(String::as_str), Some("3840x0"));
+        assert!(!p.others.contains_key("HDMI-A-1"));
+        let mut lent = mon("HDMI-A-1", 0, 3840);
+        lent.disabled = true;
+        let now = [lent.clone(), mon("eDP-1", 0, 2560), mon("DP-2", 6400, 3440)];
+        let (at, moves) = p.back_among("HDMI-A-1", &now);
+        assert_eq!(at.position, "0x0");
+        assert_eq!(moves, vec![("eDP-1".to_string(), "3840x0".to_string())]);
+        // nothing in its place: nothing moves
+        let free = [
+            lent.clone(),
+            mon("eDP-1", 3840, 2560),
+            mon("DP-2", 6400, 3440),
+        ];
+        assert_eq!(p.back_among("HDMI-A-1", &free), (p.clone(), Vec::new()));
+        // a screen that came meanwhile is in its place: where the compositor likes, nothing moves
+        let came = [lent.clone(), mon("DP-3", 0, 1920), mon("eDP-1", 3840, 2560)];
+        let (at, moves) = p.back_among("HDMI-A-1", &came);
+        assert_eq!((at.position.as_str(), moves.len()), ("auto", 0));
+        // both moved up: both go back
+        let both = [lent.clone(), mon("eDP-1", 0, 2560), mon("DP-2", 2560, 3440)];
+        let (at, moves) = p.back_among("HDMI-A-1", &both);
+        assert_eq!((at.position.as_str(), moves.len()), ("0x0", 2));
+        // the laptop back at 3840 would cover a screen that came meanwhile: where the compositor
+        // likes, nothing moves
+        let tight = [lent, mon("eDP-1", 0, 2560), mon("DP-3", 4000, 1920)];
+        let (at, moves) = p.back_among("HDMI-A-1", &tight);
+        assert_eq!((at.position.as_str(), moves.len()), ("auto", 0));
+    }
+
+    #[test]
     fn a_lent_screen_keeps_its_workspaces() {
         let m = mon(
             r#"{"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60.0,"activeWorkspace":{"id":3,"name":"3"}}"#,
@@ -610,7 +740,7 @@ mod tests {
                 {"name":"special:sysmon","monitor":"HDMI-A-1"}]"#,
         )
         .unwrap();
-        let p = Placement::with_workspaces(&m, &all);
+        let p = Placement::with_workspaces(&m, &all, &[]);
         // the one shown last; the special one stays where it is
         assert_eq!(p.workspaces, ["name:music", "2", "4", "3"]);
         // kept in lent.json, and read back by an older file without them

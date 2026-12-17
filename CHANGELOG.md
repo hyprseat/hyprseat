@@ -11,6 +11,12 @@
   patch 0009 adds `hyprctl monitorrules`: the monitor rules, whether the configuration said each,
   and the monitors each matches.
 
+**A screen taken back goes where it was**
+- When a screen is lent, the desktop's other screens that Hyprland places itself move up into its
+  place. Taken back, they go back where they were, and it comes back where it was; only if
+  something else is there now does Hyprland place it. Before, it came back on top of another
+  screen (Hyprland's overlap warning), or in another order.
+
 **Seats on two graphics cards**
 - A seat's screens can be on different graphics cards: on a hybrid laptop, one on Intel's ports and
   one on NVIDIA's. The desktop lends each card's screens in a lease of that card; the seat's
