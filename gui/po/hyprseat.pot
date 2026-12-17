@@ -10,7 +10,7 @@ msgstr ""
 msgid "Open Hyprseat"
 msgstr ""
 
-#: gui/src/tray.rs:148 quickshell/hyprseat/services/Doctor.qml:84 quickshell/hyprseat/services/Doctor.qml:90 quickshell/hyprseat/services/Doctor.qml:96 quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SettingsPage.qml:37
+#: gui/src/tray.rs:148 quickshell/hyprseat/services/Doctor.qml:88 quickshell/hyprseat/services/Doctor.qml:94 quickshell/hyprseat/services/Doctor.qml:100 quickshell/hyprseat/window/Sidebar.qml:166 quickshell/hyprseat/window/dialogs/SearchDialog.qml:77 quickshell/hyprseat/window/pages/SettingsPage.qml:37
 msgid "Settings"
 msgstr ""
 
@@ -364,45 +364,58 @@ msgstr ""
 msgid "Add exec-once = hyprseat provide to your Hyprland configuration and sign in again: seats can then use your screens."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:82
-msgid "Without it, seats start only with a person chosen. Installing Hyprseat again makes it."
+#: quickshell/hyprseat/services/Doctor.qml:83
+#, rust-format
+msgid "The rules name accounts this computer does not have: {who}. Take them away in People, or make the accounts."
+msgstr ""
+
+#: quickshell/hyprseat/services/Doctor.qml:83 quickshell/hyprseat/services/Doctor.qml:84
+msgid "Go to the people"
 msgstr ""
 
 #: quickshell/hyprseat/services/Doctor.qml:84
+msgid "Nobody may sign in on another seat yet: an admin cannot, as they keep the main one. Give someone the User role in People."
+msgstr ""
+
+#: quickshell/hyprseat/services/Doctor.qml:86
+msgid "Without it, seats start only with a person chosen. Installing Hyprseat again makes it."
+msgstr ""
+
+#: quickshell/hyprseat/services/Doctor.qml:88
 #, rust-format
 msgid "Without it, seats start only with a person chosen. {detail}"
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:86
+#: quickshell/hyprseat/services/Doctor.qml:90
 #, rust-format
 msgid "Missing: {what}. Installing Hyprseat again puts them back."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:88
+#: quickshell/hyprseat/services/Doctor.qml:92
 msgid "Start it with: systemctl start hyprseatd"
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:90
+#: quickshell/hyprseat/services/Doctor.qml:94
 msgid "A shortcut of Hyprseat’s is taken by another bind: change it in Settings."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:90
+#: quickshell/hyprseat/services/Doctor.qml:94
 msgid "Hyprseat’s interface is not running: its window rule, the panel’s blur and the shortcuts are there only while it runs."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:93
+#: quickshell/hyprseat/services/Doctor.qml:97
 msgid "Quickshell is missing: the panel and the window need it (package quickshell)."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:95
+#: quickshell/hyprseat/services/Doctor.qml:99
 msgid "Hyprseat’s interface is not installed: installing Hyprseat again puts it back."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:96
+#: quickshell/hyprseat/services/Doctor.qml:100
 msgid "They start only by hand. Turn on “Icon and panel at sign-in” in Settings."
 msgstr ""
 
-#: quickshell/hyprseat/services/Doctor.qml:105 quickshell/hyprseat/window/pages/WelcomePage.qml:692
+#: quickshell/hyprseat/services/Doctor.qml:109 quickshell/hyprseat/window/pages/WelcomePage.qml:692
 #, rust-format
 msgid "{v} + {n} patch"
 msgid_plural "{v} + {n} patches"
@@ -468,7 +481,7 @@ msgstr ""
 msgid "Mouse"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:244 quickshell/hyprseat/services/Model.qml:437
+#: quickshell/hyprseat/services/Model.qml:244 quickshell/hyprseat/services/Model.qml:448
 msgid "Touchpad"
 msgstr ""
 
@@ -496,122 +509,122 @@ msgstr ""
 msgid "Device"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:377
+#: quickshell/hyprseat/services/Model.qml:388
 #, rust-format
 msgid "{chip}: iPhone {models}"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:383
+#: quickshell/hyprseat/services/Model.qml:394
 msgid "Photos"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:383
+#: quickshell/hyprseat/services/Model.qml:394
 msgid "Files"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:383
+#: quickshell/hyprseat/services/Model.qml:394
 msgid "Internet through the cable"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:390
+#: quickshell/hyprseat/services/Model.qml:401
 msgid "Charging slowly"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:391
+#: quickshell/hyprseat/services/Model.qml:402
 msgid "Charging"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:392
+#: quickshell/hyprseat/services/Model.qml:403
 msgid "Fast charging"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:393
+#: quickshell/hyprseat/services/Model.qml:404
 msgid "Charged"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:424
+#: quickshell/hyprseat/services/Model.qml:435
 #, rust-format
 msgid "asks {ma} mA"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:436
+#: quickshell/hyprseat/services/Model.qml:447
 msgid "Laptop keyboard"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:438
+#: quickshell/hyprseat/services/Model.qml:449
 msgid "Built-in pointer"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:439
+#: quickshell/hyprseat/services/Model.qml:450
 msgid "Built-in webcam"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:440
+#: quickshell/hyprseat/services/Model.qml:451
 msgid "Built-in audio"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:445
+#: quickshell/hyprseat/services/Model.qml:456
 #, rust-format
 msgid "Port {port}"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:461
+#: quickshell/hyprseat/services/Model.qml:472
 msgid "internal"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:512 quickshell/hyprseat/window/pages/PeoplePage.qml:98 quickshell/hyprseat/window/pages/PeoplePage.qml:152
+#: quickshell/hyprseat/services/Model.qml:523 quickshell/hyprseat/window/pages/PeoplePage.qml:98 quickshell/hyprseat/window/pages/PeoplePage.qml:152
 msgid "Admin"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:512
+#: quickshell/hyprseat/services/Model.qml:523
 msgid "Seat user"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:528
+#: quickshell/hyprseat/services/Model.qml:539
 msgid "just now"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:530
+#: quickshell/hyprseat/services/Model.qml:541
 #, rust-format
 msgid "{n} minute ago"
 msgid_plural "{n} minutes ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:533
+#: quickshell/hyprseat/services/Model.qml:544
 #, rust-format
 msgid "{n} hour ago"
 msgid_plural "{n} hours ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:538
+#: quickshell/hyprseat/services/Model.qml:549
 #, rust-format
 msgid "yesterday, {time}"
 msgstr ""
 
-#: quickshell/hyprseat/services/Model.qml:540
+#: quickshell/hyprseat/services/Model.qml:551
 #, rust-format
 msgid "{n} day ago"
 msgid_plural "{n} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:562 quickshell/hyprseat/services/Model.qml:565
+#: quickshell/hyprseat/services/Model.qml:573 quickshell/hyprseat/services/Model.qml:576
 #, rust-format
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:564
+#: quickshell/hyprseat/services/Model.qml:575
 #, rust-format
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:565
+#: quickshell/hyprseat/services/Model.qml:576
 #, rust-format
 msgid "{hours} and {minutes}"
 msgstr ""
@@ -3423,7 +3436,7 @@ msgid_plural "{n} files are still open: {files}. Close them, or eject anyway and
 msgstr[0] ""
 msgstr[1] ""
 
-#: quickshell/hyprseat/services/Model.qml:461
+#: quickshell/hyprseat/services/Model.qml:472
 msgctxt "feminine"
 msgid "internal"
 msgstr ""

@@ -78,6 +78,10 @@ Singleton {
             return { text: T.tr("A seat needs a screen more than your desktop keeps: plug one in, or lend one of yours."), go: T.tr("Go to the screens"), page: "screens" };
         case "provider":
             return { text: T.tr("Add exec-once = hyprseat provide to your Hyprland configuration and sign in again: seats can then use your screens."), go: "", page: "" };
+        case "seat-users":
+            if (c.detail)
+                return { text: T.f("The rules name accounts this computer does not have: {who}. Take them away in People, or make the accounts.", { who: c.detail }), go: T.tr("Go to the people"), page: "people" };
+            return { text: T.tr("Nobody may sign in on another seat yet: an admin cannot, as they keep the main one. Give someone the User role in People."), go: T.tr("Go to the people"), page: "people" };
         case "greeter":
             return { text: T.tr("Without it, seats start only with a person chosen. Installing Hyprseat again makes it."), go: "", page: "" };
         case "login-screen":

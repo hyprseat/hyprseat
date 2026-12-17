@@ -772,7 +772,11 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
             .filter(|u| User::by_name(u).is_none())
             .collect();
         if p.users.is_empty() {
-            r.fail("seat-users", "", "the policy names no seat user");
+            r.warn(
+                "seat-users",
+                "",
+                "the policy names no seat user: nobody may sign in on another seat yet",
+            );
         } else if !missing.is_empty() {
             let m = missing
                 .iter()
