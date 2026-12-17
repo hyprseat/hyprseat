@@ -119,9 +119,10 @@ pub fn session_of(proc_: &Path, user_runtime: &Path, helper: u32) -> Option<Sess
     })
 }
 
-/// Starts the seat panel (`app --panel --background`) in the session `s`, detached: it ends with
-/// the session's compositor. Next to `app` come the tools it runs (hyprctl).
-pub fn start_panel(app: &Path, s: &Session) -> io::Result<()> {
+/// Starts the seat panel (`app --panel --background`) in the session `s` at `seat` (its logind
+/// seat, `seat-hyprseat-…`: the interface knows by it which seat it is at), detached: it ends
+/// with the session's compositor. Next to `app` come the tools it runs (hyprctl).
+pub fn start_panel(app: &Path, s: &Session, seat: &str) -> io::Result<()> {
     let name = crate::seat::User::name_of(s.uid).unwrap_or_default();
     let home = crate::seat::User::by_name(&name)
         .map(|u| u.home)
@@ -137,6 +138,7 @@ pub fn start_panel(app: &Path, s: &Session) -> io::Result<()> {
         .env("WAYLAND_DISPLAY", &s.display)
         .env("HYPRLAND_INSTANCE_SIGNATURE", &s.instance)
         .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_SEAT", seat)
         .uid(s.uid)
         .gid(s.gid)
         .current_dir(&home)

@@ -1622,7 +1622,7 @@ impl Daemon {
             if s.uid != uid || panels.get(&seat) == Some(&(s.uid, s.display.clone())) {
                 continue;
             }
-            match show::start_panel(app, &s) {
+            match show::start_panel(app, &s, &seat) {
                 Ok(()) => {
                     log(format!("{seat}: panel started for {uid}"));
                     panels.insert(seat, (s.uid, s.display.clone()));
