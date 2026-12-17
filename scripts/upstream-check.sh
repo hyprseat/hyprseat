@@ -29,4 +29,5 @@ trap 'rm -rf "$work"' EXIT
 echo "building aquamarine $aq_new and Hyprland $hl_new with patches/"
 AQUAMARINE_TAG=$aq_new HYPRLAND_TAG=$hl_new HYPRSEAT_BUILD_DIR=$work/src \
     "$here/scripts/build-compositor.sh" "$work/stage"
-"$work/stage/opt/hyprseat/bin/Hyprland" --version | head -3
+# the staged Hyprland, with its staged library (it looks in /opt/hyprseat/lib once installed)
+LD_LIBRARY_PATH=$work/stage/opt/hyprseat/lib "$work/stage/opt/hyprseat/bin/Hyprland" --version | head -3
