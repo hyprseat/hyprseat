@@ -1039,6 +1039,39 @@ class DaemonSeat(unittest.TestCase):
         self.assertIn("Virtual-2\tkept: preferred at 100x0, scale auto, rotated 0\tnow: -", out)
         self.assert_nothing_left()
 
+    def test_a_screen_its_users_configuration_places_is_left_to_it(self):
+        # mslab14's configuration names Virtual-2 (put back as it was after the test)
+        conf = Path(pwd.getpwnam("mslab14").pw_dir) / ".config/hypr/hyprland.lua"
+        before = conf.read_text()
+        self.addCleanup(conf.write_text, before)
+        conf.write_text(before + '\nhl.monitor({ output = "Virtual-2", position = "0x0", scale = 1 })\n')
+        self.start_a()
+        b = self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B to show Virtual-2")
+        if not (self.b_hyprctl("-j", "monitorrules") or "").strip().startswith("["):
+            self.skipTest("this Hyprland cannot say which rules its configuration set (patch 0009)")
+
+        def v2():
+            m = next((m for m in json.loads(self.b_hyprctl("-j", "monitors") or "[]") if m["name"] == "Virtual-2"), None)
+            return m and (m["x"], m["y"], m["scale"])
+
+        # kept, but not put: the configuration says where it goes
+        r = self.cli("layout", "e2e", "Virtual-2", "--at", "500x300", "--scale", "2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"Virtual-2\tkept: preferred at 500x300, scale 2, rotated 0\tnow: \S+ at 0x0, scale 1, "
+                                   r"rotated 0\tits user's configuration places it")
+        time.sleep(1)
+        self.assertEqual(v2(), (0, 0, 1.0))
+        # nor after its configuration is reloaded
+        self.b_hyprctl("reload")
+        time.sleep(1)
+        self.assertEqual(v2(), (0, 0, 1.0))
+        self.assertNotIn("layout of Virtual-2 put", self.daemon.tail(200))
+        self.assertEqual(self.b_proc(), b)
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
+        self.assert_nothing_left()
+
     def b_log(self, user="mslab14"):
         runtime = Path(f"/run/user/{pwd.getpwnam(user).pw_uid}")
         logs = sorted(runtime.glob("hypr/*/hyprland.log"), key=lambda p: p.stat().st_mtime)

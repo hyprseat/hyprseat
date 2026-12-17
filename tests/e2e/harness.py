@@ -24,8 +24,16 @@ def _tool(env, default):
     return path if path.exists() else None
 
 
-HYPRLAND = _tool("HYPRSEAT_HYPRLAND", UPSTREAM / "Hyprland-hyprseat/build/Hyprland")
-HYPRCTL = _tool("HYPRSEAT_HYPRCTL", UPSTREAM / "Hyprland-hyprseat/build/hyprctl/hyprctl")
+def _newest_build():
+    """The fork's build last made: build (against hyprseat-prefix) or build-opt (against
+    /opt/hyprseat, as installed). An old one would miss the patches the tests count on."""
+    builds = [b for b in (UPSTREAM / "Hyprland-hyprseat/build", UPSTREAM / "Hyprland-hyprseat/build-opt")
+              if (b / "Hyprland").exists()]
+    return max(builds, key=lambda b: (b / "Hyprland").stat().st_mtime, default=UPSTREAM / "Hyprland-hyprseat/build")
+
+
+HYPRLAND = _tool("HYPRSEAT_HYPRLAND", _newest_build() / "Hyprland")
+HYPRCTL = _tool("HYPRSEAT_HYPRCTL", _newest_build() / "hyprctl/hyprctl")
 AGENT = _tool("HYPRSEAT_AGENT", REPO / "agent/build/hyprseat-lease-agent")
 
 
