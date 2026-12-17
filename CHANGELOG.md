@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.1-alpha — 2026-12-17
 
 **Where a seat's screens go**
 - `hyprseat layout`, and **Layout…** on a seat's page: drag a seat's screens where they are on the

@@ -69,6 +69,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-17" type="development">
+      <description>
+        <p>Seats on two graphics cards; where a seat's screens go, set from Hyprseat; screens taken
+        back where they were, without the others sliding or losing their workspace.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-17" type="development">
       <description>
         <p>A new interface in the colours of your desktop, with a quick panel and a screen with the
