@@ -438,9 +438,7 @@ impl Seat {
         let s = loop {
             match crate::show::session_of(Path::new("/proc"), Path::new("/run/user"), pid) {
                 Some(s) => break s,
-                None if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
+                None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
                 None => {
                     eprintln!("hyprseatd: {}: no session for the splash", self.spec.name);
                     return;

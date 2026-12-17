@@ -984,8 +984,7 @@ pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
     let mut ports = Vec::new();
     for c in &here {
         check_claim(c)?;
-        let port =
-            fs::canonicalize(host.sys.join("bus/usb/devices").join(&c.port).join("port"))?;
+        let port = fs::canonicalize(host.sys.join("bus/usb/devices").join(&c.port).join("port"))?;
         let rel = port
             .strip_prefix(&host.sys)
             .map_err(|_| Error::Refused(format!("{}: port outside sysfs", port.display())))?
@@ -1013,7 +1012,10 @@ pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
         up(&ports);
         return Err(Error::Timeout(format!(
             "{} did not go away",
-            here.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")
+            here.iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         )));
     }
     up(&ports);
@@ -1025,7 +1027,10 @@ pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
             .filter(|c| present(host, c).is_none())
             .map(|c| c.to_string())
             .collect();
-        return Err(Error::Timeout(format!("{} did not come back", gone.join(", "))));
+        return Err(Error::Timeout(format!(
+            "{} did not come back",
+            gone.join(", ")
+        )));
     }
     udevadm(host, &["settle", "--timeout=10"])
 }
