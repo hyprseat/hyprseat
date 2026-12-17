@@ -166,9 +166,12 @@ fn run() -> Result<(), String> {
     }
     let quit = signals().map_err(|e| format!("signals: {e}"))?;
     let policy = policy::Policy::load(&policy_path).map_err(|e| format!("policy: {e}"))?;
+    // udev's runtime rules (/run/udev/rules.d) are there only once someone wrote one: after a
+    // boot, nobody has
     for dir in [
         &cfg.run_dir,
         &socket.parent().map(PathBuf::from).unwrap_or_default(),
+        &cfg.host.rules_dir,
     ] {
         if !dir.as_os_str().is_empty() && !dir.exists() {
             std::fs::DirBuilder::new()
