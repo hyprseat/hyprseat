@@ -910,8 +910,9 @@ impl Daemon {
             Op::Settings {
                 transition,
                 notices,
+                countdown,
                 hue,
-            } => self.settings(peer, transition, notices, hue),
+            } => self.settings(peer, [transition, notices, countdown], hue),
             Op::SeatColour { seat, colour } => self.seat_colour(peer, &seat, colour),
             Op::Show { output, seconds } => match self.show(peer, &output, seconds) {
                 Ok(()) => Response::ok(),
@@ -1868,14 +1869,13 @@ impl Daemon {
     fn settings(
         &self,
         peer: unix::Peer,
-        transition: Option<bool>,
-        notices: Option<bool>,
+        [transition, notices, countdown]: [Option<bool>; 3],
         hue: Option<u16>,
     ) -> Response {
         if hue.is_some_and(|h| h >= 360) {
             return Response::err(ErrorKind::Refused, "hue: 0 to 359");
         }
-        if transition.is_some() || notices.is_some() || hue.is_some() {
+        if transition.is_some() || notices.is_some() || countdown.is_some() || hue.is_some() {
             if peer.uid != 0 {
                 if let Err(m) = self.is_admin(peer) {
                     return Response::err(ErrorKind::Refused, m);
@@ -1888,6 +1888,9 @@ impl Daemon {
                     .map(|v| format!(" transition {v}"))
                     .unwrap_or_default(),
                 notices.map(|v| format!(" notices {v}")).unwrap_or_default()
+                    + &countdown
+                        .map(|v| format!(" countdown {v}"))
+                        .unwrap_or_default()
                     + &hue.map(|v| format!(" hue {v}")).unwrap_or_default()
             ));
         }
@@ -1898,6 +1901,9 @@ impl Daemon {
             }
             if let Some(v) = notices {
                 m.settings.notices = v;
+            }
+            if let Some(v) = countdown {
+                m.settings.countdown = v;
             }
             if hue.is_some() {
                 m.settings.hue = hue;

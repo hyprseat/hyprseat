@@ -140,7 +140,7 @@ S = {
                    {"seat": "bimbi", "outputs": ["DP-3"], "devices": ["2-1:046d:c534"], "user": None}],
          "shares": [], "audio": []},
     ],
-    "settings": {"transition": True, "notices": True},
+    "settings": {"transition": True, "notices": True, "countdown": True},
     "notices": [],
     "login_screen": False,
 }
@@ -307,7 +307,7 @@ def answer(req):
     if op == "setups":
         return {**ok, "setups": S["setups"], "current": current()}
     if op == "settings":
-        for k in ("transition", "notices", "hue"):
+        for k in ("transition", "notices", "countdown", "hue"):
             if k in req:
                 if not is_admin():
                     return refuse("only admins change what holds for everyone")

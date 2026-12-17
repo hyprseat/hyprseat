@@ -28,7 +28,7 @@
 //!                                   [--seat <seat>]... [--share <claim>]...|--no-shares
 //!                                   [--audio <output>]...|--no-audio
 //!   hyprseat [--socket PATH] setup apply|delete <name>
-//!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off]
+//!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off] [countdown on|off]
 //!   hyprseat [--socket PATH] colour <seat> <1-16>
 //!   hyprseat [--socket PATH] recover
 //!   hyprseat [--socket PATH] doctor [--json]
@@ -967,7 +967,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
     ("setups", "setups", "the saved setups (*: the one running)"),
     ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
-    ("settings", "settings [transition on|off] [notices on|off]", "for the whole computer: the screen between a seat's desktops, the notices at the seats"),
+    ("settings", "settings [transition on|off] [notices on|off] [countdown on|off]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop"),
     ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
     ("watch", "watch", "a line each time something changes"),
     ("provide", "provide", "lend this session's screens to the seats (for the session's whole life)"),
@@ -1515,7 +1515,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "settings" => {
-            let (mut transition, mut notices) = (None, None);
+            let (mut transition, mut notices, mut countdown) = (None, None, None);
             while let Some(k) = args.next() {
                 let v = match args.next().as_deref() {
                     Some("on") => true,
@@ -1525,7 +1525,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 match k.as_str() {
                     "transition" => transition = Some(v),
                     "notices" => notices = Some(v),
-                    _ => return Err(format!("unknown setting {k} (transition, notices)")),
+                    "countdown" => countdown = Some(v),
+                    _ => {
+                        return Err(format!(
+                            "unknown setting {k} (transition, notices, countdown)"
+                        ))
+                    }
                 }
             }
             let s = call(
@@ -1533,6 +1538,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 Op::Settings {
                     transition,
                     notices,
+                    countdown,
                     hue: None,
                 },
             )?
@@ -1541,6 +1547,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let on = |b: bool| if b { "on" } else { "off" };
             println!("transition\t{}", on(s.transition));
             println!("notices\t{}", on(s.notices));
+            println!("countdown\t{}", on(s.countdown));
         }
         "colour" => {
             let seat = args.next().ok_or("colour needs a seat")?;

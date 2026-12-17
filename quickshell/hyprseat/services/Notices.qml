@@ -48,7 +48,7 @@ Singleton {
         case "eject-request":
             return { icon: "media-eject", title: T.f("{admin} wants to eject {drive}", { admin: n.by || "", drive: name }), body: T.n("You have {files} open. Save it and close it: then it ejects by itself.", "You have {files} open. Save them and close them: then it ejects by itself.", (n.files || []).length).replace("{files}", T.list((n.files || []).map(f => String(f).split("/").pop()))), urgency: "critical" };
         case "stopping":
-            return { icon: "alarm-symbolic", title: T.f("{seat} stops in {time}", { seat: n.seat || "", time: root.left(n.until || 0) }), body: T.f("{admin} stopped the seat. Save what you are doing.", { admin: n.by || "" }), urgency: "critical", action: ["sign-out", T.tr("Sign out now")], expire: Math.max(5, (n.until || 0) - Math.floor(Date.now() / 1000)) * 1000 };
+            return { icon: "alarm-symbolic", title: T.f("{seat} stops in {time}", { seat: n.seat || "", time: root.left(n.until || 0) }), body: T.f("{admin} stopped the seat. Save what you are doing.", { admin: n.by || "" }), urgency: "critical", action: ["sign-out", T.p("leave", "Sign out now")], expire: Math.max(5, (n.until || 0) - Math.floor(Date.now() / 1000)) * 1000 };
         case "device-added":
             return { icon: root.deviceIcon(n), title: T.f("{device} is now at this seat", { device: name }), body: "" };
         case "device-removed":

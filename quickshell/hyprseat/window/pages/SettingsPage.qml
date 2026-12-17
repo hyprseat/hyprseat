@@ -469,6 +469,16 @@ Page {
                 onToggled: on => page.setting("notices", on)
             }
         }
+        Line {
+            label: T.tr("Countdown when a seat is stopped")
+            hint: T.tr("On its screens: the time left to save, and Sign out now")
+
+            Toggle {
+                label: T.tr("Countdown when a seat is stopped")
+                checked: Service.settings.countdown !== false
+                onToggled: on => page.setting("countdown", on)
+            }
+        }
     }
 
     // ---- about ----

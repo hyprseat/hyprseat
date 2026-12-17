@@ -178,6 +178,8 @@ pub enum Op {
         transition: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notices: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        countdown: Option<bool>,
         /// The hue the seats' colours turn from (0 to 359): what an admin's interface shows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hue: Option<u16>,

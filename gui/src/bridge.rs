@@ -116,6 +116,7 @@ fn op_of(kind: &str) -> Option<Op> {
         "settings" => Op::Settings {
             transition: None,
             notices: None,
+            countdown: None,
             hue: None,
         },
         _ => return None,

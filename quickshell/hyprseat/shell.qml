@@ -34,6 +34,7 @@ ShellRoot {
     }
 
     ShowOverlay {}
+    LeaveOverlay {}
 
     // the icon in the bar's tray: left click the panel, right click (or its menu) the window
     Connections {

@@ -53,6 +53,9 @@ pub struct Settings {
     /// Notices at the seats (a stick that can be unplugged, a seat about to stop).
     #[serde(default = "yes")]
     pub notices: bool,
+    /// A seat asked to stop shows its time running out on its screens, with Sign out now.
+    #[serde(default = "yes")]
+    pub countdown: bool,
     /// The hue (OKLCh degrees, 0..360) of the palette the main desktop shows, which the seats'
     /// colours turn from: the same colours on every screen. None: Hyprseat's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +71,7 @@ impl Default for Settings {
         Settings {
             transition: true,
             notices: true,
+            countdown: true,
             hue: None,
         }
     }
