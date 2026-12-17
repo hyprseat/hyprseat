@@ -86,6 +86,7 @@ package_hyprseat-git() {
 	install=hyprseat.install
 	cd "$srcdir/$_src"
 	scripts/package-files.sh "$pkgdir" target/release
+	mv "$pkgdir/usr/share/licenses/hyprseat" "$pkgdir/usr/share/licenses/$pkgname"
 }
 
 package_hyprseat-compositor-git() {
