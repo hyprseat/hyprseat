@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**A seat's layout at its login screen**
+- A seat's kept layout (scale, rotation, place, mode) is put at its login screen too, not only once
+  someone signs in: a rotated or scaled screen shows the login screen the way it will show the
+  desktop.
+
 **A monitor's sound on the integrated graphics' ports**
 - A seat's screen on a laptop's integrated graphics (an Intel USB-C port) now brings its sound to
   the seat, as one on the NVIDIA card's ports did. That sound card is also the laptop's speakers

@@ -198,8 +198,12 @@ before it, which the compositor put on it when that one went: those go back to t
 A screen the user's own configuration places is theirs. `hyprctl monitorrules` (Hyprland patch 0009)
 lists the monitor rules with whether the configuration said each: a rule of the configuration that
 names an output (or matches one by `desc:`) keeps Hyprseat away from it; the catch-all `""` does
-not. A compositor without the command gets the whole layout (`known: false`). Nothing is put while
-the seat shows its login screen.
+not. A compositor without the command gets the whole layout (`known: false`).
+
+While the seat shows its login screen, its compositor is the greeter account's (Hyprseat's own
+configuration, no monitor rules): the layout is put there the same way, through that account's
+sockets (SO_PEERCRED: the greeter account), so the login screen is already where the seat's
+screens are.
 
 ## Devices that come back
 A seat's udev rules match the port and the kind of device, so a device of the seat unplugged and

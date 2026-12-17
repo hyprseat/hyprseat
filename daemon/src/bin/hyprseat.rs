@@ -963,7 +963,7 @@ fn print_layout(l: &api::Layout) {
     names.dedup();
     if !l.live {
         println!(
-            "nobody is signed in at {}: the layout is put when someone is",
+            "{} is not running: the layout is put when it starts",
             l.seat
         );
     } else if !l.known {

@@ -344,7 +344,7 @@ Page {
             Txt {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: !page.lay ? "" : !page.lay.live ? T.f("Nobody is signed in at {seat}: the layout is put when someone is. The resolutions show then.", { seat: page.seat }) : T.tr("This desktop’s Hyprland cannot say which screens its own configuration places: Hyprseat puts all of them.")
+                text: !page.lay ? "" : !page.lay.live ? T.f("{seat} is not running: the layout is put when it starts. The resolutions show then.", { seat: page.seat }) : T.tr("This desktop’s Hyprland cannot say which screens its own configuration places: Hyprseat puts all of them.")
             }
         }
     }

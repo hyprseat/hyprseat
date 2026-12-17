@@ -56,8 +56,8 @@ A seat with several screens has them side by side as its desktop's Hyprland puts
 them yourself, open **Layout…** in the Screens card of the seat's page: drag them where they are on
 the desk, and pick each one's scale, rotation (where its bottom edge is: a screen on its side, one
 upside down), resolution and refresh rate, then **Apply**. Hyprseat keeps it for that seat and
-applies it whenever someone signs in there, when a screen is plugged in again, and when their
-Hyprland configuration is reloaded. The same from a terminal:
+applies it at its login screen, whenever someone signs in there, when a screen is plugged in
+again, and when their Hyprland configuration is reloaded. The same from a terminal:
 
 ```sh
 hyprseat layout studio                                        # what is kept, and the screens now

@@ -1035,8 +1035,35 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.seats.remove("e2e")
         out = self.cli("layout", "e2e").stdout
-        self.assertIn("nobody is signed in at e2e", out)
+        self.assertIn("e2e is not running", out)
         self.assertIn("Virtual-2\tkept: preferred at 100x0, scale auto, rotated 0\tnow: -", out)
+        self.assert_nothing_left()
+
+    def test_a_seats_layout_is_put_at_its_login_screen_too(self):
+        self.greeter_daemon()
+        self.start_a()
+        # kept before the seat starts: put as its login screen comes
+        r = self.cli("layout", "e2e", "Virtual-2", "--at", "500x300", "--scale", "2", "--rotate", "90")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("e2e is not running: the layout is put when it starts", self.cli("layout", "e2e").stdout)
+        r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen to show Virtual-2")
+
+        def v2():
+            mons = json.loads(self.b_hyprctl("-j", "monitors", user=GREETER) or "[]")
+            m = next((m for m in mons if m["name"] == "Virtual-2"), None)
+            return m and (m["x"], m["y"], m["scale"], m["transform"])
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"the login screen to put Virtual-2 there (it has {v2()})")
+        # changed while it shows: at once
+        self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--scale", "1").returncode, 0)
+        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, f"the login screen to take the change (it has {v2()})")
+        status = self.cli("layout", "e2e").stdout
+        self.assertNotIn("not running", status)
+        self.assertRegex(status, r"Virtual-2\tkept: preferred at 500x300, scale 1, rotated 90\tnow: \S+ at 500x300")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
         self.assert_nothing_left()
 
     def test_a_screen_its_users_configuration_places_is_left_to_it(self):

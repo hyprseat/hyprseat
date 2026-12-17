@@ -1673,7 +1673,8 @@ impl Daemon {
         }
     }
 
-    /// The desktop of whoever is signed in at `seat` (its name), if anyone is: their compositor.
+    /// The compositor of `seat` (its name): the desktop of whoever is signed in there, else its
+    /// login screen's (the greeter account's).
     fn seat_desktop(&self, seat: &str) -> Option<crate::layout::Instance> {
         let (uid, helper) = {
             let seats = self.seats.lock().unwrap();
@@ -1681,10 +1682,16 @@ impl Daemon {
                 .values()
                 .find(|e| e.spec.name.trim_start_matches("seat-hyprseat-") == seat)?;
             match &e.state {
-                State::Running { live, .. } => (
-                    User::by_name(e.user()?.as_str())?.uid,
-                    live.pid.load(Ordering::SeqCst),
-                ),
+                State::Running { live, .. } => {
+                    let uid = match e.user() {
+                        Some(u) => User::by_name(&u)?.uid,
+                        None if live.greeter.load(Ordering::SeqCst) => {
+                            self.greeter_account().ok()?.uid
+                        }
+                        None => return None,
+                    };
+                    (uid, live.pid.load(Ordering::SeqCst))
+                }
                 State::Starting => return None,
             }
         };
@@ -1719,16 +1726,16 @@ impl Daemon {
         }
     }
 
-    /// Follows the desktop of whoever signed in at each seat, until it ends: its layout is put
-    /// as it starts, when a screen comes and when its configuration is reloaded (which drops
-    /// what was put).
+    /// Follows the compositor of each seat (the desktop of whoever signed in there, or its login
+    /// screen), until it ends: its layout is put as it starts, when a screen comes and when its
+    /// configuration is reloaded (which drops what was put).
     fn sync_layouts(self: &Arc<Self>) {
         let seats: Vec<String> = self
             .seats
             .lock()
             .unwrap()
             .values()
-            .filter(|e| matches!(e.state, State::Running { .. }) && e.user().is_some())
+            .filter(|e| matches!(e.state, State::Running { .. }))
             .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-").to_string())
             .collect();
         for seat in seats {

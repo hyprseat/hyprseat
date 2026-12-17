@@ -58,8 +58,8 @@ Una postazione con più schermi li ha affiancati come li mette lo Hyprland del s
 disporli tu, apri **Disposizione…** nella scheda Schermi della pagina della postazione: trascinali
 dove stanno sulla scrivania e scegli per ognuno scala, rotazione (dov'è il suo bordo in basso: uno
 schermo in verticale, uno capovolto), risoluzione e frequenza, poi **Applica**. Hyprseat la tiene
-per quella postazione e la applica ogni volta che qualcuno vi accede, quando uno schermo viene
-ricollegato e quando la sua configurazione di Hyprland viene ricaricata. Lo stesso da terminale:
+per quella postazione e la applica alla sua schermata d'accesso, ogni volta che qualcuno vi accede,
+quando uno schermo viene ricollegato e quando la sua configurazione di Hyprland viene ricaricata. Lo stesso da terminale:
 
 ```sh
 hyprseat layout studio                                        # cosa è tenuto, e gli schermi ora
