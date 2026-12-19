@@ -37,7 +37,9 @@ for a seat.
 
 The interface can be looked at without any of that, against a stand-in service, in a nested
 Hyprland on the VKMS test device: `echo 'ipc window seats' | tests/ui/shot.sh <out dir>` (screenshots; the commands it
-reads are at its top). `tests/ui/tray.sh` checks the tray icon on a bus of its own.
+reads are at its top). To use it by hand, its Hyprland in a window of your desktop (no VKMS
+needed): `echo 'ipc window new-seat' | SHOT_WINDOW=1 tests/ui/shot.sh <out dir>`; it ends when the
+window closes. `tests/ui/tray.sh` checks the tray icon on a bus of its own.
 
 ## Style
 

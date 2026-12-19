@@ -18,11 +18,21 @@
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
 # for (the stand-in answers as them); SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary;
 # SHOT_PIPEWIRE=1: a PipeWire of its own (tests/ui/pipewire.conf), for the panel's volume.
+# SHOT_WINDOW=1: that Hyprland in a window of this desktop instead (no VKMS needed), to use the
+# interface by hand: the commands first (`ipc window new-seat`), then it stays until the window
+# closes. Its keyboard layout is this desktop's. As before, nothing of this desktop is touched.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 out=$(realpath "${1:?out dir}")
 mkdir -p "$out"
+# this desktop's Wayland display, for SHOT_WINDOW (an absolute path: the runtime directory changes)
+if [[ -n ${SHOT_WINDOW:-} && -z ${SHOT_PARENT:-} ]]; then
+    [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "SHOT_WINDOW: run it in a Wayland session" >&2; exit 1; }
+    export SHOT_PARENT=$([[ $WAYLAND_DISPLAY == /* ]] && echo "$WAYLAND_DISPLAY" || echo "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY")
+    export SHOT_KB_LAYOUT=$(hyprctl -j getoption input:kb_layout 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["str"])' 2>/dev/null || echo us)
+    export SHOT_KB_VARIANT=$(hyprctl -j getoption input:kb_variant 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["str"])' 2>/dev/null || true)
+fi
 [[ ${SHOT_IN_BUS:-} == 1 ]] || exec env SHOT_IN_BUS=1 dbus-run-session -- "$0" "$@"
 
 # short: Hyprland's sockets live under it, and a socket path has 108 bytes at most
@@ -74,18 +84,30 @@ cat >"$XDG_STATE_HOME/hyprseat/stopped.json" <<JSON
 JSON
 
 size=${SHOT_SIZE:-1600x1000}
-cat >"$run/hl.lua" <<LUA
+if [[ -n ${SHOT_WINDOW:-} ]]; then
+    cat >"$run/hl.lua" <<LUA
+hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true },
+            input = { kb_layout = "${SHOT_KB_LAYOUT:-us}", kb_variant = "${SHOT_KB_VARIANT:-}" } })
+hl.monitor({ output = "WAYLAND-1", mode = "$size", position = "0x0", scale = "1" })
+LUA
+    # Hyprland on this desktop's Wayland display: a window of it
+    WAYLAND_DISPLAY=$SHOT_PARENT "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" --config "$run/hl.lua" >"$run/hyprland.log" 2>&1 &
+    hlpid=$!
+    pids+=($!)
+else
+    cat >"$run/hl.lua" <<LUA
 hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true }, animations = { enabled = false } })
 hl.monitor({ output = "Virtual-1", mode = "$size@60", position = "0x0", scale = "1" })
 hl.monitor({ output = "Virtual-2", disabled = true })
 LUA
-python3 "$here/supervise.py" "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
+    python3 "$here/supervise.py" "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
+fi
 for _ in $(seq 100); do
     sig=$(command ls "$run/hypr" 2>/dev/null | head -1 || true)
     [[ -n $sig && -S $run/hypr/$sig/.socket.sock && -S $run/wayland-1 ]] && break
     sleep 0.1
 done
-[[ -n ${sig:-} ]] || { cat "$run/sup.log" >&2; exit 1; }
+[[ -n ${sig:-} ]] || { cat "$run/sup.log" "$run/hyprland.log" 2>/dev/null | tail -20 >&2; exit 1; }
 export HYPRLAND_INSTANCE_SIGNATURE=$sig WAYLAND_DISPLAY=wayland-1
 
 export HYPRSEAT_SOCKET=$socket HYPRSEAT_BRIDGE=${HYPRSEAT_BRIDGE:-$root/target/debug/hyprseat-app}
@@ -130,4 +152,9 @@ while read -r cmd rest; do
     *) echo "unknown: $cmd" >&2 ;;
     esac
 done
+# by hand: until the window closes
+if [[ -n ${SHOT_WINDOW:-} ]]; then
+    echo "in its window: close it to end"
+    wait "$hlpid" || true
+fi
 grep -iE "warn|error|fail" "$run/qs.log" | head -40 >&2 || true
