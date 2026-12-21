@@ -6,7 +6,12 @@
 # session on seat0, then starts its greeter in it.
 #
 # The keyboard layout is the system's (localectl's X11 layout), as SDDM's X11 login screen had.
-# Rollback: `sudo hyprseat login-screen off`, or remove /etc/sddm.conf.d/hyprseat.conf.
+# Rollback: `sudo hyprseat login-screen off`, or remove /etc/sddm.conf.d/hyprseat.conf (SDDM reads
+# every file there, whatever its name: move it out of the directory, do not rename it in place).
+#
+# Should Hyprseat's Hyprland not start at all (an upgrade took a library from under it before the
+# package was rebuilt: `hyprseat doctor` says which), the login screen still comes: on the
+# system's Hyprland, else on SDDM's own weston, without lending the seats their screens.
 set -eu
 bin=${HYPRSEAT_BIN:-/opt/hyprseat/bin}
 dir=${XDG_RUNTIME_DIR:?no runtime directory}
@@ -20,6 +25,28 @@ plain() { case $1 in *[!A-Za-z0-9_,-]*) echo "" ;; *) echo "$1" ;; esac; }
 layout=$(plain "$(xkb XkbLayout)")
 variant=$(plain "$(xkb XkbVariant)")
 model=$(plain "$(xkb XkbModel)")
+
+compositor=$bin/Hyprland
+lend=1
+if ! "$compositor" --version >/dev/null 2>&1; then
+    echo "hyprseat-login-compositor: $compositor cannot start; the seats get no screens until Hyprseat is rebuilt (hyprseat doctor)" >&2
+    lend=""
+    if [ -x /usr/bin/Hyprland ] && /usr/bin/Hyprland --version >/dev/null 2>&1; then
+        compositor=/usr/bin/Hyprland
+    elif command -v weston >/dev/null 2>&1; then
+        [ -n "${HYPRSEAT_CONFIG_ONLY:-}" ] || exec weston --shell=kiosk
+    fi
+fi
+
+# lend the seats their screens for as long as this login screen runs (the service may come up
+# after it, at boot: try again)
+provide=""
+[ -z "$lend" ] || provide=$(cat <<EOF
+hl.on("hyprland.start", function()
+    hl.exec_cmd([==[while kill -0 \$PPID 2>/dev/null; do HYPRSEAT_HYPRCTL=$bin/hyprctl $bin/hyprseat provide; sleep 3; done]==])
+end)
+EOF
+)
 
 conf=$dir/hyprseat-login.lua
 umask 077
@@ -39,11 +66,7 @@ hl.config({
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 -- the greeter fills each screen it is on
 hl.window_rule({ match = { class = ".*" }, fullscreen = true })
-hl.on("hyprland.start", function()
-    -- lend the seats their screens for as long as this login screen runs (the service may come
-    -- up after it, at boot: try again)
-    hl.exec_cmd([==[while kill -0 \$PPID 2>/dev/null; do HYPRSEAT_HYPRCTL=$bin/hyprctl $bin/hyprseat provide; sleep 3; done]==])
-end)
+$provide
 EOF
 [ -z "${HYPRSEAT_CONFIG_ONLY:-}" ] || { cat "$conf"; exit 0; }
-exec "$bin/Hyprland" --config "$conf"
+exec "$compositor" --config "$conf"

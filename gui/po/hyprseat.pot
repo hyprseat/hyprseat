@@ -4596,13 +4596,13 @@ msgctxt "service"
 msgid "{device} is not yours"
 msgstr ""
 
-#: daemon/src/server.rs:2950
+#: daemon/src/server.rs:2949
 #, rust-format
 msgctxt "service"
 msgid "{device} is shared: an admin formats it"
 msgstr ""
 
-#: daemon/src/server.rs:2975
+#: daemon/src/server.rs:2974
 #, rust-format
 msgctxt "service"
 msgid "nothing on {device} is locked"
@@ -4830,37 +4830,37 @@ msgctxt "service"
 msgid "no lease of {output} within 8 s"
 msgstr ""
 
-#: daemon/src/storage.rs:487
+#: daemon/src/storage.rs:488
 #, rust-format
 msgctxt "service"
 msgid "{} is not a locked volume"
 msgstr ""
 
-#: daemon/src/storage.rs:533
+#: daemon/src/storage.rs:540
 #, rust-format
 msgctxt "service"
 msgid "nothing of it is mounted for you"
 msgstr ""
 
-#: daemon/src/storage.rs:661
+#: daemon/src/storage.rs:668
 #, rust-format
 msgctxt "service"
 msgid "not mountable"
 msgstr ""
 
-#: daemon/src/storage.rs:775
+#: daemon/src/storage.rs:782
 #, rust-format
 msgctxt "service"
 msgid "something is open there"
 msgstr ""
 
-#: daemon/src/storage.rs:776
+#: daemon/src/storage.rs:783
 #, rust-format
 msgctxt "service"
 msgid "open in {}"
 msgstr ""
 
-#: daemon/src/storage.rs:875
+#: daemon/src/storage.rs:882
 #, rust-format
 msgctxt "service"
 msgid "no free name for {name}"

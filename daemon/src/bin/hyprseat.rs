@@ -958,12 +958,31 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
         ),
     );
     let hyprland = std::path::Path::new("/opt/hyprseat/bin/Hyprland");
+    // it is built against the system's libraries: an upgrade can take one away before the package
+    // is rebuilt, and then it does not start at all (the login screen falls back to another)
+    let missing = hyprland
+        .exists()
+        .then(|| {
+            std::process::Command::new(hyprland)
+                .arg("--version")
+                .output()
+                .ok()
+        })
+        .flatten()
+        .filter(|o| !o.status.success())
+        .and_then(|o| missing_library(&String::from_utf8_lossy(&o.stderr)));
     r.check(
         "compositor",
-        hyprland.exists(),
+        hyprland.exists() && missing.is_none(),
         hyprland.display().to_string(),
         format!("secondary compositor {}", hyprland.display()),
-        format!("no {}", hyprland.display()),
+        match &missing {
+            Some(lib) => format!(
+                "{} cannot start, {lib} is gone (a system upgrade): rebuild and reinstall hyprseat-compositor-git; meanwhile no seat starts and the login screen lends nothing",
+                hyprland.display()
+            ),
+            None => format!("no {}", hyprland.display()),
+        },
     );
     let outputs = connected_outputs();
     let total = std::fs::read_dir("/sys/class/drm")
@@ -1978,8 +1997,26 @@ fn main() -> ExitCode {
     }
 }
 
+/// The library the dynamic loader could not find, from a program's standard error.
+fn missing_library(stderr: &str) -> Option<String> {
+    let rest = stderr
+        .split("error while loading shared libraries: ")
+        .nth(1)?;
+    let lib = rest.split(':').next()?.trim();
+    (!lib.is_empty()).then(|| lib.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_library() {
+        assert_eq!(
+            missing_library("/opt/hyprseat/bin/Hyprland: error while loading shared libraries: libdisplay-info.so.3: cannot open shared object file: No such file or directory\n").as_deref(),
+            Some("libdisplay-info.so.3")
+        );
+        assert_eq!(missing_library("Segmentation fault"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -34,4 +34,16 @@ Da una console di testo (Ctrl+Alt+F3), accedi e:
 sudo rm /etc/sddm.conf.d/hyprseat.conf && sudo systemctl restart sddm
 ```
 
-Torna la schermata d'accesso di SDDM.
+Torna la schermata d'accesso di SDDM. Cancella il file, o spostalo fuori da `/etc/sddm.conf.d`:
+SDDM legge tutti i file che ci sono, qualunque sia il nome, quindi un `hyprseat.conf.bak` lasciato
+lì accanto viene letto lo stesso.
+
+## Dopo un aggiornamento del sistema
+
+L'Hyprland di Hyprseat è compilato con le librerie del sistema. Quando un aggiornamento porta una
+nuova versione maggiore di una di queste (per esempio `libdisplay-info`), i pacchetti dalla 0.3.1
+dipendono dalla versione esatta con cui sono stati compilati, e pacman lo dice invece di
+aggiornare: ricompila `hyprseat-compositor-git` insieme all'aggiornamento. Se l'aggiornamento è
+passato lo stesso, `hyprseat doctor` dice quale libreria manca, e finché Hyprseat non è
+ricompilato la schermata d'accesso compare comunque, sull'Hyprland del sistema (o sul weston di
+SDDM), senza prestare gli schermi alle postazioni.

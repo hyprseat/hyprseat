@@ -34,4 +34,14 @@ From a text console (Ctrl+Alt+F3), sign in and:
 sudo rm /etc/sddm.conf.d/hyprseat.conf && sudo systemctl restart sddm
 ```
 
-SDDM's own login screen is back.
+SDDM's own login screen is back. Remove the file, or move it out of `/etc/sddm.conf.d`: SDDM
+reads every file there, whatever its name, so a `hyprseat.conf.bak` left beside it is still read.
+
+## After a system upgrade
+
+Hyprseat's Hyprland is built against the system's libraries. When an upgrade brings a new major
+version of one (such as `libdisplay-info`), the packages since 0.3.1 depend on the exact version
+they were built with, so pacman says so instead of upgrading: rebuild `hyprseat-compositor-git`
+with the upgrade. If it was upgraded anyway, `hyprseat doctor` names the missing library, and
+until Hyprseat is rebuilt the login screen still comes up, on the system's Hyprland (or SDDM's
+weston), without lending the seats their screens.

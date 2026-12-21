@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Surviving a system upgrade**
+- `hyprseat-compositor-git` depends on the libraries it links by soname (`libdisplay-info.so=3-64`),
+  so pacman refuses an upgrade that would take one away instead of leaving Hyprseat's Hyprland
+  unable to start. That happened with libdisplay-info 0.4: the login screen did not come up.
+- The login screen falls back to the system's Hyprland, else SDDM's weston, when Hyprseat's cannot
+  start: a login screen that lends no screens rather than none.
+- `hyprseat doctor` names the library Hyprseat's Hyprland misses.
+
 **A desktop for someone without their own**
 - Whoever signs in at a seat without a Hyprland configuration gets Hyprseat's desktop, barebone:
   Super+Space the apps (a launcher of the interface's, open at sign-in), Super+Enter a terminal

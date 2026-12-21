@@ -1056,9 +1056,7 @@ msgstr "Filesystem"
 
 #: quickshell/hyprseat/window/dialogs/FormatDialog.qml:41
 msgid "Opens on Windows, macOS, Linux, TVs and cameras; files of any size."
-msgstr ""
-"Si apre su Windows, macOS, Linux, TV e fotocamere; file di qualsiasi "
-"dimensione."
+msgstr "Si apre su Windows, macOS, Linux, TV e fotocamere; file di qualsiasi dimensione."
 
 #: quickshell/hyprseat/window/dialogs/FormatDialog.qml:41
 msgid "Opens on almost anything, older devices too; files up to 4 GB."
@@ -2026,8 +2024,8 @@ msgid ""
 "It is encrypted: its passphrase opens it. It locks again when you eject it, when the seat stops "
 "or when it is unplugged."
 msgstr ""
-"È cifrata: la apre la sua passphrase. Si blocca di nuovo quando la espelli, "
-"quando la postazione si ferma o quando viene staccata."
+"È cifrata: la apre la sua passphrase. Si blocca di nuovo quando la espelli, quando la postazione "
+"si ferma o quando viene staccata."
 
 #: quickshell/hyprseat/window/dialogs/UnlockDialog.qml:47
 #: quickshell/hyprseat/window/dialogs/UnlockDialog.qml:48
@@ -2342,8 +2340,7 @@ msgstr "Espelli"
 #, rust-format
 msgid "{port} · {seat}: nothing on it opens (not formatted, or a filesystem Hyprseat does not know)"
 msgstr ""
-"{port} · {seat}: non si apre niente (non formattata, o un filesystem che "
-"Hyprseat non conosce)"
+"{port} · {seat}: non si apre niente (non formattata, o un filesystem che Hyprseat non conosce)"
 
 #: quickshell/hyprseat/window/pages/DrivesPage.qml:389
 #, rust-format
@@ -4944,13 +4941,13 @@ msgctxt "service"
 msgid "{device} is not yours"
 msgstr "{device} non è tua"
 
-#: daemon/src/server.rs:2950
+#: daemon/src/server.rs:2949
 #, rust-format
 msgctxt "service"
 msgid "{device} is shared: an admin formats it"
 msgstr "{device} è condivisa: la formatta un admin"
 
-#: daemon/src/server.rs:2975
+#: daemon/src/server.rs:2974
 #, rust-format
 msgctxt "service"
 msgid "nothing on {device} is locked"
@@ -5178,37 +5175,37 @@ msgctxt "service"
 msgid "no lease of {output} within 8 s"
 msgstr "nessun prestito di {output} entro 8 s"
 
-#: daemon/src/storage.rs:487
+#: daemon/src/storage.rs:488
 #, rust-format
 msgctxt "service"
 msgid "{} is not a locked volume"
 msgstr "{} non è un volume bloccato"
 
-#: daemon/src/storage.rs:533
+#: daemon/src/storage.rs:540
 #, rust-format
 msgctxt "service"
 msgid "nothing of it is mounted for you"
 msgstr "niente è montato per te"
 
-#: daemon/src/storage.rs:661
+#: daemon/src/storage.rs:668
 #, rust-format
 msgctxt "service"
 msgid "not mountable"
 msgstr "non si può montare"
 
-#: daemon/src/storage.rs:775
+#: daemon/src/storage.rs:782
 #, rust-format
 msgctxt "service"
 msgid "something is open there"
 msgstr "lì c’è qualcosa di aperto"
 
-#: daemon/src/storage.rs:776
+#: daemon/src/storage.rs:783
 #, rust-format
 msgctxt "service"
 msgid "open in {}"
 msgstr "aperto in {}"
 
-#: daemon/src/storage.rs:875
+#: daemon/src/storage.rs:882
 #, rust-format
 msgctxt "service"
 msgid "no free name for {name}"

@@ -93,6 +93,11 @@ package_hyprseat-compositor() {
 	         pixman re2 sdbus-cpp seatd systemd-libs tomlplusplus util-linux-libs wayland
 	         xcb-util xcb-util-errors xcb-util-image xcb-util-keysyms xcb-util-renderutil
 	         xcb-util-wm xorg-xwayland)
+	# and the libraries by soname, which makepkg versions as built (libdisplay-info.so=3-64): pacman
+	# then refuses an upgrade that would take one from under this build, instead of leaving a
+	# compositor, and with it the login screen, that cannot start. Rebuild this package then.
+	depends+=(libcanberra.so libdisplay-info.so libeis.so libhyprcursor.so libhyprgraphics.so
+	          libhyprutils.so libinput.so liblcms2.so libre2.so libseat.so)
 	optdepends=('uwsm: the "Hyprland (Hyprseat)" session starts through it')
 	cp -a "$srcdir/stage/." "$pkgdir/"
 	DESTDIR="$pkgdir" cmake --install "$srcdir/hyprland-build"
