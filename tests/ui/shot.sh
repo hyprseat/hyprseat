@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Screenshots of the Quickshell interface (quickshell/hyprseat), in a Hyprland of its own on the
 # VKMS test device (sudo tests/e2e/vkms.sh up), against the stand-in service
-# (tests/ui/fake_service.py, the household of the mockup), on a D-Bus of its own: nothing of this desktop is shown, read or
-# touched. As yourself:
+# (tests/ui/fake_service.py, the household of the mockup), on a D-Bus of its own, with a few invented
+# apps (tests/ui/apps): nothing of this desktop is shown, read or touched. As yourself:
 #   tests/ui/shot.sh <out dir> <<'END'
 #   ipc window seats          # qs ipc call hyprseat window seats
 #   wait 1                    # seconds
 #   shot seats                # <out dir>/seats.png
+#   crop seats                # the same, only the window (its border left out)
+#   crop panel hyprseat-panel # only that layer (its namespace)
+#   crop room 280,220 820x210 # only that rectangle, in the screen's logical pixels
 #   caelestia                 # also run Caelestia's shell (its bar, for the attached panel)
 #   hypr dispatch ...         # hyprctl in that Hyprland
 #   keys -k Tab -k space      # wtype into that Hyprland (a virtual keyboard of its own)
@@ -14,9 +17,11 @@
 #   run hyprseat-overlay ...  # a program in that Hyprland's session
 #   hlog virtual|permission   # the lines of Hyprland's log that match
 #   END
-# SHOT_SIZE (1600x1000), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
+# SHOT_SIZE (1600x1000), SHOT_SCALE (1), SHOT_APP_SIZE (1120x780, the window's), SHOT_CARD (1; 2: the
+# second test card, for two runs side by side), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
-# for (the stand-in answers as them); SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary;
+# for (the stand-in answers as them); SHOT_ADMIN: another name for the admin than yours;
+# SHOT_LANG=en: the household's names in English; SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary;
 # SHOT_PIPEWIRE=1: a PipeWire of its own (tests/ui/pipewire.conf), for the panel's volume.
 # SHOT_WINDOW=1: that Hyprland in a window of this desktop instead (no VKMS needed), to use the
 # interface by hand: the commands first (`ipc window new-seat`), then it stays until the window
@@ -46,6 +51,11 @@ cleanup() {
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR=$run XDG_STATE_HOME=$run/state XDG_CACHE_HOME=$run/cache
+# the launcher's apps: invented ones, with this computer's icons and fonts, not the apps installed here
+mkdir -p "$run/data"
+for d in icons fonts pixmaps mime glib-2.0 themes; do [[ ! -e /usr/share/$d ]] || ln -s "/usr/share/$d" "$run/data/$d"; done
+ln -s "$here/apps" "$run/data/applications"
+export XDG_DATA_HOME=$run/home XDG_DATA_DIRS=$run/data
 unset WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE DISPLAY
 mkdir -p "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 
@@ -67,7 +77,7 @@ esac
 socket=$run/api.sock
 export HYPRSEAT_FIXTURES=$run/fix
 fake() {
-    HYPRSEAT_SHOT_AS=${SHOT_AS:-} python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >>"$run/fake.log" 2>&1 &
+    HYPRSEAT_SHOT_AS=${SHOT_AS:-} HYPRSEAT_SHOT_ADMIN=${SHOT_ADMIN:-} HYPRSEAT_SHOT_LANG=${SHOT_LANG:-} python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >>"$run/fake.log" 2>&1 &
     fakepid=$!
     pids+=($!)
 }
@@ -98,10 +108,15 @@ LUA
     hlpid=$!
     pids+=($!)
 else
+    # the outputs of the second test card are numbered after the first's
+    if [[ ${SHOT_CARD:-1} == 2 ]]; then outputs=(Virtual-5 Virtual-6); else outputs=(Virtual-1 Virtual-2); fi
+    app=${SHOT_APP_SIZE:-1120x780}
     cat >"$run/hl.lua" <<LUA
-hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true }, animations = { enabled = false } })
-hl.monitor({ output = "Virtual-1", mode = "$size@60", position = "0x0", scale = "1" })
-hl.monitor({ output = "Virtual-2", disabled = true })
+hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true }, animations = { enabled = false },
+            cursor = { invisible = true } })
+hl.monitor({ output = "${outputs[0]}", mode = "$size@60", position = "0x0", scale = "${SHOT_SCALE:-1}" })
+hl.monitor({ output = "${outputs[1]}", disabled = true })
+hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true, size = { ${app%x*}, ${app#*x} } })
 LUA
     python3 "$here/supervise.py" "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
 fi
@@ -114,7 +129,7 @@ done
 export HYPRLAND_INSTANCE_SIGNATURE=$sig WAYLAND_DISPLAY=wayland-1
 
 export HYPRSEAT_SOCKET=$socket HYPRSEAT_BRIDGE=${HYPRSEAT_BRIDGE:-$root/target/debug/hyprseat-app}
-export HYPRSEAT_SETTINGS=$run/app.json HYPRSEAT_AS=${SHOT_AS:-} HYPRSEAT_SEAT=${SHOT_SEAT:+seat-hyprseat-$SHOT_SEAT}
+export HYPRSEAT_SETTINGS=$run/app.json HYPRSEAT_AS=${SHOT_AS:-${SHOT_ADMIN:-}} HYPRSEAT_SEAT=${SHOT_SEAT:+seat-hyprseat-$SHOT_SEAT}
 # past the first start, unless SHOT_SETTINGS says otherwise
 if [[ -n ${SHOT_SETTINGS:-} ]]; then cp "$SHOT_SETTINGS" "$run/app.json"; else echo '{"onboarded": true}' >"$run/app.json"; fi
 # a PipeWire of its own, with two outputs that go nowhere (the panel's volume)
@@ -135,6 +150,20 @@ while read -r cmd rest; do
     ipc) eval "set -- $rest" && qs -p "$config" ipc call hyprseat "$@" 2>&1 | tee -a "$run/ipc.log" || echo "ipc $rest failed" >&2 ;;
     wait) sleep "$rest" ;;
     shot) grim "$out/$rest.png" && echo "$out/$rest.png" ;;
+    crop)
+        read -r name rect <<<"$rest"
+        if [[ -z $rect ]]; then
+            rect=$(hyprctl -j clients | python3 -c 'import json, sys
+c = json.load(sys.stdin)[0]; print("%d,%d %dx%d" % (*c["at"], *c["size"]))')
+        elif [[ $rect != *,* ]]; then
+            rect=$(hyprctl -j layers | python3 -c 'import json, sys
+for screen in json.load(sys.stdin).values():
+    for layer in sum(screen["levels"].values(), []):
+        if layer["namespace"] == sys.argv[1]:
+            print("%(x)d,%(y)d %(w)dx%(h)d" % layer)' "$rect")
+        fi
+        grim -g "$rect" "$out/$name.png" && echo "$out/$name.png"
+        ;;
     hypr) hyprctl $rest ;;
     keys) wtype -s 300 -d 30 $rest -s 300 ;;
     caelestia)

@@ -231,11 +231,11 @@ msgstr "Prestato dal tuo desktop: nessuna postazione lo usa"
 msgid "Take back"
 msgstr "Riprendi"
 
-#: quickshell/hyprseat/components/SeatList.qml:396
+#: quickshell/hyprseat/components/SeatList.qml:399
 msgid "Open your seat"
 msgstr "Apri la tua postazione"
 
-#: quickshell/hyprseat/components/SeatList.qml:396
+#: quickshell/hyprseat/components/SeatList.qml:399
 #, rust-format
 msgid "Open {seat}"
 msgstr "Apri {seat}"

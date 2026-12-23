@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Video player
+Name[it]=Lettore video
+Comment=Watch films
+Comment[it]=Guarda i film
+Icon=multimedia-video-player
+Exec=true

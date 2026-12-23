@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Name[it]=Terminale
+Comment=Run commands
+Comment[it]=Esegui comandi
+Icon=utilities-terminal
+Exec=true

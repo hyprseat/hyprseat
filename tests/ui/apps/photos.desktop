@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Name[it]=Foto
+Comment=Look at pictures
+Comment[it]=Guarda le immagini
+Icon=multimedia-photo-viewer
+Exec=true

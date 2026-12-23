@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Web browser
+Name[it]=Browser
+Comment=Look at the web
+Comment[it]=Naviga sul web
+Icon=internet-web-browser
+Exec=true

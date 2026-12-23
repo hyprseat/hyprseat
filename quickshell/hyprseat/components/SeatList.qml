@@ -354,7 +354,10 @@ ColumnLayout {
                 color: Theme.onv
                 text: row.screens
             }
+            // the main seat has no state: under the room its devices take the space, in the list the
+            // columns stay in line
             Item {
+                visible: root.dense || !row.main
                 Layout.preferredWidth: Theme.px(root.dense ? 200 : 230)
                 implicitHeight: Theme.px(28)
 

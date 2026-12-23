@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Text editor
+Name[it]=Editor di testo
+Comment=Write and edit text
+Comment[it]=Scrivi e modifica testi
+Icon=accessories-text-editor
+Exec=true

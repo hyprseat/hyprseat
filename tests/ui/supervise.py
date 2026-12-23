@@ -3,7 +3,7 @@
 (docs/protocol/aq-supervisor-v1.md): it gets the display from us, opens nothing by itself, and
 never touches the computer's own screens or input. For looking at the interface:
     supervise.py <Hyprland> <config> <log>
-Ends when Hyprland does, or stops it when killed."""
+SHOT_CARD=2: on the second test card. Ends when Hyprland does, or stops it when killed."""
 import array
 import os
 import signal
@@ -21,7 +21,7 @@ HELLO, DRM_DEVICE = 0x80, 0x01
 
 def main():
     binary, config, log = sys.argv[1:4]
-    card = find_test_card()
+    card = find_test_card("hyprseat-test2" if os.environ.get("SHOT_CARD") == "2" else "hyprseat-test")
     if not card:
         sys.exit("no VKMS test device: sudo tests/e2e/vkms.sh up")
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)

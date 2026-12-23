@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+Name[it]=Musica
+Comment=Listen to your music
+Comment[it]=Ascolta la tua musica
+Icon=multimedia-audio-player
+Exec=true

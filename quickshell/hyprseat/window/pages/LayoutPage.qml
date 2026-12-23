@@ -775,7 +775,7 @@ Page {
                             const v = [1, 1.25, 1.5, 2];
                             if (detail.c && !v.includes(detail.c.scale))
                                 v.push(detail.c.scale);
-                            return v.sort((a, b) => a - b).map(x => ({ value: x, label: Qt.locale().toString(x) }));
+                            return v.sort((a, b) => a - b).map(x => ({ value: x, label: Qt.locale(T.lang).toString(x) }));
                         }
                         onPicked: v => page.put(detail.c.id, () => ({ scale: v }))
                     }

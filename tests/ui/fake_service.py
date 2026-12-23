@@ -3,19 +3,24 @@
 four seats (tv, studio, bimbi, ospite), a laptop with a monitor, a lent screen, a hub, sticks and a
 disk, three setups. For looking at the interface without a daemon, seats or hardware:
     fake_service.py <socket> <fixtures dir>
-HYPRSEAT_SHOT_AS: answer as that person (default: whoever runs it, the admin). It also writes the
+HYPRSEAT_SHOT_AS: answer as that person (default: the admin, who is whoever runs it, or
+HYPRSEAT_SHOT_ADMIN). HYPRSEAT_SHOT_LANG=en: the household's names in English. It also writes the
 bridge's fixtures (sessions, dpms, accounts, doctor, started) into <fixtures dir>, and changes them when a
 seat starts or stops. Everything it is asked to do changes what it reports, and watchers hear of
 it; nothing real is touched."""
 import getpass
 import json
 import os
+import re
 import socket
 import sys
 import threading
 import time
 
-ADMIN = getpass.getuser()
+ADMIN = os.environ.get("HYPRSEAT_SHOT_ADMIN") or getpass.getuser()
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+with open(os.path.join(ROOT, "Cargo.toml")) as f:
+    VERSION = re.search(r'^version = "(.+)"$', f.read(), re.M).group(1)
 ME = os.environ.get("HYPRSEAT_SHOT_AS") or ADMIN
 FIX = sys.argv[2] if len(sys.argv) > 2 else None
 NOW = int(time.time())
@@ -163,6 +168,10 @@ ACCOUNTS = [("giulia", "Giulia", 1001), ("marco", "Marco", 1002), ("sara", "Sara
             ("anna", "Anna", 1005)]
 
 
+def patches(of):
+    return len(os.listdir(os.path.join(ROOT, "patches", of)))
+
+
 def fixtures():
     """The bridge's view of logind, the screens' power, the accounts and the doctor."""
     if not FIX:
@@ -187,7 +196,7 @@ def fixtures():
                  for n, f, u in ACCOUNTS]
     # as `hyprseat doctor --json` writes it: here with no free keyboard or mouse left
     doctor = {"checks": [
-        {"id": "service", "status": "ok", "detail": "hyprseatd 0.2.0, API 1"},
+        {"id": "service", "status": "ok", "detail": f"hyprseatd {VERSION}, API 1"},
         {"id": "provider", "status": "ok", "detail": "hyprseat provide"},
         {"id": "policy", "status": "ok", "detail": "/etc/hyprseat/policy.conf"},
         {"id": "admin", "status": "ok", "detail": ADMIN},
@@ -200,8 +209,8 @@ def fixtures():
         {"id": "free-input", "status": "warn", "detail": "3-6:0951:1666 (Kingston DataTraveler)"},
         {"id": "pieces", "status": "ok", "detail": "2 shortcuts, 3 rules"},
         {"id": "panel", "status": "ok", "detail": "hyprseat-panel.service"},
-    ], "versions": {"hyprseat": "0.2.0", "hyprland": {"release": "0.57.2", "patches": 7, "commit": "4f1c2e0"},
-                    "aquamarine": {"release": "0.16.0", "patches": 8, "commit": "9a8b7c6"},
+    ], "versions": {"hyprseat": VERSION, "hyprland": {"release": "0.57.2", "patches": patches("hyprland"), "commit": "4f1c2e0"},
+                    "aquamarine": {"release": "0.16.0", "patches": patches("aquamarine"), "commit": "9a8b7c6"},
                     "quickshell": {"release": "0.3.2"}}}
     started = {s["seat"]: NOW - 3600 - 600 * i - 60 for i, s in enumerate(S["seats"])}
     for name, v in (("sessions", sess), ("dpms", dpms), ("accounts", accounts), ("doctor", doctor),
@@ -608,11 +617,32 @@ def serve(conn):
 #                                (HYPRSEAT_SHOT_NOTICES_AFTER), as the service sends them
 #   HYPRSEAT_SHOT_DESKTOP=1      a desktop PC: no built-in keyboard or touchpad, so the Main seat's
 #                                only USB keyboard stays (`last`), as the service says
+ENGLISH = {"bimbi": "kids", "ospite": "guest", "Serata": "Evening", "Casa piena": "Full house",
+           "Compiti": "Homework", "tesi.odt": "thesis.odt", "foto-": "photo-", "film/serata": "films/evening",
+           "Hub USB a 4 porte": "4-port USB hub", "Controller Xbox": "Xbox Controller"}
+
+
+def in_english(x):
+    """The household with the names an English page shows, wherever they are."""
+    if isinstance(x, str):
+        for it, en in ENGLISH.items():
+            x = x.replace(it, en)
+        return x
+    if isinstance(x, dict):
+        return {in_english(k): in_english(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return type(x)(in_english(v) for v in x)
+    return x
+
+
 NAMES = ["cucina", "sala", "ufficio", "ospiti", "lab", "garage", "soffitta", "veranda", "taverna",
          "mansarda", "studio2", "camera"]
 
 
 def household():
+    if os.environ.get("HYPRSEAT_SHOT_LANG") == "en":
+        S.update(in_english(S))
+        NUMBERS.update(in_english(NUMBERS))
     n = os.environ.get("HYPRSEAT_SHOT_SEATS")
     if n is not None:
         n = max(0, min(16, int(n)))
@@ -649,13 +679,15 @@ def notices_later():
     seat = next((x["seat"] for x in S["seats"] if x.get("user") == ME), "tv")
     each = {
         "unplug": dict(device="1-4.4:0781:5581", name="SANDISK"),
-        "eject-request": dict(device="1-4.4:0781:5581", name="SANDISK", by="nico",
+        "eject-request": dict(device="1-4.4:0781:5581", name="SANDISK", by=ADMIN,
                               files=["/run/media/giulia/SANDISK/tesi.odt", "/run/media/giulia/SANDISK/foto-23.jpg"]),
-        "stopping": dict(seat=seat, by="nico", until=int(time.time()) + 60, name=seat),
+        "stopping": dict(seat=seat, by=ADMIN, until=int(time.time()) + 60, name=seat),
         "device-added": dict(device="1-4.3:054c:0ce6", name="DualSense"),
         "device-removed": dict(device="1-2:045e:0b12", name="Controller Xbox"),
         "shared": dict(device="3-5:1058:25a2", name="WD", readonly=True),
     }
+    if os.environ.get("HYPRSEAT_SHOT_LANG") == "en":
+        each = in_english(each)
 
     def later():
         time.sleep(float(os.environ.get("HYPRSEAT_SHOT_NOTICES_AFTER", "5")))

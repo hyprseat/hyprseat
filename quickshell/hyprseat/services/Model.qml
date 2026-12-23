@@ -603,7 +603,7 @@ Singleton {
         return Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
     }
 
-    // a size: 32 GB
+    // a size: 32 GB, never broken over two lines (a no-break space)
     function bytes(n: real): string {
         if (!n)
             return "0 B";
@@ -615,6 +615,6 @@ Singleton {
         }
         // 12 GB, 1,5 TB: a decimal only under ten, and only when it is not zero
         const r = n >= 10 || i === 0 ? Math.round(n) : Math.round(n * 10) / 10;
-        return r.toLocaleString(Qt.locale(T.lang), "f", Number.isInteger(r) ? 0 : 1) + " " + u[i];
+        return r.toLocaleString(Qt.locale(T.lang), "f", Number.isInteger(r) ? 0 : 1) + "\u00a0" + u[i];
     }
 }

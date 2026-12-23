@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+**The interface**
+- The scales of a screen follow the language chosen for the app: in English 1.25, whatever the
+  computer's language.
+- The main seat's row names all its kinds of devices, without cutting the last.
+
 ## 1.0.0-beta.1 — 2026-12-23
 
 **A restart keeps the seats**

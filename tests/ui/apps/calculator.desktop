@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Name[it]=Calcolatrice
+Comment=Do the sums
+Comment[it]=Fai i conti
+Icon=accessories-calculator
+Exec=true
