@@ -43,7 +43,7 @@ disposizioni.
 
 | Percorso | |
 |---|---|
-| `/etc/hyprseat/policy.conf` | la policy: `admin`, `user`, `greeter`, `lender`, e `allow-port` per le porte che il firmware non dichiara rimovibili |
+| `/etc/hyprseat/policy.conf` | la policy: `admin`, `user`, `greeter`, `lender`, e `allow-port` per le porte di cui il firmware non dice nulla |
 | `/run/udev/rules.d/72-seat-hyprseat-*.rules` | l'isolamento dei dispositivi di ogni postazione, mentre gira |
 | `/var/lib/hyprseat/setups.json`, `/var/lib/hyprseat/memory.json` | i setup salvati; ciò che il servizio ricorda tra un avvio e l'altro |
 | `/etc/pam.d/hyprseat`, `/etc/pam.d/hyprseat-login` | i servizi PAM delle sessioni e degli accessi delle postazioni |

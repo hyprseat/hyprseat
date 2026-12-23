@@ -27,9 +27,13 @@ Page {
         const k = Model.kind(d);
         return k === "touchpad" ? "pointer" : k;
     }
-    // built-in input stays: it is how one gets back in
-    function keeps(d: var): bool {
+    // built-in input stays: it is how one gets back in; so do the Main seat's last keyboard and
+    // mouse, wherever they are plugged
+    function builtIn(d: var): bool {
         return d.removable === "fixed" && !d.selectable;
+    }
+    function keeps(d: var): bool {
+        return page.builtIn(d) || !!d.last;
     }
     function under(h: var, d: var): bool {
         return Model.hangs(h, d);
@@ -47,8 +51,10 @@ Page {
     }
     // the line under a device's name
     function note(d: var): string {
-        if (page.keeps(d))
+        if (page.builtIn(d))
             return T.tr("your way back in");
+        if (d.last)
+            return d.last === "keyboard" ? T.tr("the Main seat’s only keyboard: your way back in") : T.tr("the Main seat’s only mouse: your way back in");
         if ((d.kinds || [])[0] === "port")
             return d.seat ? T.f("what you plug in here goes to {seat}", { seat: d.seat }) : "";
         if (!d.present)

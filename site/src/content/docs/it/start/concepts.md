@@ -65,8 +65,8 @@ firmware dichiara fisse.
 | `lender` | un account la cui sessione può prestare schermi senza essere admin (`sddm`, quando [la schermata d'accesso presta gli schermi](/hyprseat/it/guides/login-screen/)) |
 
 Si modifica con `hyprseat policy add|remove <ruolo> <nome>`, o dalla pagina **Persone** dell'app.
-Le porte che il firmware non dichiara rimovibili si possono permettere a mano, da root:
-`allow-port = 5-1`.
+Le porte di cui il firmware non dice nulla si possono permettere a mano, da root:
+`allow-port = 5-1` (una che dichiara fissa o cablata resta integrata: un hub collegato lì funziona).
 
 Chi usa una postazione non sospende, non spegne e non riavvia mai il computer. Sospendere spetta
 all'admin; al ritorno, ogni postazione riprende a funzionare.

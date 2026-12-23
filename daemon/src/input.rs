@@ -617,6 +617,99 @@ pub fn present(host: &Host, c: &Claim) -> Option<UsbDevice> {
     device_at(host, &c.port).filter(|d| c.matches(d))
 }
 
+/// A keyboard or pointer the main seat has: an input node no seat holds, of a real device (not a
+/// virtual one: uinput, a remote desktop's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MainInput {
+    pub keyboard: bool,
+    /// A mouse, touchpad, pointing stick or tablet.
+    pub pointer: bool,
+    /// The USB devices it hangs from, nearest first (its own, then the hubs up to the root):
+    /// empty when it is not on USB (built in, PS/2, I2C, Bluetooth), where no claim reaches.
+    pub usb: Vec<UsbId>,
+}
+
+/// The main seat's keyboards and pointers now.
+pub fn main_inputs(host: &Host) -> Vec<MainInput> {
+    let Ok(rd) = fs::read_dir(host.sys.join("class/input")) else {
+        return Vec::new();
+    };
+    let devices = host.sys.join("devices");
+    let virt = fs::canonicalize(&devices)
+        .unwrap_or(devices)
+        .join("virtual");
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        if kind_of(&e.file_name().to_string_lossy()) != Some(NodeKind::Evdev) {
+            continue;
+        }
+        let Ok(dir) = fs::canonicalize(e.path()) else {
+            continue;
+        };
+        if dir.starts_with(&virt) {
+            continue;
+        }
+        let Some(node) = node_from(host, &dir, NodeKind::Evdev) else {
+            continue;
+        };
+        let rec = udev_record(host, &node);
+        if rec.props.get("ID_SEAT").is_some_and(|s| s != "seat0") {
+            continue; // a seat's, or shared
+        }
+        let on = |k: &str| rec.props.get(k).is_some_and(|v| v == "1");
+        let keyboard = on("ID_INPUT_KEYBOARD");
+        let pointer = ["MOUSE", "TOUCHPAD", "POINTINGSTICK", "TABLET"]
+            .iter()
+            .any(|k| on(&format!("ID_INPUT_{k}")));
+        if keyboard || pointer {
+            let usb = dir
+                .ancestors()
+                .filter_map(|a| {
+                    let port = a.file_name()?.to_str()?;
+                    valid_port(port).then_some(())?;
+                    Some(UsbId {
+                        port: port.to_string(),
+                        vendor: read_trim(&a.join("idVendor"))?,
+                        product: read_trim(&a.join("idProduct"))?,
+                    })
+                })
+                .collect();
+            out.push(MainInput {
+                keyboard,
+                pointer,
+                usb,
+            });
+        }
+    }
+    out
+}
+
+/// What taking `claims` (with their peers) off the main seat would leave it without: "keyboard"
+/// or "pointer", when it has one now and would have none. Its last ones stay, as its last screen
+/// does: they are the way back in.
+pub fn main_loses(main: &[MainInput], claims: &[Claim]) -> Option<&'static str> {
+    let taken = |i: &MainInput| {
+        claims.iter().any(|c| {
+            i.usb.iter().any(|id| {
+                id.port == c.port
+                    && c.kind
+                        .as_ref()
+                        .is_none_or(|(v, p)| id.vendor == *v && id.product == *p)
+            })
+        })
+    };
+    let loses = |is: fn(&MainInput) -> bool| {
+        main.iter().any(is) && !main.iter().any(|i| is(i) && !taken(i))
+    };
+    if loses(|i| i.keyboard) {
+        Some("keyboard")
+    } else if loses(|i| i.pointer) {
+        Some("pointer")
+    } else {
+        None
+    }
+}
+
 /// udev's view of a node: its properties and current tags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UdevRecord {

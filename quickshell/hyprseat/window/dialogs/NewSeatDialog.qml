@@ -116,6 +116,8 @@ Rectangle {
             return "controller";
         return "other";
     }
+    // built-in keyboards and touchpads (a laptop's): with them, the Main seat always has a way back in
+    readonly property bool builtInInput: Service.devices.some(d => d.removable === "fixed" && !d.selectable && ["keyboard", "pointer", "touchpad"].includes(Model.kind(d)))
     // the devices free to take: present, nobody's but the computer's, not the laptop's own
     readonly property var freeDevices: Service.devices.filter(d => d.present && d.selectable && !d.hub && !d.seat && !(d.shared || []).length && !(d.kinds || []).includes("port") && !(d.kinds || []).includes("storage"))
     function has(id: string): bool {
@@ -879,7 +881,7 @@ Rectangle {
                             Layout.fillWidth: true
                             style: "sub"
                             wrapMode: Text.Wrap
-                            text: T.tr("The laptop’s keyboard and touchpad always stay with the Main seat: they are the way back in.")
+                            text: root.builtInInput ? T.tr("The laptop’s keyboard and touchpad always stay with the Main seat: they are the way back in.") : T.tr("The Main seat keeps its last keyboard and mouse: they are the way back in. For this seat, plug in others.")
                         }
                     }
                     Txt {

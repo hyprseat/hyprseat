@@ -47,8 +47,15 @@ hyprseat recover
 
 gives back whatever no seat holds.
 
-A port the firmware calls fixed is refused. If it is a real external port, root can allow it in
-`/etc/hyprseat/policy.conf`: `allow-port = 5-1`.
+## A device cannot be given
+
+- **It is built in**: the firmware calls its port fixed or hardwired. Built-in keyboards and
+  touchpads are the way back in, so they always stay. If it is really an external port the
+  firmware describes wrong, plug the device in through a hub: a hub's ports are removable.
+- **"the firmware does not say whether its port is removable"**: common on desktop PCs. If it is a
+  real external port, root allows it in `/etc/hyprseat/policy.conf`: `allow-port = 5-1`.
+- **It is your desktop's last keyboard or mouse**: it stays, the way back in. Plug in another one
+  for the seat.
 
 ## A seat says "Not responding"
 

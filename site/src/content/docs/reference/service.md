@@ -43,7 +43,7 @@ The defaults are those of an install; the options are for tests and other layout
 
 | Path | |
 |---|---|
-| `/etc/hyprseat/policy.conf` | the policy: `admin`, `user`, `greeter`, `lender`, and `allow-port` for ports the firmware does not report removable |
+| `/etc/hyprseat/policy.conf` | the policy: `admin`, `user`, `greeter`, `lender`, and `allow-port` for ports the firmware says nothing about |
 | `/run/udev/rules.d/72-seat-hyprseat-*.rules` | the isolation of each seat's devices, while it runs |
 | `/var/lib/hyprseat/setups.json`, `/var/lib/hyprseat/memory.json` | saved setups; what the service remembers between runs |
 | `/etc/pam.d/hyprseat`, `/etc/pam.d/hyprseat-login` | PAM services of the seats' sessions and logins |

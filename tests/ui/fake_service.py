@@ -575,6 +575,8 @@ def serve(conn):
 #   HYPRSEAT_SHOT_STATE=<seat>:<state>,...   those seats in that state (starting, waiting, ...)
 #   HYPRSEAT_SHOT_NOTICES=<kind>,...   those notices to whoever looks, after 5 s
 #                                (HYPRSEAT_SHOT_NOTICES_AFTER), as the service sends them
+#   HYPRSEAT_SHOT_DESKTOP=1      a desktop PC: no built-in keyboard or touchpad, so the Main seat's
+#                                only USB keyboard stays (`last`), as the service says
 NAMES = ["cucina", "sala", "ufficio", "ospiti", "lab", "garage", "soffitta", "veranda", "taverna",
          "mansarda", "studio2", "camera"]
 
@@ -595,6 +597,11 @@ def household():
             S["outputs"].append(out(f"DP-{10 + i}", "DEL", "P2422H", "1920x1080", name))
             keep.append(seat(name, None, [f"DP-{10 + i}"], [], i + 2, state="greeter"))
         S["seats"] = keep
+    if os.environ.get("HYPRSEAT_SHOT_DESKTOP"):
+        S["devices"] = [d for d in S["devices"] if not (d["removable"] == "fixed" and not d["selectable"])]
+        for d in S["devices"]:
+            if d["id"] == "4-1:1a2c:4c5e":
+                d["selectable"], d["last"] = False, "keyboard"
     for pair in filter(None, os.environ.get("HYPRSEAT_SHOT_STATE", "").split(",")):
         name, state = pair.split(":")
         for x in S["seats"]:

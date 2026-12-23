@@ -24,6 +24,10 @@ hyprseat unassign 3-7:1532:0098    # give it back to you
 
 A device moved to another seat is revoked first: whatever had it open stops receiving from it.
 
+Your desktop always keeps a keyboard and a mouse, as it keeps a screen: its last ones stay, the way
+back in. Built-in keyboards and touchpads never move. On a desktop PC, where none is built in, plug
+in a keyboard and a mouse for each seat.
+
 ## Share
 
 ```sh

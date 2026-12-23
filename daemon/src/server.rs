@@ -193,6 +193,15 @@ fn device_string(c: &Claim) -> String {
     c.to_string()
 }
 
+/// Why a seat may not take what would leave the main seat without a keyboard or a pointer.
+fn main_keeps(kind: &str) -> String {
+    match kind {
+        "keyboard" => "that would leave the main seat without a keyboard: its last one stays",
+        _ => "that would leave the main seat without a mouse: its last one stays",
+    }
+    .to_string()
+}
+
 /// Whether `c` holds the device `d`: it is on the claimed port and of the claimed kind, or below.
 fn holds(c: &Claim, d: &input::UsbDevice) -> bool {
     c.covers(&d.id.port) && (d.id.port != c.port || c.matches(d))
@@ -1191,6 +1200,14 @@ impl Daemon {
             }
         }
         let host = &self.cfg.host;
+        // shared without the main seat, it leaves it
+        if !targets.is_empty() && !targets.iter().any(|(t, _)| t == "seat0") {
+            if let Some(k) =
+                input::main_loses(&input::main_inputs(host), &input::with_peer(host, &id))
+            {
+                return Err(refused(main_keeps(k)));
+            }
+        }
         let overlap = |a: &Claim, b: &Claim| {
             let (a, b) = (input::with_peer(host, a), input::with_peer(host, b));
             a.iter().any(|x| b.iter().any(|y| x.overlaps(y)))
@@ -2179,6 +2196,15 @@ impl Daemon {
             host,
             &shares.iter().map(|s| s.claim.clone()).collect::<Vec<_>>(),
         ));
+        // looking for devices to take (with those taken already): not the main seat's last ones
+        let main = (!held).then(|| input::main_inputs(host));
+        let keeps_main = |d: &input::UsbDevice| {
+            main.as_ref().is_none_or(|m| {
+                let mut with: Vec<Claim> = exclude.clone();
+                with.push(Claim::device(&d.id));
+                input::main_loses(m, &input::with_peers(host, &with)).is_none()
+            })
+        };
         let free: Vec<input::UsbDevice> = input::list(host)
             .map_err(|e| (ErrorKind::Failed, e.to_string()))?
             .into_iter()
@@ -2187,6 +2213,7 @@ impl Daemon {
             .filter(|d| !exclude.iter().any(|c| holds(c, d)))
             .filter(|d| held || !taken.iter().any(|c| holds(c, d)))
             .filter(|d| input::resolve_claim(&self.cfg.host, &Claim::device(&d.id)).is_ok())
+            .filter(keeps_main)
             .collect();
         let found =
             identify::first_used(&self.cfg.host, &free, Duration::from_secs(seconds.into()))
@@ -3148,14 +3175,18 @@ impl Daemon {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        let main = input::main_inputs(host);
         let mut out: Vec<Device> = list
             .iter()
             .map(|d| {
                 let id = device_string(&Claim::device(&d.id));
+                let last = input::main_loses(&main, &input::with_peer(host, &Claim::device(&d.id)));
                 Device {
                     name: d.name.clone(),
                     removable: format!("{:?}", d.removable).to_lowercase(),
-                    selectable: input::resolve_claim(host, &Claim::device(&d.id)).is_ok(),
+                    selectable: last.is_none()
+                        && input::resolve_claim(host, &Claim::device(&d.id)).is_ok(),
+                    last: last.map(String::from),
                     hub: d.hub,
                     seat: held
                         .iter()
@@ -3203,6 +3234,7 @@ impl Daemon {
                         name: known.map(|k| k.name.clone()).unwrap_or_default(),
                         removable: "unknown".into(),
                         selectable: true,
+                        last: None,
                         hub: known.is_some_and(|k| k.kinds.iter().any(|x| x == "hub")),
                         seat: Some(seat.clone()),
                         shared: shares
@@ -3336,6 +3368,11 @@ impl Daemon {
             if let Some(o) = ids[..i].iter().find(|o| overlap(o, id)) {
                 return Err(format!("{id} and {o} overlap"));
             }
+        }
+        if let Some(k) =
+            input::main_loses(&input::main_inputs(host), &input::with_peers(host, &ids))
+        {
+            return Err(main_keeps(k));
         }
         let mut seats = self.seats.lock().unwrap();
         if seats.contains_key(&id) {
@@ -3511,6 +3548,15 @@ impl Daemon {
             }
             None => None,
         };
+        // to a seat: from the main seat, maybe (a seat's own device has no node of the main seat's)
+        if to.is_some() {
+            let host = &self.cfg.host;
+            if let Some(k) =
+                input::main_loses(&input::main_inputs(host), &input::with_peer(host, &id))
+            {
+                return Err(refused(main_keeps(k)));
+            }
+        }
         let _one = self.assigning.lock().unwrap();
         // a shared device stops being shared, and is its owner's again, before it moves
         {

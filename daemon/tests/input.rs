@@ -896,3 +896,104 @@ fn a_usb3_hub_is_one_box_with_two_halves() {
         [id("3-7", "1532", "0098")]
     );
 }
+
+#[test]
+fn the_main_seat_keeps_its_last_keyboard_and_pointer() {
+    let f = Fixture::new("main-inputs");
+    let h = f.host();
+    fs::create_dir_all(f.root.join("sys/class/input")).unwrap();
+    // an evdev node under `under`, with udev's properties, linked from /sys/class/input
+    let event = |under: &Path, rel: &str, n: u32, props: &str| {
+        f.class_node(under, rel, &format!("input/event{n}"), (13, 64 + n));
+        write(&f.root.join("udev").join(format!("c13:{}", 64 + n)), props);
+        symlink(
+            under.join(rel),
+            f.root.join("sys/class/input").join(format!("event{n}")),
+        )
+        .unwrap();
+    };
+    let keyboard = "E:ID_INPUT=1\nE:ID_INPUT_KEYBOARD=1\n";
+    let mouse = "E:ID_INPUT=1\nE:ID_INPUT_MOUSE=1\n";
+    // a keyboard on 3-1, a mouse behind a hub on 3-2
+    let k = f.device("usb3", "3-1", "046d", "c31c", "removable", "00", (189, 300));
+    event(
+        &k,
+        "3-1:1.0/0003:046D:C31C.0001/input/input1/event1",
+        1,
+        keyboard,
+    );
+    f.device("usb3", "3-2", "05e3", "0608", "removable", "09", (189, 301));
+    let m = f.device(
+        "usb3/3-2",
+        "3-2.1",
+        "1532",
+        "0098",
+        "removable",
+        "00",
+        (189, 302),
+    );
+    event(
+        &m,
+        "3-2.1:1.0/0003:1532:0098.0002/input/input2/event2",
+        2,
+        mouse,
+    );
+    // a virtual keyboard (uinput, a remote desktop's) is nobody's way back in
+    let virt = f.root.join("sys/devices/virtual/input/input9");
+    event(&virt, "event9", 9, keyboard);
+    let main = main_inputs(&h);
+    assert_eq!(main.len(), 2, "{main:?}");
+    let kb = id("3-1", "046d", "c31c");
+    assert_eq!(
+        main_loses(&main, std::slice::from_ref(&kb)),
+        Some("keyboard")
+    );
+    assert_eq!(main_loses(&main, &[port("3-1")]), Some("keyboard"));
+    // the mouse, its hub, or the hub's port
+    assert_eq!(
+        main_loses(&main, &[id("3-2.1", "1532", "0098")]),
+        Some("pointer")
+    );
+    assert_eq!(
+        main_loses(&main, &[id("3-2", "05e3", "0608")]),
+        Some("pointer")
+    );
+    assert_eq!(main_loses(&main, &[port("3-2")]), Some("pointer"));
+    // another kind of device on those ports, or another port: nothing of the main seat's
+    assert_eq!(main_loses(&main, &[id("3-1", "ffff", "0001")]), None);
+    assert_eq!(main_loses(&main, &[port("3-3"), port("3-2.2")]), None);
+    // a second keyboard: either may go, not both
+    let k2 = f.device("usb3", "3-3", "046d", "c52b", "removable", "00", (189, 303));
+    event(
+        &k2,
+        "3-3:1.0/0003:046D:C52B.0003/input/input3/event3",
+        3,
+        keyboard,
+    );
+    let main = main_inputs(&h);
+    assert_eq!(main_loses(&main, std::slice::from_ref(&kb)), None);
+    assert_eq!(main_loses(&main, &[port("3-3")]), None);
+    assert_eq!(
+        main_loses(&main, &[kb.clone(), port("3-3")]),
+        Some("keyboard")
+    );
+    // ...unless a seat has the second one already (its rules gave it the seat's ID_SEAT)
+    write(
+        &f.root.join("udev/c13:67"),
+        "E:ID_INPUT=1\nE:ID_INPUT_KEYBOARD=1\nE:ID_SEAT=seat-hyprseat-tv\n",
+    );
+    let main = main_inputs(&h);
+    assert_eq!(
+        main_loses(&main, std::slice::from_ref(&kb)),
+        Some("keyboard")
+    );
+    // a built-in keyboard (PS/2: not on USB, where no claim reaches) stays whatever goes
+    let ps2 = f
+        .root
+        .join("sys/devices/platform/i8042/serio0/input/input0");
+    event(&ps2, "event0", 0, keyboard);
+    let main = main_inputs(&h);
+    assert_eq!(main_loses(&main, &[kb, port("3-3")]), None);
+    // a seat-less device with no keyboard or pointer is not counted
+    assert!(main.iter().all(|i| i.keyboard || i.pointer));
+}

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Ready for a desktop PC**
+- Your desktop keeps its last keyboard and mouse, as it keeps its last screen: no seat can take
+  them, so a PC with no built-in keyboard never locks you out. The Devices page marks them "Stays
+  here", the new seat's keyboard step says why.
+- The troubleshooting page said `allow-port` lets a port the firmware calls fixed: it lets one the
+  firmware says nothing about, common on desktop PCs; a fixed one takes a hub.
+
 **Surviving a system upgrade**
 - `hyprseat-compositor-git` depends on the libraries it links by soname (`libdisplay-info.so=3-64`),
   so pacman refuses an upgrade that would take one away instead of leaving Hyprseat's Hyprland

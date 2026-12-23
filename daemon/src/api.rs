@@ -422,8 +422,13 @@ pub struct Device {
     pub name: String,
     /// "removable", "fixed" or "unknown".
     pub removable: String,
-    /// Whether the policy lets a seat take it.
+    /// Whether a seat may take it: the policy lets it, and it is not the main seat's last
+    /// keyboard or pointer (`last`).
     pub selectable: bool,
+    /// The main seat's last keyboard or pointer ("keyboard", "pointer"), or a hub with it: it
+    /// stays, the way back in, as the main seat's last screen does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
     /// A hub: assigning it gives a seat everything plugged into it.
     #[serde(default)]
     pub hub: bool,

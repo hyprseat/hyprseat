@@ -26,6 +26,10 @@ hyprseat unassign 3-7:1532:0098    # ridallo a te
 Un dispositivo spostato a un'altra postazione viene prima revocato: chi lo teneva aperto smette di
 riceverne.
 
+Il tuo desktop tiene sempre una tastiera e un mouse, come tiene uno schermo: gli ultimi restano, sono
+la via per rientrare. Tastiere e touchpad integrati non si spostano mai. Su un PC fisso, dove non ce
+n'è uno integrato, collega una tastiera e un mouse per ogni postazione.
+
 ## Condividere
 
 ```sh

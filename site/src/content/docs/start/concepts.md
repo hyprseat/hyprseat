@@ -65,7 +65,8 @@ firmware calls fixed.
 | `lender` | an account whose session may lend screens without being an admin (`sddm`, when [the login screen lends screens](/hyprseat/guides/login-screen/)) |
 
 Edit it with `hyprseat policy add|remove <role> <name>`, or the app's **People** page. Ports the
-firmware does not report as removable can be allowed by hand, by root: `allow-port = 5-1`.
+firmware says nothing about can be allowed by hand, by root: `allow-port = 5-1` (one it calls fixed
+or hardwired stays built in: a hub on it works).
 
 Seat users never suspend, power off or reboot the computer. Suspending is the admin's; when the
 computer comes back, every seat comes back working.

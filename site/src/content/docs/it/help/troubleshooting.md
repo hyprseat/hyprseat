@@ -47,8 +47,15 @@ hyprseat recover
 
 ridà ciò che nessuna postazione tiene.
 
-Una porta che il firmware dichiara fissa viene rifiutata. Se è davvero una porta esterna, root può
-permetterla in `/etc/hyprseat/policy.conf`: `allow-port = 5-1`.
+## Un dispositivo non si può dare
+
+- **È integrato**: il firmware dichiara la sua porta fissa o cablata. Tastiere e touchpad integrati
+  sono la via per rientrare, quindi restano sempre. Se è davvero una porta esterna che il firmware
+  descrive male, collega il dispositivo tramite un hub: le porte di un hub sono rimovibili.
+- **"the firmware does not say whether its port is removable"**: capita spesso sui PC fissi. Se è
+  davvero una porta esterna, root la permette in `/etc/hyprseat/policy.conf`: `allow-port = 5-1`.
+- **È l'ultima tastiera o l'ultimo mouse del tuo desktop**: resta, è la via per rientrare.
+  Collegane un altro per la postazione.
 
 ## Una postazione dice "Non risponde"
 
