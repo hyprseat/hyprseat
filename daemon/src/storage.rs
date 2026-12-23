@@ -342,7 +342,7 @@ impl Storage {
         }
         // locked again: whoever gets the stick next unlocks it themselves
         for c in &claims {
-            self.lock_volumes(c);
+            self.lock_volumes(&mut st, c);
         }
         Hold {
             storage: Arc::clone(self),
@@ -459,25 +459,35 @@ impl Storage {
             if on && st.unlocked.contains_key(&name) {
                 continue;
             }
-            match volumes::lock(&self.cfg.tools, &name) {
-                Ok(()) => log(format!("{name} locked")),
-                Err(e) => log(format!("{name}: {e}")),
-            }
+            self.lock_volume(st, &name, &dir);
         }
     }
 
     /// Closes the volumes Hyprseat opened on a claim's devices.
-    fn lock_volumes(&self, c: &Claim) {
+    fn lock_volumes(&self, st: &mut State, c: &Claim) {
         for b in claim_blocks(&self.host, c) {
             for h in volumes::holders(&b.sysfs) {
                 if let Some(name) = volumes::dm_name(&h).filter(|n| n.starts_with(volumes::PREFIX))
                 {
-                    match volumes::lock(&self.cfg.tools, &name) {
-                        Ok(()) => log(format!("{name} locked")),
-                        Err(e) => log(format!("{name}: {e}")),
-                    }
+                    self.lock_volume(st, &name, &h);
                 }
             }
+        }
+    }
+
+    /// Closes a volume Hyprseat opened (`dir`: its sysfs directory). Its filesystem goes with it,
+    /// as with an unplug: whoever ejected it finds it open once it is unlocked again.
+    fn lock_volume(&self, st: &mut State, name: &str, dir: &Path) {
+        let key = volumes::block_at(&self.host, dir)
+            .map(|b| format!("{}:{}:{}", b.major, b.minor, b.uuid));
+        match volumes::lock(&self.cfg.tools, name) {
+            Ok(()) => {
+                log(format!("{name} locked"));
+                if let Some(k) = key {
+                    st.ejected.retain(|(e, _), _| *e != k);
+                }
+            }
+            Err(e) => log(format!("{name}: {e}")),
         }
     }
 

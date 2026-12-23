@@ -100,13 +100,18 @@ flowchart LR
 | Devices given by port, or moved to a running seat (stick, controller, headset) | ✅ | ✅ |
 | HDMI audio of a seat's monitor, and of free monitors to you | ✅ | ✅ |
 | USB sticks for a seat, and shared read-only with you | ✅ | ✅ |
-| Several seats at once | | ✅ |
-| Seats with several monitors | | ✅ |
+| Several seats at once | ✅ | ✅ |
+| Seats with several monitors | ✅ | ✅ |
+| Seats on two graphics cards (a monitor on each) | ✅ | ✅ |
+| A seat's screen layout: position, scale, rotation, mode | ✅ | ✅ |
 | Sound devices and webcams shared between seats | | ✅ |
 | HDMI audio sent to another seat | | ✅ |
 | Hubs given to a seat | | unit tests |
 | The app, the seat user's panel, saved setups | | ✅ |
-| The login screen lending the seats their screens | | ✅ |
+| The login screen lending the seats their screens; seats that start at boot | ✅ | ✅ |
+| Encrypted sticks unlocked at a seat; formatting a stick | | ✅ |
+| A desktop for someone without their own (launcher, terminal, browser) | | ✅ |
+| Your desktop keeps its last screen (and, unit-tested, its last keyboard and mouse) | | ✅ |
 | Tray icon, settings (language, size, colours) | ✅ | ✅ |
 
 *Automated tests* run the real kernel DRM on a virtual device (VKMS) and real USB through emulated

@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.2-alpha — 2026-12-23
 
 **Ready for a desktop PC**
 - Your desktop keeps its last keyboard and mouse, as it keeps its last screen: no seat can take
@@ -10,8 +10,8 @@
   firmware says nothing about, common on desktop PCs; a fixed one takes a hub.
 
 **Surviving a system upgrade**
-- `hyprseat-compositor-git` depends on the libraries it links by soname (`libdisplay-info.so=3-64`),
-  so pacman refuses an upgrade that would take one away instead of leaving Hyprseat's Hyprland
+- `hyprseat-compositor` (and `-git`) depends on the libraries it links by soname
+  (`libdisplay-info.so=4-64`), so pacman refuses an upgrade that would take one away instead of leaving Hyprseat's Hyprland
   unable to start. That happened with libdisplay-info 0.4: the login screen did not come up.
 - The login screen falls back to the system's Hyprland, else SDDM's weston, when Hyprseat's cannot
   start: a login screen that lends no screens rather than none.

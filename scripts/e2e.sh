@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end tests.
 #   scripts/e2e.sh [test_lease]   display: needs `sudo tests/e2e/vkms.sh up` once, runs unprivileged
+#                                  (with sudo, as the user who called it)
 #   sudo scripts/e2e.sh test_input   input isolation: needs `sudo tests/e2e/usbgadget.sh up`, runs as
 #                                    root (isolating is what needs it); build first, as yourself
 #   sudo scripts/e2e.sh test_daemon  the daemon end to end: both of the above, the test account mslab14,
@@ -21,4 +22,24 @@ if [[ $EUID -eq 0 ]] && systemctl is-active -q hyprseatd.service 2>/dev/null; th
     systemctl stop hyprseatd.service
     trap 'systemctl start hyprseatd.service' EXIT
 fi
-python3 -m unittest -v "${@:-test_lease}"
+# the display tests run as whoever called sudo: Hyprland does not run as root
+lease=() rest=()
+for t in "${@:-test_lease}"; do
+    if [[ $t == test_lease* ]]; then lease+=("$t"); else rest+=("$t"); fi
+done
+status=0
+if (( ${#lease[@]} )); then
+    if [[ $EUID -ne 0 ]]; then
+        python3 -m unittest -v "${lease[@]}" || status=1
+    elif [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
+        sudo -u "$SUDO_USER" -H --preserve-env=HYPRSEAT_E2E_KEEP,HYPRSEAT_HYPRLAND,HYPRSEAT_HYPRCTL,HYPRSEAT_AGENT \
+            python3 -m unittest -v "${lease[@]}" || status=1
+    else
+        echo "test_lease runs as a user, not root: run it without sudo" >&2
+        status=1
+    fi
+fi
+if (( ${#rest[@]} )); then
+    python3 -m unittest -v "${rest[@]}" || status=1
+fi
+exit $status

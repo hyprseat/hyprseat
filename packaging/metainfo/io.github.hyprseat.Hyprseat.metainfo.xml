@@ -69,6 +69,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.2" date="2026-12-23" type="development">
+      <description>
+        <p>Ready for a desktop PC: your desktop keeps its last keyboard and mouse. The session and the
+        login screen still start after a system upgrade, and pacman refuses one that would break
+        them. Whoever signs in at a seat without a desktop of their own gets a barebone one.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-17" type="development">
       <description>
         <p>Seats on two graphics cards; where a seat's screens go, set from Hyprseat; screens taken
