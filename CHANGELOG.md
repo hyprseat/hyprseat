@@ -16,6 +16,9 @@
 - The login screen falls back to the system's Hyprland, else SDDM's weston, when Hyprseat's cannot
   start: a login screen that lends no screens rather than none.
 - `hyprseat doctor` names the library Hyprseat's Hyprland misses.
+- The **Hyprland (Hyprseat)** session starts the system's Hyprland, with your configuration, when
+  Hyprseat's cannot start: your desktop, lending nothing, instead of a session that ends at once.
+- Removing the packages also removes the polkit rule hyprseatd wrote from its policy.
 
 **A desktop for someone without their own**
 - Whoever signs in at a seat without a Hyprland configuration gets Hyprseat's desktop, barebone:

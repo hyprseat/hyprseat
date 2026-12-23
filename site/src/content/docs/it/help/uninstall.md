@@ -12,7 +12,8 @@ Dai pacchetti AUR:
 sudo pacman -Rns hyprseat hyprseat-compositor   # o hyprseat-git hyprseat-compositor-git
 ```
 
-Togliendoli si spengono prima la schermata d'accesso e i servizi. Ciò che resta è come qui sotto.
+Togliendoli si spengono prima la schermata d'accesso e i servizi, e si toglie la regola polkit. Ciò
+che resta è come qui sotto.
 
 Dai sorgenti:
 

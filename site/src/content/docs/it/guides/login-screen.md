@@ -46,4 +46,5 @@ dipendono dalla versione esatta con cui sono stati compilati, e pacman lo dice i
 aggiornare: ricompila `hyprseat-compositor-git` insieme all'aggiornamento. Se l'aggiornamento è
 passato lo stesso, `hyprseat doctor` dice quale libreria manca, e finché Hyprseat non è
 ricompilato la schermata d'accesso compare comunque, sull'Hyprland del sistema (o sul weston di
-SDDM), senza prestare gli schermi alle postazioni.
+SDDM), senza prestare gli schermi alle postazioni. La sessione **Hyprland (Hyprseat)** fa lo stesso:
+il tuo desktop parte sull'Hyprland del sistema, con la tua configurazione, e non presta niente.

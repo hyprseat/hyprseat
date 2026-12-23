@@ -44,4 +44,5 @@ version of one (such as `libdisplay-info`), the packages since 0.3.1 depend on t
 they were built with, so pacman says so instead of upgrading: rebuild `hyprseat-compositor-git`
 with the upgrade. If it was upgraded anyway, `hyprseat doctor` names the missing library, and
 until Hyprseat is rebuilt the login screen still comes up, on the system's Hyprland (or SDDM's
-weston), without lending the seats their screens.
+weston), without lending the seats their screens. The **Hyprland (Hyprseat)** session does the same:
+your desktop starts on the system's Hyprland, with your configuration, and lends nothing.

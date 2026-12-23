@@ -1,0 +1,17 @@
+#!/bin/sh
+# The "Hyprland (Hyprseat)" session: your Hyprland, on the compositor with Hyprseat's patches, which
+# can lend its screens to seats. If that compositor cannot start (a system upgrade took a library it
+# was built with: pacman refuses those, but a partial upgrade or a forced one may not), the system's
+# Hyprland starts instead, with the same configuration: your desktop, one that lends no screens,
+# until Hyprseat is rebuilt (`hyprseat doctor` names what is missing).
+bin=${HYPRSEAT_BIN:-/opt/hyprseat/bin}
+
+# start-hyprland is only checked for its libraries: run, it would start a compositor
+if "$bin/Hyprland" --version >/dev/null 2>&1 && ! ldd "$bin/start-hyprland" 2>/dev/null | grep -q "not found"; then
+    exec "$bin/start-hyprland" --path "$bin/Hyprland" "$@"
+fi
+echo "hyprseat-session: $bin/Hyprland cannot start; the system's Hyprland starts instead, and lends no screens until Hyprseat is rebuilt (hyprseat doctor)" >&2
+if command -v start-hyprland >/dev/null 2>&1; then
+    exec start-hyprland "$@"
+fi
+exec Hyprland "$@"

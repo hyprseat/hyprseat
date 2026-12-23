@@ -12,7 +12,8 @@ From the AUR packages:
 sudo pacman -Rns hyprseat hyprseat-compositor   # or hyprseat-git hyprseat-compositor-git
 ```
 
-Removing turns the login screen off and disables the services first. What stays is as below.
+Removing turns the login screen off, disables the services and removes the polkit rule first. What
+stays is as below.
 
 From source:
 
@@ -41,7 +42,7 @@ sudo scripts/dev-install.sh uninstall   # the patched compositor and the system 
 ## What stays
 
 - The system accounts `hyprseat-audio` and `hyprseat-greeter`: their uids may own files.
-  `sudo userdel hyprseat-audio `sudo userdel hyprseat-audio hyprseat-greeter` removes them.`sudo userdel hyprseat-audio hyprseat-greeter` removes them. sudo userdel hyprseat-greeter` removes them.
+  `sudo userdel hyprseat-audio && sudo userdel hyprseat-greeter` removes them.
 - `/var/lib/hyprseat` (saved setups and what the service remembered); remove it by hand.
 - Each person's `~/.config/hyprseat/app.json`.
 - Your stock Hyprland and your configuration, which Hyprseat never changed.
