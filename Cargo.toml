@@ -4,7 +4,7 @@ resolver = "2"
 
 # One version for all of Hyprseat: the release's (v<version> tags, packaging/metainfo).
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 rust-version = "1.89"
 license = "BSD-3-Clause"

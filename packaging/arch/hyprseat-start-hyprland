@@ -10,7 +10,7 @@ bin=${HYPRSEAT_BIN:-/opt/hyprseat/bin}
 if "$bin/Hyprland" --version >/dev/null 2>&1 && ! ldd "$bin/start-hyprland" 2>/dev/null | grep -q "not found"; then
     exec "$bin/start-hyprland" --path "$bin/Hyprland" "$@"
 fi
-echo "hyprseat-session: $bin/Hyprland cannot start; the system's Hyprland starts instead, and lends no screens until Hyprseat is rebuilt (hyprseat doctor)" >&2
+echo "hyprseat-start-hyprland: $bin/Hyprland cannot start; the system's Hyprland starts instead, and lends no screens until Hyprseat is rebuilt (hyprseat doctor)" >&2
 if command -v start-hyprland >/dev/null 2>&1; then
     exec start-hyprland "$@"
 fi

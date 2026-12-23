@@ -40,7 +40,7 @@ reads every file there, whatever its name, so a `hyprseat.conf.bak` left beside 
 ## After a system upgrade
 
 Hyprseat's Hyprland is built against the system's libraries. When an upgrade brings a new major
-version of one (such as `libdisplay-info`), the packages since 0.3.2 depend on the exact version
+version of one (such as `libdisplay-info`), the packages since 0.3.3 depend on the exact version
 they were built with, so pacman says so instead of upgrading: rebuild `hyprseat-compositor-git`
 with the upgrade. If it was upgraded anyway, `hyprseat doctor` names the missing library, and
 until Hyprseat is rebuilt the login screen still comes up, on the system's Hyprland (or SDDM's

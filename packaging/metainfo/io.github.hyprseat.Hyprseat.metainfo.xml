@@ -69,6 +69,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.3" date="2026-12-23" type="development">
+      <description>
+        <p>The two packages install together again: 0.3.2's desktop session starter had the name of
+        the seats' session helper.</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-23" type="development">
       <description>
         <p>Ready for a desktop PC: your desktop keeps its last keyboard and mouse. The session and the

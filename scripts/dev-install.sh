@@ -31,7 +31,7 @@ install)
     cp -a --no-preserve=ownership "$STAGE$PREFIX" "$PREFIX"
     chown -R root:root "$PREFIX"
     install -Dm644 "$HERE/packaging/dev/hyprland-hyprseat.desktop" "$SESSION"
-    install -m755 "$HERE/packaging/arch/hyprseat-session" "$PREFIX/bin/hyprseat-session"
+    install -m755 "$HERE/packaging/arch/hyprseat-start-hyprland" "$PREFIX/bin/hyprseat-start-hyprland"
     echo "installed $PREFIX and $SESSION"
     if [[ -x $PREFIX/bin/hyprseatd ]]; then
         # the same as an install of Hyprseat itself

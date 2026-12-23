@@ -41,7 +41,7 @@ lì accanto viene letto lo stesso.
 ## Dopo un aggiornamento del sistema
 
 L'Hyprland di Hyprseat è compilato con le librerie del sistema. Quando un aggiornamento porta una
-nuova versione maggiore di una di queste (per esempio `libdisplay-info`), i pacchetti dalla 0.3.2
+nuova versione maggiore di una di queste (per esempio `libdisplay-info`), i pacchetti dalla 0.3.3
 dipendono dalla versione esatta con cui sono stati compilati, e pacman lo dice invece di
 aggiornare: ricompila `hyprseat-compositor-git` insieme all'aggiornamento. Se l'aggiornamento è
 passato lo stesso, `hyprseat doctor` dice quale libreria manca, e finché Hyprseat non è

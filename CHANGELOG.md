@@ -1,6 +1,14 @@
 # Changes
 
+## 0.3.3-alpha — 2026-12-23
+
+- The two packages of 0.3.2-alpha could not be installed together: the desktop session's new
+  starter had the name of the seats' session helper (`hyprseat-session`). It is now
+  `hyprseat-start-hyprland`, and a test fails when the two packages install the same program.
+
 ## 0.3.2-alpha — 2026-12-23
+
+Its packages conflict with each other: use 0.3.3-alpha.
 
 **Ready for a desktop PC**
 - Your desktop keeps its last keyboard and mouse, as it keeps its last screen: no seat can take

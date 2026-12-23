@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Hyprland (Hyprseat)
 Comment=Your Hyprland, on the compositor with Hyprseat's patches: it can lend its screens to seats
-Exec=uwsm start -e -D Hyprland -- /opt/hyprseat/bin/hyprseat-session
-TryExec=/opt/hyprseat/bin/hyprseat-session
+Exec=uwsm start -e -D Hyprland -- /opt/hyprseat/bin/hyprseat-start-hyprland
+TryExec=/opt/hyprseat/bin/hyprseat-start-hyprland
 DesktopNames=Hyprland
 Type=Application

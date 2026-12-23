@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Hyprland (Hyprseat)
 Comment=Hyprland with the Hyprseat patches, development build in /opt/hyprseat
-Exec=uwsm start -e -D Hyprland -- /opt/hyprseat/bin/hyprseat-session
-TryExec=/opt/hyprseat/bin/hyprseat-session
+Exec=uwsm start -e -D Hyprland -- /opt/hyprseat/bin/hyprseat-start-hyprland
+TryExec=/opt/hyprseat/bin/hyprseat-start-hyprland
 DesktopNames=Hyprland
 Type=Application
