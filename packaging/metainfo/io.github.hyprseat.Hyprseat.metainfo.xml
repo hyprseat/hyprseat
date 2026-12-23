@@ -69,6 +69,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.0~beta.1" date="2026-12-23" type="development">
+      <description>
+        <p>The first beta: the room view, seats private to each other, a restart of the service that
+        keeps the seats, Bluetooth keyboards and mice, and seat users kept from changing the
+        computer for everyone.</p>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-23" type="development">
       <description>
         <p>The two packages install together again: 0.3.2's desktop session starter had the name of

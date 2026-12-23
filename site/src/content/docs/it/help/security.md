@@ -63,5 +63,5 @@ Segnalala in privato, su GitHub:
 Non aprire una segnalazione pubblica. Di' cosa serve a chi attacca (l'account di un utente delle
 postazioni, un utente locale, l'accesso fisico a una porta USB) e cosa ottiene.
 
-Avrai una risposta entro una settimana. Hyprseat è in alpha e non ha ancora versioni supportate: le
+Avrai una risposta entro una settimana. Hyprseat è in beta e non ha ancora versioni supportate: le
 correzioni vanno nella prossima.

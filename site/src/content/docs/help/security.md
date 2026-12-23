@@ -61,5 +61,5 @@ Report it privately, through GitHub:
 Do not open a public issue. Say what an attacker needs (a seat user's account, a local user,
 physical access to a USB port) and what they get.
 
-You will get an answer within a week. Hyprseat is alpha and has no supported releases yet: fixes
+You will get an answer within a week. Hyprseat is in beta and has no supported releases yet: fixes
 go into the next one.

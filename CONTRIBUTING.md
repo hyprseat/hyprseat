@@ -1,6 +1,6 @@
 # Contributing to Hyprseat
 
-Thanks for looking. Hyprseat is alpha: issues that say what you tried, on which hardware, and what
+Thanks for looking. Hyprseat is in beta: issues that say what you tried, on which hardware, and what
 happened are the most useful contribution right now.
 
 ## Reporting a problem

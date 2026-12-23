@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-alpha-f0b35c?style=flat-square" alt="Status: alpha">
+  <img src="https://img.shields.io/badge/status-beta-f0b35c?style=flat-square" alt="Status: beta">
   <img src="https://img.shields.io/badge/Hyprland-0.57-8ab4ff?style=flat-square" alt="Hyprland 0.57">
   <img src="https://img.shields.io/badge/written%20in-Rust-c6c9ce?style=flat-square" alt="Written in Rust">
   <img src="https://img.shields.io/badge/license-BSD--3--Clause-7fd1a6?style=flat-square" alt="License: BSD-3-Clause">
@@ -37,9 +37,9 @@ No virtual machines, no streaming, no logout: you keep working while seats come 
 you have screens for.
 
 > [!WARNING]
-> **Alpha.** Tested on one machine (Arch Linux, NVIDIA dGPU, Hyprland 0.57 with the patches in
-> `patches/`). Expect rough edges and keep a way back: the built-in keyboard and touchpad are never
-> taken.
+> **Beta.** Everything 1.0 will have is in. Tested on one machine (Arch Linux, NVIDIA dGPU,
+> Hyprland 0.57 with the patches in `patches/`). Expect rough edges and keep a way back: the
+> built-in keyboard and touchpad are never taken.
 
 ## Features
 

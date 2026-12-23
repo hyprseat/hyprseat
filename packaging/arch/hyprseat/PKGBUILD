@@ -6,7 +6,7 @@
 
 pkgbase=hyprseat
 pkgname=(hyprseat hyprseat-compositor)
-_tag=0.3.3-alpha
+_tag=1.0.0-beta.1
 pkgver=${_tag//-/}
 pkgrel=1
 _hyprland=0.57.2

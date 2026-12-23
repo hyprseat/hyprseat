@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.0.0-beta.1 — 2026-12-23
 
 **A restart keeps the seats**
 - Restarting the service (`sudo systemctl restart hyprseatd`, as an upgrade asks) no longer ends
