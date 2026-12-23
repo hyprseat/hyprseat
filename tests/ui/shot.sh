@@ -38,11 +38,15 @@ if [[ -n ${SHOT_WINDOW:-} && -z ${SHOT_PARENT:-} ]]; then
     export SHOT_KB_LAYOUT=$(hyprctl -j getoption input:kb_layout 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["str"])' 2>/dev/null || echo us)
     export SHOT_KB_VARIANT=$(hyprctl -j getoption input:kb_variant 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["str"])' 2>/dev/null || true)
 fi
-[[ ${SHOT_IN_BUS:-} == 1 ]] || exec env SHOT_IN_BUS=1 dbus-run-session -- "$0" "$@"
-
-# short: Hyprland's sockets live under it, and a socket path has 108 bytes at most
-run=$(mktemp -d "/run/user/$(id -u)/hss.XXXX")
-chmod 700 "$run"
+# a runtime directory and a D-Bus of its own, the directory first: whatever starts from that bus
+# lives in it too, and never on this desktop's sockets
+if [[ -z ${SHOT_RUN:-} ]]; then
+    # short: Hyprland's sockets live under it, and a socket path has 108 bytes at most
+    SHOT_RUN=$(mktemp -d "/run/user/$(id -u)/hss.XXXX")
+    exec env SHOT_RUN="$SHOT_RUN" XDG_RUNTIME_DIR="$SHOT_RUN" GSETTINGS_BACKEND=memory \
+        dbus-run-session --config-file="$here/bus.conf" -- "$0" "$@"
+fi
+run=$SHOT_RUN
 pids=()
 cleanup() {
     for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done

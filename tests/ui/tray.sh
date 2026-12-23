@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 app=$(realpath "${HYPRSEAT_APP:-$here/../../target/debug/hyprseat-app}")
 if [[ -z ${HYPRSEAT_TRAY_BUS:-} ]]; then
     exec env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE HYPRSEAT_TRAY_BUS=1 \
-        dbus-run-session -- "$0" "$@"
+        dbus-run-session --config-file="$here/bus.conf" -- "$0" "$@"
 fi
 run=$(mktemp -d)
 cleanup() { [[ -n ${KEEP:-} ]] && cp "$run/out" "$KEEP";  exec 3>&- || true; kill "${pid:-}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$run"; }
