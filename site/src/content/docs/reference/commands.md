@@ -21,7 +21,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | Command | Does |
 |---|---|
 | `status` | the seats: name, state, screens, user, devices |
-| `devices` | USB devices, hubs and ports: what each is (keyboard, pointer, touchpad, controller, audio, webcam, storage, hub) and who holds it. A seat's unplugged device is listed with the name it had. The last field is what the kernel tells of it: battery and charging, speed and power, what else it offers. Serial numbers are not shown. |
+| `devices` | USB devices, hubs and ports, and the Bluetooth keyboards and mice connected now (`bt:<address>`): what each is (keyboard, pointer, touchpad, controller, audio, webcam, storage, hub) and who holds it. A seat's unplugged device is listed with the name it had. The last field is what the kernel tells of it: battery and charging, speed and power, what else it offers. Serial numbers are not shown. |
 | `outputs` | the graphics cards' connectors: whether a monitor is plugged in, which, and the seat it belongs to |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | waits for a key, a button or a movement on a device a seat could take and nobody holds, and names it. What you press is not read. `--held` also listens to the devices of seats and shares, and says whose it is. |
 | `notices` | what you were told in the last ten minutes |
@@ -94,6 +94,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `settings [transition on\|off] [notices on\|off] [countdown on\|off] [terminal <program>\|auto]` | [what holds for the whole computer](/hyprseat/reference/settings/#for-the-whole-computer). Anyone reads; admins change. |
 | `recover` | gives back input no seat holds (left by a service that died) and enables ports a replug left disabled |
 | `doctor [--json]` | what a seat needs and what is missing; changes nothing. `--json` for programs, with the versions running. |
+| `report [<file>]` | writes what to attach to a bug report (`hyprseat-report.txt` by default): versions, `doctor`, graphics cards and connectors, the USB tree and Bluetooth devices without serial numbers, how many admins, seat users, seats and setups, the service's last log lines. Account names, home folders, the computer's name and hardware addresses are replaced. Read it before you attach it. |
 | `pieces [--conf]` | prints [what the interface adds to Hyprland](/hyprseat/reference/runtime-pieces/), in Lua or (`--conf`) hyprland.conf |
 
 ## Environment

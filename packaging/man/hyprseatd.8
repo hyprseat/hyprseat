@@ -25,6 +25,15 @@ it knows who they are from the socket
 .RB ( SO_PEERCRED )
 and applies the policy. When it starts it gives back whatever no seat holds, from the real state
 of the system; seats it ran come back with the setups that start by themselves.
+.PP
+A restart of the service
+.RB ( "systemctl restart hyprseatd" ),
+or a crash, leaves the seats running: what each seat holds waits in systemd's file descriptor
+store, and the next
+.B hyprseatd
+takes the seats over, their users' sessions untouched. A stop
+.RB ( "systemctl stop hyprseatd" ,
+an uninstall, a shutdown) ends every seat first.
 .SH OPTIONS
 The defaults are those of an install; the options are for tests and for a different layout.
 .TP
@@ -88,7 +97,14 @@ for ports the firmware does not report removable. Edited with
 The isolation of each seat's devices, while it runs.
 .TP
 .I /var/lib/hyprseat/setups.json, /var/lib/hyprseat/memory.json
-The saved setups, and what the service remembers between runs; root's.
+The saved setups, and what the service remembers between runs; root's. Each says which layout it
+is in: an older one is read and brought up to date, a newer one (after a downgrade) is left as it
+is and not written over.
+.TP
+.I /run/hyprseat/seats.json
+The seats that run, for the next
+.B hyprseatd
+to take over; root's.
 .TP
 .I /etc/pam.d/hyprseat, /etc/pam.d/hyprseat\-login
 PAM services of the seats' sessions and logins.

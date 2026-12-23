@@ -239,6 +239,29 @@ def is_admin():
     return ME in S["policy"]["admins"]
 
 
+# what the service tells someone who is not an admin: their own seats as they are; of the others
+# the name, number, colour and state; not the other seats' screens and devices, nor the setups
+def own_seats():
+    """The seats ME is signed in to; None: ME sees all."""
+    return None if is_admin() else [s["seat"] for s in S["seats"] if s["user"] == ME]
+
+
+def hidden(s):
+    return {"seat": s["seat"], "user": "", "outputs": [], "devices": [], "state": s["state"], "pid": None,
+            "number": s["number"], "colour": s["colour"], "hidden": True}
+
+
+def seen_devices(devices, mine):
+    ours = lambda s: s.removesuffix(":ro") in mine
+    seen = []
+    for d in devices:
+        if d["seat"] in mine:
+            seen.append(d)
+        elif d["seat"] is None or any(ours(s) for s in d["shared"]):
+            seen.append({**d, "shared": [s for s in d["shared"] if ours(s) or s.removesuffix(":ro") == "seat0"]})
+    return seen
+
+
 def notice(kind, user, **f):
     NOTICE_ID[0] += 1
     S["notices"].append({"id": NOTICE_ID[0], "kind": kind, "at": int(time.time()), "user": user, "name": "", "files": [], **f})
@@ -324,11 +347,17 @@ def answer(req):
     if op == "status":
         # HYPRSEAT_SHOT_ERROR=<seat>: that seat's compositor does not answer
         hung = os.environ.get("HYPRSEAT_SHOT_ERROR")
-        return {**ok, "seats": [{**x, "state": "error"} if x["seat"] == hung else x for x in S["seats"]]}
+        seats = [{**x, "state": "error"} if x["seat"] == hung else x for x in S["seats"]]
+        mine = own_seats()
+        if mine is not None:
+            seats = [x if x["seat"] in mine else hidden(x) for x in seats]
+        return {**ok, "seats": seats}
     if op == "outputs":
-        return {**ok, "outputs": S["outputs"]}
+        mine = own_seats()
+        return {**ok, "outputs": S["outputs"] if mine is None else [o for o in S["outputs"] if o["seat"] is None or o["seat"] in mine]}
     if op == "devices":
-        return {**ok, "devices": S["devices"]}
+        mine = own_seats()
+        return {**ok, "devices": S["devices"] if mine is None else seen_devices(S["devices"], mine)}
     if op == "media":
         media = [{**m, "doors": [{**d, **({"open": S["open"][(m["device"], d["user"])]} if (m["device"], d["user"]) in S["open"] else {})}
                                  for d in m["doors"]]} for m in S["media"]]
@@ -369,6 +398,8 @@ def answer(req):
         changed("policy")
         return {**ok, "login_screen": S["login_screen"]}
     if op == "setups":
+        if not is_admin():
+            return {**ok, "setups": []}
         return {**ok, "setups": S["setups"], "current": current()}
     if op == "settings":
         for k in ("transition", "notices", "countdown", "hue", "terminal"):

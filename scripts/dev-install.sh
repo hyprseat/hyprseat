@@ -48,12 +48,16 @@ uninstall)
         if [[ -e /etc/pam.d/$s ]] && cmp -s "$HERE/dist/pam.d/$s" "/etc/pam.d/$s"; then rm -f "/etc/pam.d/$s"; fi
     done
     rm -rf --one-file-system "$POLICY_DIR"
-    # written by the daemon from the policy
+    # written by the daemon from the policy (no package owns the bus policy: tell the bus)
     rm -f /etc/polkit-1/rules.d/50-hyprseat.rules
+    if [[ -e /etc/dbus-1/system.d/hyprseat.conf ]]; then
+        rm -f /etc/dbus-1/system.d/hyprseat.conf
+        busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+    fi
     # the broker's account stays (its uid may own files); without the file, nothing recreates it
     rm -f "$SYSUSERS"
     rmdir --ignore-fail-on-non-empty /usr/local/share/wayland-sessions 2>/dev/null || true
-    echo "removed $PREFIX, $SESSION, /etc/pam.d/{${PAM_SERVICES[*]}}, $POLICY_DIR and the polkit rule"
+    echo "removed $PREFIX, $SESSION, /etc/pam.d/{${PAM_SERVICES[*]}}, $POLICY_DIR, the polkit rule and the bus policy"
     ;;
 *)
     echo "usage: $0 install <stage> | uninstall" >&2

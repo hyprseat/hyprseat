@@ -1,7 +1,8 @@
-//! Hyprseat's two packages, and its two install scripts, put their programs in the same
-//! /opt/hyprseat/bin: a name in both makes the packages conflict, or one install overwrite the
-//! other's program. (In 0.3.2-alpha the desktop session's starter had the name of the seats'
-//! session helper.)
+//! Hyprseat's packages. The two of them, and the two install scripts, put their programs in the
+//! same /opt/hyprseat/bin: a name in both makes the packages conflict, or one install overwrite
+//! the other's program. (In 0.3.2-alpha the desktop session's starter had the name of the seats'
+//! session helper.) Pacman's hook warns when an upgrade leaves the compositor unable to start, and
+//! the -git package's version sorts as the release it comes after.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -71,4 +72,95 @@ fn the_packages_never_install_the_same_program() {
     );
     let both: Vec<_> = dev.intersection(&install).collect();
     assert!(both.is_empty(), "installed by both scripts: {both:?}");
+}
+
+#[test]
+fn pacman_checks_the_compositor_after_a_library_changes() {
+    // the hook, and the check it runs, in both hyprseat packages
+    let files = read("scripts/package-files.sh");
+    let hook = read("packaging/arch/hyprseat-compositor.hook");
+    assert!(files.contains("\"$dest/usr/share/libalpm/hooks/hyprseat-compositor.hook\""));
+    let exec = hook
+        .lines()
+        .find_map(|l| l.strip_prefix("Exec = "))
+        .expect("the hook's Exec");
+    assert!(files.contains(&format!("\"$dest{exec}\"")), "{exec}");
+    assert!(hook.contains("Target = usr/lib/*.so*") && hook.contains("When = PostTransaction"));
+    for pkgbuild in [
+        "packaging/arch/hyprseat/PKGBUILD",
+        "packaging/arch/hyprseat-git/PKGBUILD",
+    ] {
+        assert!(
+            read(pkgbuild).contains("scripts/package-files.sh \"$pkgdir\""),
+            "{pkgbuild}"
+        );
+    }
+}
+
+#[test]
+fn the_compositor_check_names_the_missing_library() {
+    let check =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/arch/hyprseat-compositor-check");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compositor-check");
+    fs::create_dir_all(&dir).unwrap();
+    let compositor = |name: &str, body: &str| {
+        let p = dir.join(name);
+        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        p
+    };
+    let run = |hyprland: &Path| {
+        let o = std::process::Command::new("sh")
+            .arg(&check)
+            .arg(hyprland)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "a warning, never a failure");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let gone = compositor(
+        "gone",
+        "echo 'Hyprland: error while loading shared libraries: libdisplay-info.so.3: cannot open shared object file' >&2; exit 127",
+    );
+    assert!(
+        run(&gone).contains("libdisplay-info.so.3"),
+        "{}",
+        run(&gone)
+    );
+    assert_eq!(run(&compositor("starts", "echo 'Hyprland 0.57.2'")), "");
+    assert_eq!(run(&dir.join("not-installed")), "");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_git_package_names_a_pre_release_as_pacman_sorts_it() {
+    // its pkgver() turns `git describe` into a version; scripts/release.sh reads the same sed
+    let pkgbuild = read("packaging/arch/hyprseat-git/PKGBUILD");
+    let expr = pkgbuild
+        .lines()
+        .find_map(|l| l.split_once("git describe --long --tags --abbrev=7 | sed '"))
+        .map(|(_, rest)| rest.trim_end().trim_end_matches('\''))
+        .expect("pkgver()'s sed");
+    for (describe, pkgver) in [
+        ("v0.3.3-alpha-2-g1234567", "0.3.3alpha.r2.g1234567"),
+        ("v1.0.0-beta.1-0-gabc1234", "1.0.0beta.1.r0.gabc1234"),
+        ("v1.0.0-rc.2-5-gabc1234", "1.0.0rc.2.r5.gabc1234"),
+        ("v1.0.0-3-gabc1234", "1.0.0.r3.gabc1234"),
+    ] {
+        let o = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s\\n' \"$1\" | sed \"$2\"",
+                "sh",
+                describe,
+                expr,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout).trim(),
+            pkgver,
+            "{describe}"
+        );
+    }
 }

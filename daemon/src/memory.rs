@@ -11,6 +11,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const PATH: &str = "/var/lib/hyprseat/memory.json";
+/// The layout it is written in (`files`): 0, before files had one, is the same as 1.
+pub const VERSION: u32 = 1;
 /// Seat numbers and colours: 1 is the computer's own desktop, the seats take 2 to 16.
 pub const COLOURS: u32 = 16;
 /// Devices remembered at most (the oldest seen are forgotten first).
@@ -153,7 +155,7 @@ impl Memory {
 }
 
 /// What `path` holds; nothing remembered if it does not exist. Refused if anyone but root may
-/// write it.
+/// write it, and if a newer Hyprseat wrote it (`ErrorKind::Unsupported`: not to be written over).
 pub fn load(path: &Path) -> io::Result<Memory> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -167,8 +169,17 @@ pub fn load(path: &Path) -> io::Result<Memory> {
             path.display()
         )));
     }
-    let m: Memory = serde_json::from_slice(&fs::read(path)?)
-        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+    parse(path, &fs::read(path)?)
+}
+
+/// What `text` (read from `path`) holds, in the layout of now.
+fn parse(path: &Path, text: &[u8]) -> io::Result<Memory> {
+    let bad = |e: serde_json::Error| io::Error::other(format!("{}: {e}", path.display()));
+    let mut doc: serde_json::Value = serde_json::from_slice(text).map_err(bad)?;
+    let version = crate::files::take_version(&mut doc);
+    crate::files::check(path, version, VERSION)?;
+    // layout 0 is layout 1 without its version: nothing to migrate yet
+    let m: Memory = serde_json::from_value(doc).map_err(bad)?;
     Ok(checked(m))
 }
 
@@ -200,7 +211,8 @@ pub fn save(path: &Path, m: &Memory) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
-    let mut text = serde_json::to_vec_pretty(m).map_err(io::Error::other)?;
+    let doc = crate::files::with_version(serde_json::to_value(m)?, VERSION);
+    let mut text = serde_json::to_vec_pretty(&doc).map_err(io::Error::other)?;
     text.push(b'\n');
     f.write_all(&text)?;
     f.sync_all()?;
@@ -267,8 +279,9 @@ mod tests {
         m.settings.transition = false;
         save(&path, &m).unwrap();
         // load checks that root owns it, and the tests may not run as root: read it by hand
-        let back: Memory = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(checked(back), m);
+        let text = fs::read(&path).unwrap();
+        assert!(String::from_utf8_lossy(&text).contains("\"version\": 1"));
+        assert_eq!(parse(&path, &text).unwrap(), m);
         let hand: Memory = serde_json::from_str(
             r#"{"seats":{"a":{"number":2,"colour":2},"b":{"number":2,"colour":3},"c":{"number":40,"colour":1}}}"#,
         )
@@ -278,5 +291,21 @@ mod tests {
         assert_eq!(hand.seats.len(), 1);
         assert!(hand.seats.contains_key("a"));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn older_layouts_are_read_and_newer_ones_refused() {
+        let p = Path::new("memory.json");
+        // before files had a version
+        let old = parse(p, br#"{"seats":{"tv":{"number":2,"colour":5}}}"#).unwrap();
+        assert_eq!(old.seats["tv"].colour, 5);
+        let now = parse(
+            p,
+            br#"{"version":1,"seats":{"tv":{"number":2,"colour":5}}}"#,
+        )
+        .unwrap();
+        assert_eq!(now, old);
+        let e = parse(p, br#"{"version":2,"seats":{},"what":"comes later"}"#).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}");
     }
 }

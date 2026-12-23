@@ -40,8 +40,10 @@ fn run(mut args: &[String]) -> Result<(), String> {
             for d in input::list(&host).map_err(|e| e.to_string())? {
                 let hub = if d.hub { "hub" } else { "-" };
                 println!(
-                    "{}:{}:{}\t{:?}\t{hub}\t{}",
-                    d.id.port, d.id.vendor, d.id.product, d.removable, d.name
+                    "{}\t{:?}\t{hub}\t{}",
+                    Claim::device(&d.id),
+                    d.removable,
+                    d.name
                 );
             }
             Ok(())

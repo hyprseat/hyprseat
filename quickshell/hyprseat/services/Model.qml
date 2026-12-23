@@ -11,11 +11,21 @@ Singleton {
 
     // ---- seats ----
     // Each running seat, with: view (on, locked, login, off, starting, waiting, error, stopping), its
-    // session (logind: since, locked), and when it was locked as far as we saw.
+    // session (logind: since, locked), and when it was locked as far as we saw. Someone else's seat,
+    // to one who is not an admin (`hidden`: the service tells only its name, number, colour and
+    // state), is free or taken, and nothing of its session is shown, though logind tells it.
     readonly property var seats: Service.seats.map(s => root.enrich(s)).sort((a, b) => a.number - b.number)
     property var _lockedSince: ({})
 
     function enrich(s): var {
+        if (s.hidden)
+            return Object.assign({}, s, {
+                user: "",
+                view: s.state === "greeter" ? "free" : "taken",
+                session: null,
+                since: 0,
+                lockedSince: 0
+            });
         const id = "seat-hyprseat-" + s.seat;
         const sess = Service.sessions.find(x => x.seat === id && x["class"] === "user") || null;
         const user = s.user && s.user !== "-" ? s.user : "";
@@ -94,6 +104,10 @@ Singleton {
             return { label: T.tr("Not responding"), icon: "error", kind: "err" };
         case "stopping":
             return { label: s && s.stopping ? T.f("Stops at {time}", { time: root.clock(s.stopping) }) : T.tr("Stopping"), icon: "timer", kind: "warn" };
+        case "free":
+            return { label: T.p("feminine", "Free"), icon: "login", kind: "p" };
+        case "taken":
+            return { label: T.p("feminine", "In use"), icon: "person", kind: "" };
         }
         return { label: T.tr("Stopped"), icon: "stop_circle", kind: "" };
     }
@@ -470,6 +484,8 @@ Singleton {
             return "";
         if (d.removable === "fixed")
             return ["keyboard", "webcam"].includes(kind(d)) ? T.p("feminine", "internal") : T.tr("internal");
+        if (d.id.startsWith("bt:"))
+            return "Bluetooth";
         return "USB " + (d.ports || [d.id.split(":")[0]]).join(" · ");
     }
 

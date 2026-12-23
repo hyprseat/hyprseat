@@ -34,8 +34,11 @@ Singleton {
     readonly property bool pieceAutostart: a.piece_autostart !== false
     readonly property string keyPanel: a.key_panel || "SUPER ALT, P"
     readonly property string keyWindow: a.key_window || "SUPER ALT, H"
-    // the seats page: "auto" (cards up to six, a list after), "cards" or "list"
-    readonly property string seatsView: a.seats_view || "auto"
+    // the seats page: "auto" (the room up to eight seats, the list past), "room" or "list"
+    readonly property string seatsView: a.seats_view === "cards" ? "room" : a.seats_view || "auto"
+    // where the desktop last had each screen ({output: [x, y, width, height]}, its logical pixels),
+    // so that the room draws a lent screen where it was
+    readonly property var room: a.room || ({})
     // the first start's steps were done or skipped
     readonly property bool onboarded: !!a.onboarded
 
@@ -79,6 +82,7 @@ Singleton {
             property string key_panel: "SUPER ALT, P"
             property string key_window: "SUPER ALT, H"
             property string seats_view: "auto"
+            property var room: ({})
             property bool onboarded: false
         }
     }

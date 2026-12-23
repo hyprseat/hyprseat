@@ -39,7 +39,7 @@ Page {
     function whoLine(o: var): string {
         const s = holder(o);
         const off = (Service.dpms[o.name] || "On") === "Off";
-        const who = s ? s.seat + " · " + (s.user || T.tr("login")) : o.enabled ? T.tr("Main") : T.tr("free");
+        const who = s ? (s.hidden ? s.seat : s.seat + " · " + (s.user || T.tr("login"))) : o.enabled ? T.tr("Main") : T.tr("free");
         return off ? T.f("{who} · off", { who: who }) : who;
     }
 
@@ -299,7 +299,7 @@ Page {
                                 wrapMode: Text.Wrap
                                 text: {
                                     if (detail.s)
-                                        return detail.off ? T.tr("Off: the seat stays on and finds it on again") : T.f("{who} is using it", { who: detail.s.user || T.tr("The login screen") });
+                                        return detail.off ? T.tr("Off: the seat stays on and finds it on again") : T.f("{who} is using it", { who: detail.s.hidden ? detail.s.seat : detail.s.user || T.tr("The login screen") });
                                     if (detail.o && detail.o.enabled && Model.lastScreen(detail.o))
                                         return T.tr("Your only screen: the Main seat keeps at least one");
                                     return detail.o && detail.o.enabled ? T.tr("Lend it and a seat can use it") : T.tr("Lent by your desktop: a seat can take it");

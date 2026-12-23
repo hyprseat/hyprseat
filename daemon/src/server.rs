@@ -3,6 +3,7 @@
 use crate::api::{self, Device, ErrorKind, Op, Request, Response, SeatStatus};
 use crate::broker;
 use crate::events::Events;
+use crate::handover::{self, Handover, SeatRecord};
 use crate::identify;
 use crate::input::{self, Claim};
 use crate::outputs;
@@ -62,6 +63,10 @@ struct Port {
 impl seat::Daemon for Port {
     fn new_agent(&self) -> io::Result<OwnedFd> {
         self.d.lease(self.owner, &self.outputs, &self.name)
+    }
+
+    fn keep(&self, seat: &Seat) {
+        self.d.keep(&self.name, seat);
     }
 
     fn claim(&self, user: &str) -> Result<User, String> {
@@ -148,6 +153,31 @@ pub struct Daemon {
     ejecting: Mutex<BTreeSet<(String, u32)>>,
     /// Running seats whose compositor has not answered its IPC for a while (`status`: "error").
     unresponsive: Mutex<BTreeSet<String>>,
+    /// Under systemd with a file descriptor store: each seat's descriptors are kept in it, and its
+    /// record in the run directory's state file, as they change (`keep`), for a daemon after this
+    /// one (docs/design/restart.md).
+    keeping: bool,
+    /// By seat id: its record and its descriptors in the store, by name with their identity.
+    kept: Mutex<BTreeMap<String, Kept>>,
+    /// The daemon ends and its seats stay, for the next one (`stop_all`).
+    handing_over: AtomicBool,
+}
+
+/// What the store holds of a seat (`Daemon::keep`).
+struct Kept {
+    record: SeatRecord,
+    fds: Vec<(String, (u64, u64))>,
+}
+
+/// A descriptor's file: the same one stored under a name, or another.
+fn identity(fd: std::os::fd::RawFd) -> (u64, u64) {
+    // SAFETY: stat is plain data, fstat fills it.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: fd is open (the seat holds it).
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return (0, 0);
+    }
+    (st.st_dev, st.st_ino)
 }
 
 /// Where shared devices are isolated: no seat's. What systemd would grant a seat's user stays
@@ -202,6 +232,55 @@ fn main_keeps(kind: &str) -> String {
     .to_string()
 }
 
+/// What `status` says, to someone who is neither root nor an admin, of the seats that are not
+/// theirs (`mine`: the names of theirs): their name, number, colour and state, nothing of who is
+/// in them or what they hold.
+fn hide_others(seats: &mut [SeatStatus], mine: &[String]) {
+    for s in seats.iter_mut().filter(|s| !mine.contains(&s.seat)) {
+        *s = SeatStatus {
+            seat: std::mem::take(&mut s.seat),
+            user: String::new(),
+            outputs: Vec::new(),
+            devices: Vec::new(),
+            state: std::mem::take(&mut s.state),
+            pid: None,
+            number: s.number,
+            colour: s.colour,
+            stopping: None,
+            hidden: true,
+        };
+    }
+}
+
+/// What `devices` lists for someone who is neither root nor an admin (`mine`: their seats): their
+/// seats' devices as they are (who else sees one of those is theirs to know), those shared with
+/// them and those no seat holds, with what is shared said only of their seats and the main one;
+/// not the other seats' devices.
+fn devices_seen_by(list: Vec<Device>, mine: &[String]) -> Vec<Device> {
+    let ours = |s: &str| mine.iter().any(|m| m == s.trim_end_matches(":ro"));
+    list.into_iter()
+        .filter_map(|mut d| {
+            if d.seat.as_deref().is_some_and(ours) {
+                return Some(d);
+            }
+            if d.seat.is_some() && !d.shared.iter().any(|s| ours(s)) {
+                return None;
+            }
+            d.shared
+                .retain(|s| ours(s) || s.trim_end_matches(":ro") == "seat0");
+            Some(d)
+        })
+        .collect()
+}
+
+/// What `outputs` lists for someone who is neither root nor an admin (`mine`: their seats): the
+/// screens of their seats and those no seat holds.
+fn outputs_seen_by(list: Vec<api::Output>, mine: &[String]) -> Vec<api::Output> {
+    list.into_iter()
+        .filter(|o| o.seat.as_ref().is_none_or(|s| mine.contains(s)))
+        .collect()
+}
+
 /// Whether `c` holds the device `d`: it is on the claimed port and of the claimed kind, or below.
 fn holds(c: &Claim, d: &input::UsbDevice) -> bool {
     c.covers(&d.id.port) && (d.id.port != c.port || c.matches(d))
@@ -221,6 +300,18 @@ impl Daemon {
     pub fn new(mut cfg: Config, policy: Policy, policy_path: Option<PathBuf>) -> Arc<Self> {
         // root's by hand: a change needs a restart
         cfg.host.allow_ports = policy.allow_ports.clone();
+        let mut memory = crate::memory::Memory::default();
+        if let Some(path) = &cfg.memory {
+            match crate::memory::load(path) {
+                Ok(m) => memory = m,
+                // a newer Hyprseat's: kept as it is for when it comes back, nothing written over it
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    log(format!("memory: {e}; nothing is remembered until then"));
+                    cfg.memory = None;
+                }
+                Err(e) => log(format!("memory: {e}; starting from nothing")),
+            }
+        }
         let d = Arc::new(Daemon {
             cfg,
             policy: RwLock::new(policy),
@@ -241,18 +332,15 @@ impl Daemon {
             outputs_seen: Mutex::new(BTreeSet::new()),
             panels: Mutex::new(BTreeMap::new()),
             following: Mutex::new(BTreeMap::new()),
-            memory: Mutex::new(crate::memory::Memory::default()),
+            memory: Mutex::new(memory),
             notices: crate::notices::Notices::default(),
             stopping: Mutex::new(BTreeMap::new()),
             ejecting: Mutex::new(BTreeSet::new()),
             unresponsive: Mutex::new(BTreeSet::new()),
+            keeping: handover::available(),
+            kept: Mutex::new(BTreeMap::new()),
+            handing_over: AtomicBool::new(false),
         });
-        if let Some(path) = &d.cfg.memory {
-            match crate::memory::load(path) {
-                Ok(m) => *d.memory.lock().unwrap() = m,
-                Err(e) => log(format!("memory: {e}; starting from nothing")),
-            }
-        }
         if let Some(path) = &d.cfg.setups {
             let loaded = setups::load(path).map_err(|e| e.to_string());
             if let Err(e) = &loaded {
@@ -671,10 +759,17 @@ impl Daemon {
         self.stop_all();
     }
 
-    /// Stops every seat, including those still starting when it is called.
+    /// Stops every seat, including those still starting when it is called. When systemd restarts
+    /// us with room in its file descriptor store, the seats are handed over instead: they keep
+    /// running, and the next daemon takes them over (`take_over`, docs/design/restart.md).
     fn stop_all(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         self.events.stop();
+        // a restart, not a stop: the seats stay
+        if self.keeping && !self.seats.lock().unwrap().is_empty() && handover::restarting() {
+            log("restarting: the seats stay, the next daemon takes them over");
+            self.handing_over.store(true, Ordering::SeqCst);
+        }
         let mut seats = self.seats.lock().unwrap();
         while !seats.is_empty() {
             for e in seats.values() {
@@ -721,56 +816,49 @@ impl Daemon {
             let mut lends = false;
             let mut watch = false;
             let mut mutating = false;
-            let resp = if d.truncated {
-                Response::err(ErrorKind::Protocol, "message too large")
-            } else {
-                match serde_json::from_slice::<Request>(&d.data) {
-                    Err(e) => Response::err(ErrorKind::Protocol, format!("bad request: {e}")),
-                    Ok(r) if r.v != api::VERSION => {
-                        Response::err(ErrorKind::Protocol, format!("unsupported version {}", r.v))
+            let resp = match api::request(&d.data, d.truncated) {
+                Err(e) => Response::err(e.kind, e.message),
+                Ok(Request {
+                    op: Op::Provide, ..
+                }) if d.fds.is_empty() => match self.may_provide(peer) {
+                    Ok(lender) => {
+                        provide = true;
+                        lends = lender;
+                        Response::ok()
                     }
-                    Ok(Request {
-                        op: Op::Provide, ..
-                    }) if d.fds.is_empty() => match self.may_provide(peer) {
-                        Ok(lender) => {
-                            provide = true;
-                            lends = lender;
+                    Err(m) => Response::err(ErrorKind::Refused, m),
+                },
+                Ok(Request { op: Op::Watch, .. }) if d.fds.is_empty() => {
+                    match self.events.room(peer.uid) {
+                        Ok(()) => {
+                            // where changes are counted from: before the caller asks anything
+                            self.describe_now();
+                            watch = true;
                             Response::ok()
                         }
                         Err(m) => Response::err(ErrorKind::Refused, m),
-                    },
-                    Ok(Request { op: Op::Watch, .. }) if d.fds.is_empty() => {
-                        match self.events.room(peer.uid) {
-                            Ok(()) => {
-                                // where changes are counted from: before the caller asks anything
-                                self.describe_now();
-                                watch = true;
-                                Response::ok()
+                    }
+                }
+                Ok(r) => {
+                    mutating = !matches!(
+                        r.op,
+                        Op::Hello
+                            | Op::Devices
+                            | Op::Status
+                            | Op::Outputs
+                            | Op::Media
+                            | Op::Policy
+                            | Op::Setups
+                            | Op::Show { .. }
+                            | Op::Audio { output: None, .. }
+                            | Op::Layout { output: None, .. }
+                            | Op::Keyboard {
+                                layout: None,
+                                forget: false,
+                                ..
                             }
-                            Err(m) => Response::err(ErrorKind::Refused, m),
-                        }
-                    }
-                    Ok(r) => {
-                        mutating = !matches!(
-                            r.op,
-                            Op::Hello
-                                | Op::Devices
-                                | Op::Status
-                                | Op::Outputs
-                                | Op::Media
-                                | Op::Policy
-                                | Op::Setups
-                                | Op::Show { .. }
-                                | Op::Audio { output: None, .. }
-                                | Op::Layout { output: None, .. }
-                                | Op::Keyboard {
-                                    layout: None,
-                                    forget: false,
-                                    ..
-                                }
-                        );
-                        self.handle(peer, r.op, d.fds)
-                    }
+                    );
+                    self.handle(peer, r.op, d.fds)
                 }
             };
             let bytes = serde_json::to_vec(&resp).unwrap_or_default();
@@ -826,6 +914,30 @@ impl Daemon {
         } else {
             Err(format!("{user} is not an admin (policy: admin)"))
         }
+    }
+
+    /// Whether `peer` sees everything of every seat: root, or an admin. Anyone else sees their own
+    /// seats, and of the others only their name, number, colour and whether someone is in.
+    fn sees_all(&self, peer: unix::Peer) -> bool {
+        peer.uid == 0 || self.is_admin(peer).is_ok()
+    }
+
+    /// What `peer` may see of the seats: everything (`None`), or theirs only, by name (those they
+    /// are signed in to; none if they are in none).
+    fn own_seats(&self, peer: unix::Peer) -> Option<Vec<String>> {
+        if self.sees_all(peer) {
+            return None;
+        }
+        let me = User::name_of(peer.uid);
+        Some(
+            self.seats
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|e| me.is_some() && e.user() == me)
+                .map(|e| e.spec.name.trim_start_matches("seat-hyprseat-").to_string())
+                .collect(),
+        )
     }
 
     /// Whether `peer` may lend its session's screens: an admin (their desktop), or the computer's
@@ -938,6 +1050,11 @@ impl Daemon {
             },
             Op::LoginScreen { on } => self.login_screen(peer, on),
             Op::Recover => self.recover_op(peer),
+            // setups say who sits where
+            Op::Setups if !self.sees_all(peer) => Response {
+                setups: Some(Vec::new()),
+                ..Response::ok()
+            },
             Op::Setups => self.setups_now(),
             Op::SetupSave {
                 name,
@@ -1002,10 +1119,25 @@ impl Daemon {
                 ..Response::ok()
             },
             Op::PolicyEdit { add, role, name } => self.edit_policy(peer, add, &role, &name),
-            Op::Devices => self.devices(),
-            Op::Status => self.status(),
+            Op::Devices => {
+                let mut r = self.devices();
+                if let Some(mine) = self.own_seats(peer) {
+                    r.devices = r.devices.map(|list| devices_seen_by(list, &mine));
+                }
+                r
+            }
+            Op::Status => {
+                let mut r = self.status();
+                if let (Some(mine), Some(seats)) = (self.own_seats(peer), r.seats.as_mut()) {
+                    hide_others(seats, &mine);
+                }
+                r
+            }
             Op::Outputs => Response {
-                outputs: Some(self.outputs()),
+                outputs: Some(match self.own_seats(peer) {
+                    Some(mine) => outputs_seen_by(self.outputs(), &mine),
+                    None => self.outputs(),
+                }),
                 ..Response::ok()
             },
             Op::Provide => Response::err(ErrorKind::Protocol, "provide takes no descriptors"),
@@ -1535,18 +1667,22 @@ impl Daemon {
                 return self.show_free(peer, output, seconds);
             };
             let live = match &e.state {
-                State::Running { live, .. } => live.clone(),
-                State::Starting => return Err(refused(format!("{output}'s seat is starting"))),
+                State::Running { live, .. } => Some(live.clone()),
+                State::Starting => None,
             };
             let seat = e.spec.name.trim_start_matches("seat-hyprseat-").to_string();
             (seat, e.user(), live)
         };
-        if peer.uid != 0 && self.is_admin(peer).is_err() {
+        if !self.sees_all(peer) {
             let me = User::name_of(peer.uid);
             if me.is_none() || me != user {
-                return Err(refused(format!("{seat} is not your seat")));
+                // whose seat it is, someone else's to know
+                return Err(refused(format!("{output} is not your seat's")));
             }
         }
+        let Some(live) = live else {
+            return Err(refused(format!("{output}'s seat is starting")));
+        };
         if !live.leased.load(Ordering::SeqCst) {
             return Err(refused(format!("{seat} is not on its screens now")));
         }
@@ -2864,7 +3000,7 @@ impl Daemon {
         let Some(st) = &self.cfg.storage else {
             return Vec::new();
         };
-        let all = peer.uid == 0 || self.is_admin(peer).is_ok();
+        let all = self.sees_all(peer);
         let claims: Vec<Claim> = self.wanted_storage().into_iter().map(|(c, _)| c).collect();
         st.media()
             .into_iter()
@@ -2923,7 +3059,7 @@ impl Daemon {
 
     /// The locked volumes on the drives the caller may use (all, for admins).
     fn locked_media(&self, peer: unix::Peer) -> Vec<api::Media> {
-        let all = peer.uid == 0 || self.is_admin(peer).is_ok();
+        let all = self.sees_all(peer);
         self.wanted_storage()
             .into_iter()
             .filter(|(_, doors)| all || doors.iter().any(|d| d.user.uid == peer.uid))
@@ -3219,11 +3355,12 @@ impl Daemon {
                 })
                 .map(|(c, seat)| {
                     let id = device_string(c);
-                    // a port: what was on it last
+                    // a port: what was on it last (a Bluetooth address is a device)
+                    let port = c.kind.is_none() && c.bluetooth().is_none();
                     let prefix = format!("{}:", c.port);
-                    let known = match c.kind {
-                        Some(_) => m.devices.get(&id),
-                        None => m
+                    let known = match port {
+                        false => m.devices.get(&id),
+                        true => m
                             .devices
                             .iter()
                             .filter(|(k, _)| k.starts_with(&prefix))
@@ -3242,10 +3379,10 @@ impl Daemon {
                             .find(|sh| sh.claim == *c)
                             .map(Share::describe)
                             .unwrap_or_default(),
-                        kinds: match (known, &c.kind) {
-                            (Some(k), Some(_)) => k.kinds.clone(),
-                            (None, Some(_)) => vec!["other".into()],
-                            (k, None) => std::iter::once("port".to_string())
+                        kinds: match (known, port) {
+                            (Some(k), false) => k.kinds.clone(),
+                            (None, false) => vec!["other".into()],
+                            (k, true) => std::iter::once("port".to_string())
                                 .chain(k.iter().flat_map(|k| k.kinds.clone()))
                                 .collect(),
                         },
@@ -3311,6 +3448,7 @@ impl Daemon {
                     }
                     State::Starting => None,
                 },
+                hidden: false,
             })
             .collect();
         Response {
@@ -3466,7 +3604,7 @@ impl Daemon {
             None
         };
         let look = self.look(name, self.screen_name(outputs));
-        let mut seat = match Seat::start(&self.cfg, spec, agent, greeter, look) {
+        let seat = match Seat::start(&self.cfg, spec, agent, greeter, look) {
             Ok(s) => s,
             Err(e) => {
                 log(format!("{id}: {e}"));
@@ -3480,6 +3618,18 @@ impl Daemon {
                 return Response::err(kind, e.to_string());
             }
         };
+        log(format!("{id}: running ({})", seat.phases.summary()));
+        match self.supervise(name, seat) {
+            Ok(()) => Response::ok(),
+            Err(e) => Response::err(ErrorKind::Failed, e.to_string()),
+        }
+    }
+
+    /// Runs `seat` (named `name`, as `start` took it) in a thread of its own until it ends, or
+    /// until the daemon hands it over; its entry is Running meanwhile. On failure the seat is
+    /// stopped and its entry gone.
+    fn supervise(self: &Arc<Self>, name: &str, mut seat: Seat) -> io::Result<()> {
+        let id = seat.spec.name.clone();
         let (stop_r, stop_w, wake_r, wake_w, control_r, control_w) =
             match pipe().and_then(|(a, b)| {
                 let (c, d) = pipe()?;
@@ -3491,7 +3641,7 @@ impl Daemon {
                     seat.stop(&self.cfg);
                     self.seats.lock().unwrap().remove(&id);
                     self.gone.notify_all();
-                    return Response::err(ErrorKind::Failed, e.to_string());
+                    return Err(e);
                 }
             };
         if let Some(e) = self.seats.lock().unwrap().get_mut(&id) {
@@ -3502,29 +3652,181 @@ impl Daemon {
                 live: seat.live(),
             };
         }
-        log(format!("{id}: running ({})", seat.phases.summary()));
         self.sync_audio();
         let d = Arc::clone(self);
         let port = Port {
             d: Arc::clone(self),
             id: id.clone(),
             name: name.to_string(),
-            owner: peer.uid,
-            outputs: outputs.to_vec(),
+            owner: seat.spec.owner,
+            outputs: seat.spec.outputs.clone(),
         };
+        let name = name.to_string();
         thread::spawn(move || {
             let why = seat.run(&d.cfg, &stop_r, &wake_r, &control_r, &port);
-            log(format!("{id}: ending: {why}"));
-            seat.stop(&d.cfg);
+            // a seat asked to stop with grace stops: it was going to
+            let stays = d.handing_over.load(Ordering::SeqCst)
+                && !d.stopping.lock().unwrap().contains_key(&id)
+                && d.keep(&name, &seat);
+            if stays {
+                log(format!("{id}: handed over to the next daemon"));
+            } else {
+                log(format!("{id}: ending: {why}"));
+                d.forget(&id);
+                seat.stop(&d.cfg);
+            }
             d.seats.lock().unwrap().remove(&id);
             if let Some(b) = &d.cfg.audio {
                 b.unroute_seat(&id);
             }
             d.gone.notify_all();
-            log(format!("{id}: ended ({})", seat.phases.summary()));
+            if !stays {
+                log(format!("{id}: ended ({})", seat.phases.summary()));
+            }
             d.sync_audio();
         });
-        Response::ok()
+        Ok(())
+    }
+
+    /// Keeps what `seat` holds in systemd's store, and its record in the state file, as it is
+    /// now: a daemon after this one takes it over even if this one dies. Only what changed is
+    /// sent. False if it cannot be kept (nothing of it stays in the store then).
+    fn keep(&self, name: &str, seat: &Seat) -> bool {
+        if !self.keeping {
+            return false;
+        }
+        let Some((record, fds)) = seat.handover(name) else {
+            self.forget(&seat.spec.name);
+            return false;
+        };
+        let now: Vec<(String, (u64, u64))> = fds
+            .iter()
+            .map(|(n, fd)| (n.clone(), identity(*fd)))
+            .collect();
+        let mut kept = self.kept.lock().unwrap();
+        if kept
+            .get(&record.id)
+            .is_some_and(|k| k.record == record && k.fds == now)
+        {
+            return true;
+        }
+        let was = kept.remove(&record.id).map(|k| k.fds).unwrap_or_default();
+        // gone, or another descriptor under the same name (the next compositor's): out first
+        for (n, i) in &was {
+            if !now.contains(&(n.clone(), *i)) {
+                let _ = handover::unstore(n);
+            }
+        }
+        let mut ok = true;
+        for ((n, fd), (_, i)) in fds.iter().zip(&now) {
+            if !was.contains(&(n.clone(), *i)) {
+                ok &= matches!(handover::store(n, *fd), Ok(true));
+            }
+        }
+        if !ok {
+            log(format!("{}: systemd did not keep what it holds", record.id));
+            for (n, _) in &now {
+                let _ = handover::unstore(n);
+            }
+        } else {
+            kept.insert(record.id.clone(), Kept { record, fds: now });
+        }
+        self.save_kept(&kept);
+        ok
+    }
+
+    /// The seat ends: nothing of it is kept any more.
+    fn forget(&self, id: &str) {
+        let mut kept = self.kept.lock().unwrap();
+        if let Some(k) = kept.remove(id) {
+            for (n, _) in &k.fds {
+                let _ = handover::unstore(n);
+            }
+            self.save_kept(&kept);
+        }
+    }
+
+    fn save_kept(&self, kept: &BTreeMap<String, Kept>) {
+        let path = self.cfg.run_dir.join(handover::FILE);
+        let h = Handover {
+            seats: kept.values().map(|k| k.record.clone()).collect(),
+        };
+        if let Err(e) = handover::save(&path, &h) {
+            log(format!("{}: {e}", path.display()));
+        }
+    }
+
+    /// Takes back the seats the daemon before handed over (`stop_all`): their records from the
+    /// state file, their descriptors from systemd (`passed`, `handover::take_passed`). A seat that
+    /// cannot be taken over ends as one whose daemon died: what it held closes here, its compositor
+    /// and its lease agent end by themselves, and its input is released (`recover`).
+    pub fn take_over(self: &Arc<Self>, mut passed: BTreeMap<String, OwnedFd>) {
+        let path = self.cfg.run_dir.join(handover::FILE);
+        let handed = match handover::take(&path) {
+            Ok(h) => h.seats,
+            Err(e) => {
+                log(format!("{e}: the seats it names end"));
+                Vec::new()
+            }
+        };
+        let mut adopted = Vec::new();
+        for rec in &handed {
+            let prefix = format!("{}.", rec.id);
+            let names: Vec<String> = passed
+                .keys()
+                .filter(|n| n.starts_with(&prefix))
+                .cloned()
+                .collect();
+            match self.adopt(rec, &mut passed) {
+                // its thread keeps it in the store from now on (`keep`)
+                Ok(()) => {
+                    log(format!("{}: taken over from the daemon before", rec.id));
+                    adopted.push(rec.id.clone());
+                }
+                Err(why) => {
+                    log(format!("{}: not taken over: {why}; it ends", rec.id));
+                    for n in &names {
+                        let _ = handover::unstore(n);
+                    }
+                }
+            }
+        }
+        // what no record names: out of the store, and closed here
+        for name in passed.keys() {
+            let _ = handover::unstore(name);
+        }
+        drop(passed);
+        self.recover_except(&adopted);
+        // their sticks, unmounted when the daemon before ended (`stop_all`)
+        if !adopted.is_empty() {
+            self.sync_storage();
+        }
+    }
+
+    fn adopt(
+        self: &Arc<Self>,
+        rec: &SeatRecord,
+        fds: &mut BTreeMap<String, OwnedFd>,
+    ) -> Result<(), String> {
+        if seat::seat_id(&rec.name).as_deref() != Some(rec.id.as_str()) {
+            return Err(format!("bad seat name {:?}", rec.name));
+        }
+        let look = self.look(&rec.name, self.screen_name(&rec.outputs));
+        let seat = Seat::adopt(&self.cfg, rec, fds, look)?;
+        {
+            let mut seats = self.seats.lock().unwrap();
+            if seats.contains_key(&rec.id) {
+                return Err("named twice".into());
+            }
+            seats.insert(
+                rec.id.clone(),
+                Entry {
+                    spec: seat.spec.clone(),
+                    state: State::Starting,
+                },
+            );
+        }
+        self.supervise(&rec.name, seat).map_err(|e| e.to_string())
     }
 
     /// `assign`: the device leaves the seat that has it (if any) for `to` (None: its owner's own
@@ -3687,25 +3989,40 @@ impl Daemon {
         self.policy.read().unwrap().clone()
     }
 
-    /// Keeps the polkit rule in step with the policy's seat users (and the greeter account).
+    /// Keeps what seat users may not do to the computer in step with the policy's seat users (and
+    /// the greeter account): polkit's rule, and the system bus's policy for BlueZ.
     pub fn sync_polkit(&self, policy: &Policy) {
-        let Some(path) = &self.cfg.polkit_rules else {
-            return;
-        };
         let users: Vec<String> = policy
             .users
             .iter()
             .chain(&policy.greeter)
             .cloned()
             .collect();
-        match crate::polkit::write(path, &users) {
-            Ok(true) => log(format!("polkit: {} written", path.display())),
-            Ok(false) => {}
-            // seats still work; only the computer is less protected: say so loudly
-            Err(e) => log(format!(
-                "polkit: {}: {e} (seat users may suspend the computer)",
-                path.display()
-            )),
+        if let Some(path) = &self.cfg.polkit_rules {
+            match crate::polkit::write(path, &users) {
+                Ok(true) => log(format!("polkit: {} written", path.display())),
+                Ok(false) => {}
+                // seats still work; only the computer is less protected: say so loudly
+                Err(e) => log(format!(
+                    "polkit: {}: {e} (seat users may suspend the computer)",
+                    path.display()
+                )),
+            }
+        }
+        if let Some(path) = &self.cfg.bus_policy {
+            match crate::dbus::write(path, &users).and_then(|new| {
+                if new {
+                    crate::dbus::reload()?;
+                }
+                Ok(new)
+            }) {
+                Ok(true) => log(format!("bus policy: {} written", path.display())),
+                Ok(false) => {}
+                Err(e) => log(format!(
+                    "bus policy: {}: {e} (seat users may pair and unpair Bluetooth devices)",
+                    path.display()
+                )),
+            }
         }
     }
 
@@ -4146,6 +4463,7 @@ pub fn default_config() -> Config {
         greeter: PathBuf::from("/usr/bin/sddm-greeter-qt6"),
         sddm: crate::greeter::SddmConfig::system(),
         polkit_rules: Some(PathBuf::from(crate::polkit::PATH)),
+        bus_policy: Some(PathBuf::from(crate::dbus::PATH)),
         audio: None,
         storage: None,
         setups: Some(PathBuf::from(setups::PATH)),
@@ -4173,4 +4491,142 @@ fn slept_so_far() -> Duration {
         Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
     };
     read(libc::CLOCK_BOOTTIME).saturating_sub(read(libc::CLOCK_MONOTONIC))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seat(name: &str, user: &str, state: &str) -> SeatStatus {
+        SeatStatus {
+            seat: name.into(),
+            user: user.into(),
+            outputs: vec![format!("{name}-screen")],
+            devices: vec![format!("{name}-mouse")],
+            state: state.into(),
+            pid: Some(42),
+            number: 2,
+            colour: 3,
+            stopping: Some(1),
+            hidden: false,
+        }
+    }
+
+    fn device(id: &str, seat: Option<&str>, shared: &[&str]) -> Device {
+        Device {
+            id: id.into(),
+            name: id.into(),
+            removable: "removable".into(),
+            selectable: true,
+            last: None,
+            hub: false,
+            seat: seat.map(String::from),
+            shared: shared.iter().map(|s| s.to_string()).collect(),
+            kinds: vec!["pointer".into()],
+            present: true,
+            about: None,
+            peer: None,
+        }
+    }
+
+    fn output(name: &str, seat: Option<&str>) -> api::Output {
+        api::Output {
+            name: name.into(),
+            card: "card0".into(),
+            connected: true,
+            enabled: true,
+            maker: String::new(),
+            model: String::new(),
+            mode: None,
+            seat: seat.map(String::from),
+            size_mm: None,
+        }
+    }
+
+    #[test]
+    fn of_the_other_seats_only_name_number_colour_and_state_are_told() {
+        let mut seats = vec![
+            seat("tv", "ada", "running"),
+            seat("desk", "bob", "running"),
+            seat("door", "-", "greeter"),
+        ];
+        hide_others(&mut seats, &["tv".to_string()]);
+        assert_eq!(
+            seats[0],
+            seat("tv", "ada", "running"),
+            "one's own seat, as it is"
+        );
+        assert_eq!(
+            seats[1],
+            SeatStatus {
+                seat: "desk".into(),
+                user: String::new(),
+                outputs: vec![],
+                devices: vec![],
+                state: "running".into(),
+                pid: None,
+                number: 2,
+                colour: 3,
+                stopping: None,
+                hidden: true,
+            }
+        );
+        // nobody in it: the state says so, the user is as empty as anyone's
+        assert_eq!(
+            (seats[2].user.as_str(), seats[2].state.as_str()),
+            ("", "greeter")
+        );
+        assert!(seats[2].hidden);
+        // in no seat: every one hidden
+        let mut seats = vec![seat("tv", "ada", "running")];
+        hide_others(&mut seats, &[]);
+        assert!(seats[0].hidden && seats[0].user.is_empty());
+    }
+
+    #[test]
+    fn the_other_seats_devices_and_screens_are_not_listed() {
+        let mine = ["tv".to_string()];
+        let seen = devices_seen_by(
+            vec![
+                // theirs: as it is, who else has it included
+                device("mine", Some("tv"), &["desk"]),
+                // another seat's
+                device("desks", Some("desk"), &[]),
+                // another seat's, shared with theirs: what is shared said of theirs only
+                device("lent", Some("desk"), &["tv:ro", "door"]),
+                // nobody's: shared with the main seat and another
+                device("free", None, &["seat0", "door"]),
+                // another seat's, unplugged
+                Device {
+                    present: false,
+                    ..device("gone", Some("door"), &[])
+                },
+            ],
+            &mine,
+        );
+        let ids: Vec<(&str, Vec<&str>)> = seen
+            .iter()
+            .map(|d| (d.id.as_str(), d.shared.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("mine", vec!["desk"]),
+                ("lent", vec!["tv:ro"]),
+                ("free", vec!["seat0"])
+            ]
+        );
+        let names: Vec<String> = outputs_seen_by(
+            vec![
+                output("HDMI-A-1", Some("tv")),
+                output("DP-1", Some("desk")),
+                output("eDP-1", None),
+            ],
+            &mine,
+        )
+        .into_iter()
+        .map(|o| o.name)
+        .collect();
+        assert_eq!(names, ["HDMI-A-1", "eDP-1"]);
+    }
 }

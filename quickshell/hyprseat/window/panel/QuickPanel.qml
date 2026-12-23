@@ -132,7 +132,7 @@ ColumnLayout {
                 size: 13
                 wrapMode: Text.Wrap
                 color: Theme.onerrc
-                text: root.adminView ? T.tr("The seats that are on go on working, but they cannot be changed from here.") : T.tr("Your seat goes on working. Sticks and shares come back when it starts again.")
+                text: root.adminView ? T.tr("The seats that are on go on working, but they cannot be changed from here.") : T.tr("Your seat goes on working. Drives and shares come back when it starts again.")
             }
             RowLayout {
                 spacing: Theme.px(8)
@@ -169,8 +169,8 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
-            text: T.tr("Sticks")
+            style: "h"
+            text: T.tr("Drives")
             Accessible.role: Accessible.Heading
         }
         Repeater {
@@ -299,7 +299,7 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
+            style: "h"
             text: T.tr("On this seat")
             Accessible.role: Accessible.Heading
         }
@@ -334,7 +334,7 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
+            style: "h"
             text: T.tr("Shared with you")
             Accessible.role: Accessible.Heading
         }
@@ -443,16 +443,30 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
+            style: "h"
             text: T.tr("Setups")
             Accessible.role: Accessible.Heading
         }
+        Seg {
+            Layout.fillWidth: true
+            visible: Service.setups.length <= 3
+            tray: Theme.c2
+            label: T.tr("Setups")
+            value: setups.applying || Service.currentSetup
+            options: Service.setups.map(x => ({
+                        value: x.name,
+                        label: x.name,
+                        icon: ""
+                    }))
+            onPicked: v => setups.apply(v)
+        }
         Flow {
             Layout.fillWidth: true
+            visible: Service.setups.length > 3
             spacing: Theme.px(6)
 
             Repeater {
-                model: Service.setups
+                model: Service.setups.length > 3 ? Service.setups : []
 
                 delegate: Btn {
                     id: pill
@@ -461,23 +475,25 @@ ColumnLayout {
                     readonly property bool on: Service.currentSetup === modelData.name
 
                     size: "sm"
-                    kind: on ? "tonal" : "out"
+                    kind: on ? "tonal" : "ghost"
                     checked: on
                     busy: setups.applying === modelData.name
-                    icon: on ? "check" : "play_arrow"
+                    icon: on ? "check" : ""
                     text: modelData.name
                     tip: on ? T.tr("Running now") : T.tr("Apply this setup")
-                    onClicked: {
-                        if (pill.on || setups.applying)
-                            return;
-                        setups.applying = pill.modelData.name;
-                        Service.act("setup-apply", { name: pill.modelData.name }, () => setups.applying = "", m => {
-                            setups.applying = "";
-                            Notify.error(m);
-                        });
-                    }
+                    onClicked: setups.apply(pill.modelData.name)
                 }
             }
+        }
+
+        function apply(name: string): void {
+            if (name === Service.currentSetup || setups.applying)
+                return;
+            setups.applying = name;
+            Service.act("setup-apply", { name: name }, () => setups.applying = "", m => {
+                setups.applying = "";
+                Notify.error(m);
+            });
         }
     }
 
@@ -493,7 +509,7 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
+            style: "h"
             text: T.tr("Seats")
             Accessible.role: Accessible.Heading
         }
@@ -527,7 +543,6 @@ ColumnLayout {
                         required property var modelData
                         readonly property var s: modelData
                         readonly property var tag: Model.stateTag(s.view, s)
-                        readonly property string screens: T.list(Model.outputsOf(s.seat).map(o => Model.outputName(o)))
 
                         Layout.fillWidth: true
                         spacing: Theme.px(2)
@@ -553,47 +568,64 @@ ColumnLayout {
                                     font.weight: Font.Medium
                                     text: row.s.seat
                                 }
-                                RowLayout {
+                                Txt {
                                     Layout.fillWidth: true
-                                    spacing: Theme.px(4)
+                                    style: "sub"
+                                    elide: Text.ElideRight
+                                    text: {
+                                        const s = row.s;
+                                        switch (s.view) {
+                                        case "login":
+                                            return T.p("feminine", "Free");
+                                        case "locked":
+                                            return s.user + " · " + T.tr("locked");
+                                        case "off":
+                                            return s.user + " · " + T.tr("screen off");
+                                        case "starting":
+                                            return T.tr("Starting");
+                                        }
+                                        return s.user;
+                                    }
+                                }
+                            }
+                            // only what needs doing has a colour
+                            Rectangle {
+                                readonly property bool shown: ["waiting", "error", "stopping"].includes(row.s.view)
+
+                                visible: shown
+                                implicitWidth: excRow.implicitWidth + Theme.px(20)
+                                implicitHeight: Theme.px(28)
+                                Layout.maximumWidth: Theme.px(170)
+                                radius: Theme.rs
+                                color: row.tag.kind === "err" ? Theme.errc : Theme.warnc
+                                clip: true
+
+                                RowLayout {
+                                    id: excRow
+
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: Theme.px(10)
+                                    width: Math.min(implicitWidth, parent.width - Theme.px(20))
+                                    spacing: Theme.px(6)
+
                                     Icon {
-                                        visible: row.s.view !== "on"
                                         name: row.tag.icon
-                                        size: 14
-                                        color: ({ ok: Theme.ok, warn: Theme.warn, p: Theme.p })[row.tag.kind] || Theme.onv
+                                        size: 16
+                                        color: row.tag.kind === "err" ? Theme.onerrc : Theme.onwarnc
                                     }
                                     Txt {
                                         Layout.fillWidth: true
-                                        style: "sub"
-                                        elide: Text.ElideRight
-                                        text: {
-                                            const s = row.s;
-                                            switch (s.view) {
-                                            case "login":
-                                                return [T.tr("Login")].concat(row.screens ? [row.screens] : []).join(" · ");
-                                            case "locked":
-                                                return s.user + " · " + T.tr("locked");
-                                            case "off":
-                                                return s.user + " · " + T.tr("screen off");
-                                            case "on":
-                                                return [s.user].concat(row.screens ? [row.screens] : []).join(" · ");
-                                            }
-                                            return [s.user, row.tag.label].filter(x => x).join(" · ");
-                                        }
+                                        size: 12.5
+                                        font.weight: Font.Medium
+                                        color: row.tag.kind === "err" ? Theme.onerrc : Theme.onwarnc
+                                        text: row.tag.label
                                     }
                                 }
                             }
                             Btn {
                                 kind: "ghost"
                                 size: "sm"
-                                icon: "visibility"
-                                tip: T.f("Show {seat} on its screens", { seat: row.s.seat })
-                                onClicked: Actions.show(row.s)
-                            }
-                            Btn {
-                                kind: "ghost"
-                                size: "sm"
-                                icon: "more_vert"
+                                icon: "more_horiz"
                                 checked: seats.menu === row.s.seat
                                 tip: T.f("More for {seat}", { seat: row.s.seat })
                                 onClicked: seats.menu = seats.menu === row.s.seat ? "" : row.s.seat
@@ -607,6 +639,16 @@ ColumnLayout {
                             visible: seats.menu === row.s.seat
                             spacing: Theme.px(6)
 
+                            Btn {
+                                kind: "ghost"
+                                size: "sm"
+                                icon: "visibility"
+                                tip: T.f("Show {seat} on its screens", { seat: row.s.seat })
+                                onClicked: {
+                                    seats.menu = "";
+                                    Actions.show(row.s);
+                                }
+                            }
                             Btn {
                                 kind: "tonal"
                                 size: "sm"
@@ -650,7 +692,7 @@ ColumnLayout {
 
         Txt {
             Layout.leftMargin: Theme.px(6)
-            style: "lbl"
+            style: "h"
             text: T.tr("Your screens")
             Accessible.role: Accessible.Heading
         }
@@ -705,7 +747,7 @@ ColumnLayout {
                         }
                         Btn {
                             size: "sm"
-                            kind: scr.lent ? "tonal" : "out"
+                            kind: "tonal"
                             text: scr.lent ? T.tr("Take back") : T.tr("Lend")
                             onClicked: scr.lent ? Actions.reclaim(scr.modelData.name) : Actions.lend(scr.modelData.name)
                         }
@@ -715,56 +757,56 @@ ColumnLayout {
         }
     }
 
-    // ---- the login screen lends ----
+    // ---- the login screen lends: its name once, by its switch ----
     Rectangle {
         Layout.fillWidth: true
+        Layout.leftMargin: Theme.px(6)
+        Layout.rightMargin: Theme.px(6)
+        visible: login.visible
+        implicitHeight: 1
+        color: Theme.olv
+    }
+    RowLayout {
+        id: login
+
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.px(6)
+        Layout.rightMargin: Theme.px(4)
+        Layout.minimumHeight: Theme.px(48)
         visible: root.adminView && !root.down && Service.hello.login_screen !== undefined
-        implicitHeight: loginRow.implicitHeight + Theme.px(20)
-        radius: Theme.px(20)
-        color: Theme.c1
+        spacing: Theme.gap3
 
-        RowLayout {
-            id: loginRow
-
-            anchors.fill: parent
-            anchors.leftMargin: Theme.px(16)
-            anchors.rightMargin: Theme.px(12)
-            spacing: Theme.px(12)
-
-            ColumnLayout {
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.px(1)
+            Txt {
                 Layout.fillWidth: true
-                spacing: Theme.px(1)
-                Txt {
-                    Layout.fillWidth: true
-                    font.weight: Font.Medium
-                    text: T.tr("Login screen")
-                }
-                Txt {
-                    Layout.fillWidth: true
-                    style: "sub"
-                    wrapMode: Text.Wrap
-                    text: T.tr("Lends the screens even before you sign in")
-                }
+                text: T.tr("Login screen")
             }
-            Toggle {
-                label: T.tr("The login screen lends the screens")
-                checked: !!Service.hello.login_screen
-                onToggled: on => Service.act("login-screen", { on: on }, r => Service.hello = Object.assign({}, Service.hello, { login_screen: r.login_screen }))
+            Txt {
+                Layout.fillWidth: true
+                style: "sub"
+                wrapMode: Text.Wrap
+                text: T.tr("Lends the screens even before you sign in")
             }
+        }
+        Toggle {
+            label: T.tr("Login screen")
+            checked: !!Service.hello.login_screen
+            onToggled: on => Service.act("login-screen", { on: on }, r => Service.hello = Object.assign({}, Service.hello, { login_screen: r.login_screen }))
         }
     }
 
+    // a new seat: there, without shouting
     Btn {
-        Layout.fillWidth: true
-        Layout.topMargin: Theme.px(4)
+        Layout.alignment: Qt.AlignLeft
         visible: root.adminView && !root.down
-        kind: "fill"
+        kind: "ghost"
         icon: "add"
-        text: T.tr("New seat")
+        text: T.tr("New seat…")
         onClicked: Nav.open("new-seat", "")
     }
 
-    // one of your drives: open it, eject it; files open say so, by name
     component Stick: Rectangle {
         id: stick
 

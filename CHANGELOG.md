@@ -1,5 +1,87 @@
 # Changes
 
+## Unreleased
+
+**A restart keeps the seats**
+- Restarting the service (`sudo systemctl restart hyprseatd`, as an upgrade asks) no longer ends
+  the seats: whoever works at one keeps their desktop, screens, keyboard and mouse, or their login
+  screen, and the new service takes the seat over. A crash keeps them too: systemd starts the
+  service again. `systemctl stop`, an uninstall and turning the computer off still end every seat
+  first. Sound has a short gap, sticks are mounted again, shares end.
+- memory.json and setups.json say which layout they are in. One written by a newer Hyprseat is left
+  as it is after a downgrade, not written over.
+
+**Privacy between seats**
+- Who is not an admin sees, of the seats that are not theirs, only the name, the number and colour,
+  and whether someone is in: not who, nor their screens and devices. The service leaves it out of
+  what it answers (`status`, `outputs`, `devices`), not only the interface: `hyprseat status` says
+  "free" or "in use", the Seats page "Free" or "In use", and such a seat does not open.
+- The setups say who sits where: they are the admins'. The Setups page is theirs, and
+  `hyprseat setups` tells anyone else so.
+- The People page and the search no longer tell a seat user where the others are, and
+  `hyprseat show` on another seat's screen no longer names that seat.
+- Linux itself still tells any local account who is signed in where (`loginctl`, `who`): Hyprseat
+  hides what it tells.
+
+**What a seat user may do to the computer**
+- Seat users can no longer change the computer for everyone: its network, disks, software and
+  firmware, power profile, clock and smart cards ask for an admin's password; switching the
+  computer's consoles, taking its power key and choosing the next boot are refused, like suspending
+  it. An admin gives one back with a rule of their own before Hyprseat's (`49-local.rules`).
+- Seat users can no longer reach Bluetooth, where anyone could pair, connect or forget the
+  computer's devices: Hyprseat writes a bus policy for them beside its polkit rule, and removing
+  Hyprseat removes it. Pairing stays the admins'.
+- Garbled or oversized requests to the service are refused as such, with tests that feed it
+  thousands. CI checks the dependencies with cargo-deny: known vulnerabilities, licences, sources.
+
+**Bluetooth keyboards and mice**
+- Bluetooth keyboards and mice, paired from your desktop, can go to a seat: `bt:<address>` wherever
+  a device goes (`start --device`, `assign`, `unassign`, `identify`, the app). `hyprseat devices`
+  lists them while they are connected, with their battery; they stay the seat's when they connect
+  again. Moving one keeps the connection: its driver takes it again, so what had it open stops
+  receiving from it. Your desktop's last keyboard or mouse stays here, Bluetooth too.
+- `hyprseat report` writes what to attach to a bug report: versions, `doctor`, graphics cards, the
+  USB tree and Bluetooth devices, counts of seats and setups, the service's last log lines. Account
+  names, home folders, the computer's name and hardware addresses are replaced; serial numbers are
+  never read.
+
+**The interface**
+- The Seats page opens on the room: the computer's screens drawn where the desktop has them, each
+  seat's in its colour with its number, name and who sits there. A free screen is dashed, a seat
+  waiting for its screen dashed in amber; picking a screen lights it.
+- Under the room, one calm row per seat: who sits there, the devices in words, the state in grey.
+  Only a seat waiting for its screen, stopping or not responding gets a coloured label. Past eight
+  seats the list comes first, under a strip of the room.
+- Someone at a seat sees their own seat in full and, of the others, the number, colour, name and
+  whether it is free; their sidebar has their seat and their drives, and so does the search.
+- The quick panel: sentence-case headings, the setup as a segmented choice, a ⋯ menu per seat, Lend
+  and Take back alike, the login screen named once, by its switch, and New seat… as a quiet button.
+- The sidebar counts only System's problems. DESIGN.md says how the interface is drawn: the button
+  looks, corners, type, spacing, seat colours, and colour only for exceptions.
+- On the Devices page, tick several devices and move them, give them back to the main seat or share
+  them from one bar, with one Undo. The Share dialog takes several devices: a seat where they differ
+  keeps what each has.
+- Buttons come in four looks: main, tonal, quiet and destructive. A disabled one keeps its text
+  readable on a dashed outline, instead of fading to a third of its contrast.
+- The new seat's steps show each step's whole name, and the keyboard step's pulse stays in its card.
+- Notices and the "service not responding" banner no longer hide a page's last row: the page
+  scrolls past them.
+- Drives are called drives everywhere. The seat page wraps long lines instead of cutting them, and
+  its keyboard button says "Keyboard layout…".
+
+**API v1**
+- The service's API only grows from here: ops and fields are added, never removed or changed. What
+  the service sends is read leniently (a client ignores a field it does not know), what it is asked
+  strictly; the service's reference page says so.
+
+**Releases and upgrades**
+- A pacman hook warns when an upgrade, such as a forced one, leaves Hyprseat's Hyprland unable to
+  start, and names the missing library, before the next boot finds the seats and the login screen
+  without it.
+- The -git package's version follows beta and release-candidate tags (`1.0.0beta.1.r0.g…`).
+- `scripts/release.sh <version>`: a release in one command, from the version bump to the AUR
+  packages; `--dry-run` shows every step and what it would change, and does none.
+
 ## 0.3.3-alpha — 2026-12-23
 
 - The two packages of 0.3.2-alpha could not be installed together: the desktop session's new

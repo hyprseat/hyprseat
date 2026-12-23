@@ -6,7 +6,7 @@ _hyprseat() {
     _init_completion || return
     local commands="status devices outputs identify notices show lend reclaim start stop lock sign-out
         assign unassign share unshare media eject mount unlock format audio setups setup settings colour layout keyboard watch
-        provide policy login-screen recover doctor pieces help"
+        provide policy login-screen recover doctor report pieces help"
     local seats outputs claims setups
     seats() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}'; }
     outputs() { hyprseat outputs 2>/dev/null | awk -F'\t' '{print $1}'; }

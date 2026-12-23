@@ -115,6 +115,8 @@ FloatingWindow {
             }
 
             ServiceDown {
+                id: down
+
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -122,10 +124,18 @@ FloatingWindow {
             }
 
             Snacks {
+                id: snacks
+
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.px(24)
                 width: Math.min(parent.width - Theme.px(48), Theme.px(520))
+            }
+
+            Binding {
+                target: Nav
+                property: "covered"
+                value: Math.max(down.visible ? down.height : 0, snacks.height) + (down.visible || snacks.height > 0 ? Theme.px(24) : 0)
             }
         }
     }

@@ -17,6 +17,8 @@ ShellRoot {
     readonly property bool piecesKnown: Pieces.known
     // the service's notices to whoever sits here, as the desktop's notifications
     readonly property bool noticesOn: Notices.on
+    // where the desktop has each screen, remembered for the room when one is lent: from the start
+    readonly property var roomKnown: Room.desk
 
     LazyLoader {
         active: Nav.windowOpen

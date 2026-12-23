@@ -62,3 +62,8 @@ install -Dm644 "$here/packaging/completions/hyprseat.fish" "$dest/usr/share/fish
 install -Dm644 "$here/packaging/metainfo/io.github.hyprseat.Hyprseat.metainfo.xml" \
     "$dest/usr/share/metainfo/io.github.hyprseat.Hyprseat.metainfo.xml"
 install -Dm644 "$here/LICENSE" "$dest/usr/share/licenses/hyprseat/LICENSE"
+
+# pacman's warning after a forced upgrade that leaves the compositor unable to start
+install -Dm644 "$here/packaging/arch/hyprseat-compositor.hook" "$dest/usr/share/libalpm/hooks/hyprseat-compositor.hook"
+install -Dm755 "$here/packaging/arch/hyprseat-compositor-check" \
+    "$dest/usr/share/libalpm/scripts/hyprseat-compositor-check"

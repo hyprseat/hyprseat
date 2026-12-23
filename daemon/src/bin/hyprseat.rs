@@ -142,6 +142,20 @@ fn gb(n: u64) -> String {
     }
 }
 
+/// Whether whoever runs this sees all of every seat (root, an admin); the service tells anyone
+/// else their own seats only.
+fn sees_all(socket: &std::path::Path) -> bool {
+    let uid = unsafe { libc::getuid() };
+    if uid == 0 {
+        return true;
+    }
+    let me = User::name_of(uid).unwrap_or_default();
+    call(socket, Op::Policy)
+        .ok()
+        .and_then(|r| r.policy)
+        .is_some_and(|p| p.admins.contains(&me))
+}
+
 fn call(socket: &std::path::Path, op: Op) -> Result<Response, String> {
     let sock = unix::connect(socket)
         .map_err(|e| format!("cannot reach hyprseatd at {}: {e}", socket.display()))?;
@@ -1113,7 +1127,7 @@ fn print_layout(l: &api::Layout) {
 
 const HELP: &[(&str, &str, &str)] = &[
     ("status", "status", "the seats: state, screens, user, devices"),
-    ("devices", "devices", "USB devices, hubs and ports, and who holds them"),
+    ("devices", "devices", "USB devices, hubs and ports, Bluetooth keyboards and mice, and who holds them"),
     ("outputs", "outputs", "the screens, and the seat holding each"),
     ("identify", "identify [--seconds N] [--exclude <claim>]... [--held]", "press a key or move a mouse: it names that device (--held: also those of seats, and whose)"),
     ("notices", "notices", "what you were told in the last ten minutes: drives to unplug, your seat stopping..."),
@@ -1146,6 +1160,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("login-screen", "login-screen [on|off]", "this computer's login screen lending the seats their screens"),
     ("recover", "recover", "give back what no seat holds"),
     ("doctor", "doctor [--json]", "check the system (changes nothing); --json for programs, with the versions"),
+    ("report", "report [<file>]", "write what to attach to a bug report (hyprseat-report.txt): versions, doctor, devices, the service's last log lines; no names, home folders or addresses"),
     ("pieces", "pieces [--conf]", "what Hyprseat's interface adds to Hyprland while it runs, in Lua (--conf: hyprland.conf), to put in your own configuration"),
     ("help", "help [<command>]", "this, or one command's"),
 ];
@@ -1194,6 +1209,19 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 println!("no secondary seats");
             }
             for s in seats {
+                if s.hidden {
+                    // someone else's seat: whether someone is in, not who
+                    let who = match s.state.as_str() {
+                        "greeter" => "free",
+                        "running" => "in use",
+                        _ => "-",
+                    };
+                    println!(
+                        "{}\t{}\t-\t{who}\t-\t#{} colour {}",
+                        s.seat, s.state, s.number, s.colour
+                    );
+                    continue;
+                }
                 let stopping = s
                     .stopping
                     .map(|t| format!("\tstops in {} s", t.saturating_sub(now())))
@@ -1274,10 +1302,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 (Some(a), _) => return Err(format!("unknown argument {a}")),
             };
             let all = call(&socket, Op::Outputs)?.outputs.unwrap_or_default();
-            let o = all
-                .iter()
-                .find(|o| o.name == output)
-                .ok_or(format!("no output {output} (see hyprseat outputs)"))?;
+            let Some(o) = all.iter().find(|o| o.name == output) else {
+                // not listed to everyone (another seat's): the service says why not
+                if !sees_all(&socket) {
+                    call(&socket, Op::Show { output, seconds })?;
+                    return Ok(());
+                }
+                return Err(format!("no output {output} (see hyprseat outputs)"));
+            };
             if o.enabled && o.seat.is_none() {
                 show_here(&output, seconds.unwrap_or(5))?;
             } else if o.seat.is_some() || o.connected {
@@ -1586,7 +1618,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "provide" => provide(&socket)?,
         "setups" => {
             let r = call(&socket, Op::Setups)?;
-            for s in r.setups.unwrap_or_default() {
+            let list = r.setups.unwrap_or_default();
+            if list.is_empty() && !sees_all(&socket) {
+                println!("only admins see the setups: they say who sits where");
+            }
+            for s in list {
                 let mark = if r.current.as_deref() == Some(s.name.as_str()) {
                     "*"
                 } else {
@@ -1943,6 +1979,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 return Err("something is missing (FAIL above)".into());
             }
         }
+        "report" => {
+            let file = args.next().unwrap_or_else(|| "hyprseat-report.txt".into());
+            if let Some(a) = args.next() {
+                return Err(format!("unknown argument {a}"));
+            }
+            report(&socket, &file)?;
+        }
         "login-screen" => {
             let r = match args.next().as_deref() {
                 None => call(&socket, Op::Hello)?,
@@ -1995,6 +2038,109 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `hyprseat report [<file>]`: what to attach to a bug report. Who uses the computer stays out of
+/// it (`report::Scrub`): what it reads is the same for any user, and nothing needs root.
+fn report(socket: &std::path::Path, file: &str) -> Result<(), String> {
+    use hyprseatd::report;
+    let run = |prog: &str, args: &[&str]| {
+        Command::new(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr)
+            })
+            .unwrap_or_else(|e| format!("{prog}: {e}\n"))
+    };
+    let first = |s: String| s.lines().next().unwrap_or_default().to_string();
+    let mut t = String::from(
+        "# Hyprseat report\n\nAccount names, home folders, this computer's name and hardware \
+         addresses are replaced (<user>, <home>, <host>, <address>). Read it before you attach \
+         it.\n\n## Versions\n",
+    );
+    t += &format!("hyprseat {}\n", env!("CARGO_PKG_VERSION"));
+    let hello = call(socket, Op::Hello);
+    t += &match &hello {
+        Ok(h) => format!(
+            "hyprseatd {} (API {})\n",
+            h.daemon.clone().unwrap_or_default(),
+            h.version.unwrap_or_default()
+        ),
+        Err(e) => format!("hyprseatd: {e}\n"),
+    };
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let os = os
+        .lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+        .unwrap_or("?")
+        .trim_matches('"');
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    t += &format!("{os}, Linux {}\n", kernel.trim());
+    t += &format!(
+        "Hyprland (Hyprseat's): {}\n",
+        first(run("/opt/hyprseat/bin/Hyprland", &["--version"]))
+    );
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let socket_arg = socket.to_string_lossy().into_owned();
+    t += "\n## hyprseat doctor\n";
+    t += &run(
+        &me.to_string_lossy(),
+        &["--socket", socket_arg.as_str(), "doctor"],
+    );
+    t += "\n## Graphics cards and connectors\n";
+    t += &report::gpus(std::path::Path::new("/sys"));
+    t += "\n## USB and Bluetooth devices\n";
+    t += &report::devices(&hyprseatd::input::Host::real());
+    t += "\n## Policy, seats, setups (how many)\n";
+    match Policy::load(std::path::Path::new(policy::PATH)) {
+        Ok(p) => {
+            t += &format!(
+                "admins {}, seat users {}, lenders {}, greeter {}, allowed ports {}\n",
+                p.admins.len(),
+                p.users.len(),
+                p.lenders.len(),
+                if p.greeter.is_some() { "yes" } else { "no" },
+                p.allow_ports.len()
+            )
+        }
+        Err(e) => t += &format!("policy: {e}\n"),
+    }
+    if hello.is_ok() {
+        if let Ok(st) = call(socket, Op::Status) {
+            let mut states: Vec<String> = st
+                .seats
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.state)
+                .collect();
+            states.sort();
+            t += &format!("seats {}: {}\n", states.len(), states.join(", "));
+        }
+        if let Ok(r) = call(socket, Op::Setups) {
+            t += &format!("setups {}\n", r.setups.unwrap_or_default().len());
+        }
+    }
+    t += "\n## hyprseatd's last log lines\n";
+    t += &run(
+        "journalctl",
+        &[
+            "-q",
+            "-u",
+            "hyprseatd",
+            "-n",
+            "200",
+            "--no-pager",
+            "-o",
+            "short-iso",
+        ],
+    );
+    let t = report::Scrub::system().apply(&t);
+    std::fs::write(file, t).map_err(|e| format!("{file}: {e}"))?;
+    println!("{file}: read it, then attach it to the bug report");
+    Ok(())
 }
 
 /// The library the dynamic loader could not find, from a program's standard error.

@@ -12,8 +12,8 @@ Dai pacchetti AUR:
 sudo pacman -Rns hyprseat hyprseat-compositor   # o hyprseat-git hyprseat-compositor-git
 ```
 
-Togliendoli si spengono prima la schermata d'accesso e i servizi, e si toglie la regola polkit. Ciò
-che resta è come qui sotto.
+Togliendoli si spengono prima la schermata d'accesso e i servizi, e si tolgono la regola polkit e
+la policy del bus. Ciò che resta è come qui sotto.
 
 Dai sorgenti:
 
@@ -37,7 +37,7 @@ sudo scripts/dev-install.sh uninstall   # il compositor con le patch e i file di
 - toglie `/opt/hyprseat` (Hyprland e Aquamarine con le patch) e la sessione
   **Hyprland (Hyprseat)**;
 - toglie i servizi PAM (solo se sono i file che aveva installato), la policy (`/etc/hyprseat`), la
-  regola polkit e `/etc/sysusers.d/hyprseat.conf`.
+  regola polkit, la policy del bus e `/etc/sysusers.d/hyprseat.conf`.
 
 ## Cosa resta
 

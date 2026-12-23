@@ -1,8 +1,8 @@
-//! The polkit rule that keeps seat users from suspending, powering off or rebooting the computer,
-//! or from blocking an admin who does: `/etc/polkit-1/rules.d/50-hyprseat.rules`, rewritten by the
-//! daemon from the policy when it starts and when the policy is edited (polkit reloads it by
-//! itself). A seat user's session has no logind seat, which logind counts as active and local:
-//! without the rule it may suspend everyone.
+//! The polkit rule that keeps seat users off the whole computer:
+//! `/etc/polkit-1/rules.d/50-hyprseat.rules`, rewritten by the daemon from the policy when it
+//! starts and when the policy is edited (polkit reloads it by itself). A seat user's session is as
+//! active and local as the admin's: without the rule, polkit lets them do what it lets whoever
+//! sits at the computer, such as suspending it, turning its network off or switching its consoles.
 
 use std::fs;
 use std::io::{self, Write};
@@ -11,20 +11,78 @@ use std::path::Path;
 
 pub const PATH: &str = "/etc/polkit-1/rules.d/50-hyprseat.rules";
 
-/// logind's actions that stop the whole computer, with their `-multiple-sessions` and
-/// `-ignore-inhibit` variants, and the inhibitors that would block an admin's suspend.
-const ACTIONS: &str = r"^org\.freedesktop\.login1\.((power-off|reboot|halt|suspend|hibernate|hybrid-sleep|suspend-then-hibernate)(-multiple-sessions|-ignore-inhibit)?|inhibit-block-(sleep|shutdown))$";
+/// What seat users never do, as prefixes of polkit's action ids: stop the computer (with the
+/// `-multiple-sessions` and `-ignore-inhibit` variants, and `suspend-then-hibernate`), block an
+/// admin who does, or take the power key and the lid from them; choose what the next boot starts;
+/// switch the consoles of the computer's own seat.
+pub const NEVER: &[&str] = &[
+    "org.freedesktop.login1.power-off",
+    "org.freedesktop.login1.reboot",
+    "org.freedesktop.login1.halt",
+    "org.freedesktop.login1.suspend",
+    "org.freedesktop.login1.hibernate",
+    "org.freedesktop.login1.hybrid-sleep",
+    "org.freedesktop.login1.inhibit-block-sleep",
+    "org.freedesktop.login1.inhibit-block-shutdown",
+    "org.freedesktop.login1.inhibit-handle-",
+    "org.freedesktop.login1.set-reboot-",
+    "org.freedesktop.login1.chvt",
+];
 
-/// The rule for `users` (the policy's seat users and the greeter account).
+/// What changes the computer for everyone, which an admin may still allow with their password:
+/// its network, disks (a seat's own go through Hyprseat), software and firmware, power, clock and
+/// names; Thunderbolt and colour profiles; smart cards, which pcscd serves to whoever asks,
+/// whatever seat their reader is on; and processes that stay on after their seat stops.
+pub const ADMIN: &[&str] = &[
+    "org.freedesktop.NetworkManager.",
+    "org.freedesktop.network1.",
+    "org.freedesktop.resolve1.",
+    "org.freedesktop.ModemManager1.",
+    "org.freedesktop.udisks2.",
+    "org.freedesktop.packagekit.",
+    "org.freedesktop.Flatpak.",
+    "org.freedesktop.fwupd.",
+    "org.freedesktop.sysupdate1.",
+    "org.freedesktop.UPower.",
+    "net.hadess.PowerProfiles.",
+    "com.redhat.tuned.switch_profile",
+    "com.redhat.tuned.auto_profile",
+    "org.freedesktop.timedate1.",
+    "org.freedesktop.hostname1.",
+    "org.freedesktop.locale1.",
+    "org.freedesktop.bolt.",
+    "org.freedesktop.color-manager.",
+    "org.debian.pcsc-lite.",
+    "org.freedesktop.login1.set-self-linger",
+];
+
+/// The rule for `users` (the policy's seat users and the greeter account). Polkit's own JavaScript
+/// (ES5): prefixes, compared as `str::starts_with` would.
 pub fn rules(users: &[String]) -> String {
+    let json = |l: &[&str]| serde_json::to_string(l).expect("strings serialize");
     let list = serde_json::to_string(users).expect("strings serialize");
+    let (never, admin) = (json(NEVER), json(ADMIN));
     format!(
         "// Written by hyprseatd from /etc/hyprseat/policy.conf: do not edit.\n\
          // Seat users never suspend, power off or reboot the computer, nor block it; admins do.\n\
+         // What changes the computer for everyone (its network, disks, software, power) needs an admin.\n\
          polkit.addRule(function(action, subject) {{\n    \
              var users = {list};\n    \
-             if (users.indexOf(subject.user) >= 0 && /{ACTIONS}/.test(action.id))\n        \
-                 return polkit.Result.NO;\n\
+             var never = {never};\n    \
+             var admin = {admin};\n    \
+             function any(prefixes) {{\n        \
+                 for (var i = 0; i < prefixes.length; i++)\n            \
+                     if (action.id.indexOf(prefixes[i]) == 0)\n                \
+                         return true;\n        \
+                 return false;\n    \
+             }}\n    \
+             if (users.indexOf(subject.user) < 0)\n        \
+                 return polkit.Result.NOT_HANDLED;\n    \
+             if (any(never))\n        \
+                 return polkit.Result.NO;\n    \
+             if (any(admin))\n        \
+                 return polkit.Result.AUTH_ADMIN;\n    \
+             return polkit.Result.NOT_HANDLED;\n\
          }});\n"
     )
 }

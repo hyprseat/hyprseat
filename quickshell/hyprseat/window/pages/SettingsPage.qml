@@ -461,7 +461,7 @@ Page {
         }
         Line {
             label: T.tr("Notices to the seats")
-            hint: T.tr("For example when a stick can be unplugged")
+            hint: T.tr("For example when a drive can be unplugged")
 
             Toggle {
                 label: T.tr("Notices to the seats")

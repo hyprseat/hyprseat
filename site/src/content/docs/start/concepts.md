@@ -39,6 +39,7 @@ A **claim** is what a seat holds of the USB tree:
 |---|---|
 | `3-7:1532:0098` (`port:vendor:product`) | that device. A hub: with everything plugged into it, now or later. |
 | `3-10` (`port`) | whatever is plugged into that port. |
+| `bt:a4:c1:38:0e:5f:21` (`bt:address`) | that Bluetooth keyboard or mouse, already paired, through any adapter. |
 
 `hyprseat devices` lists the ports and what is on them. A device can be:
 
@@ -70,6 +71,11 @@ or hardwired stays built in: a hub on it works).
 
 Seat users never suspend, power off or reboot the computer. Suspending is the admin's; when the
 computer comes back, every seat comes back working.
+
+Of the seats that are not theirs, seat users see only the name, the number and colour, and whether
+someone is in: not who, nor the seat's screens and devices. The setups, which say who sits where,
+are the admins'. This is what Hyprseat tells; Linux itself still tells any local account who is
+signed in where (`loginctl`, `who`).
 
 ## The pieces
 

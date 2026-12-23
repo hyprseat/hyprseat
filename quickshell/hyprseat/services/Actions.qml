@@ -114,14 +114,62 @@ Singleton {
         });
     }
 
+    // moves some devices to a seat ("" back to the main seat), with one Undo for all of them
+    function moveMany(devices: var, seat: string): void {
+        if (devices.length === 1)
+            return root.move(devices[0], seat);
+        const back = devices.map(d => ({ device: d.id, seat: d.seat || null }));
+        let left = devices.length, moved = 0;
+        const one = () => {
+            if (--left === 0 && moved)
+                Notify.show(T.n("{n} device moved to {seat}", "{n} devices moved to {seat}", moved, { seat: seat || T.tr("Main") }), T.tr("Undo"), () => back.forEach(b => Service.act("assign", b)));
+        };
+        for (const d of devices)
+            Service.act("assign", { device: d.id, seat: seat || null }, () => {
+                moved++;
+                one();
+            }, e => {
+                Notify.error(e);
+                one();
+            });
+    }
+
     // ---- the questions before them ----
+
+    // where some devices go together; `done` runs once they are on their way
+    function askMoveMany(devices: var, done: var): void {
+        const at = devices.map(d => d.seat || "");
+        const options = [{ value: "", label: T.tr("Main"), sub: T.tr("Your desktop"), number: 1 }].concat(Model.seats.map(s => ({
+                        value: s.seat,
+                        label: s.seat,
+                        sub: s.user || "",
+                        number: s.number,
+                        colour: s.colour
+                    })));
+        Nav.ask("pick", {
+            title: T.n("Move {n} device", "Move {n} devices", devices.length),
+            sub: T.list(devices.map(d => Model.shortName(d))),
+            icon: "devices",
+            options: options,
+            value: at.every(s => s === at[0]) ? at[0] : null,
+            note: devices.some(d => d.hub) ? T.tr("With what is plugged into it, now and later.") : "",
+            action: T.tr("Move"),
+            run: v => {
+                const go = devices.filter(d => (d.seat || "") !== v);
+                if (go.length)
+                    root.moveMany(go, v);
+                if (done)
+                    done();
+            }
+        });
+    }
 
     // where a device goes: the main seat or a running seat
     function askMove(device: var): void {
         const options = [{ value: "", label: T.tr("Main"), sub: T.tr("Your desktop"), number: 1 }].concat(Model.seats.map(s => ({
                         value: s.seat,
                         label: s.seat,
-                        sub: s.user || T.tr("login screen"),
+                        sub: s.user || "",
                         number: s.number,
                         colour: s.colour
                     })));

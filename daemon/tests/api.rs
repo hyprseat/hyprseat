@@ -50,9 +50,31 @@ fn providers_are_asked_in_their_own_message() {
     let json = serde_json::to_string(&req).unwrap();
     assert_eq!(json, r#"{"lease":["HDMI-A-1","DP-2"],"seat":"tv"}"#);
     assert_eq!(serde_json::from_str::<ProviderRequest>(&json).unwrap(), req);
-    assert!(
-        serde_json::from_str::<ProviderRequest>(r#"{"lease":["x"],"seat":"y","z":1}"#).is_err()
+    // a newer daemon's field: the provider goes on without it
+    assert_eq!(
+        serde_json::from_str::<ProviderRequest>(r#"{"lease":["x"],"seat":"y","z":1}"#).unwrap(),
+        ProviderRequest {
+            lease: vec!["x".into()],
+            seat: "y".into()
+        }
     );
+}
+
+#[test]
+fn api_v1_only_grows() {
+    // what the daemon sends is read leniently: a newer daemon may add fields
+    assert_eq!(
+        serde_json::from_str::<Event>(r#"{"event":"seats","since":3}"#).unwrap(),
+        Event {
+            event: "seats".into()
+        }
+    );
+    let r: Response = serde_json::from_str(r#"{"ok":true,"version":1,"later":[1,2]}"#).unwrap();
+    assert_eq!(r.version, Some(1));
+    // what it is asked is read strictly: an older daemon says what it does not know
+    assert!(parse(r#"{"v":1,"op":"status","later":true}"#).is_err());
+    assert!(parse(r#"{"v":2,"op":"status"}"#).is_ok_and(|r| r.v == 2));
+    assert_eq!(VERSION, 1);
 }
 
 #[test]
@@ -186,8 +208,199 @@ fn m5_ops() {
         }
     );
     assert!(parse(r#"{"v":1,"op":"show"}"#).is_err());
-    // an event is one field
+    // an event is one field (a newer daemon's others are left: api_v1_only_grows)
     let e: Event = serde_json::from_str(r#"{"event":"seats"}"#).unwrap();
     assert!(EVENTS.contains(&e.event.as_str()));
-    assert!(serde_json::from_str::<Event>(r#"{"event":"seats","x":1}"#).is_err());
+}
+
+/// The same garbage every run, without a dependency: xorshift64*.
+struct Garbage(u64);
+
+impl Garbage {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next() as u8).collect()
+    }
+}
+
+fn refused_as_malformed(r: Result<Request, ApiError>, what: &[u8]) {
+    let e = r.expect_err(&String::from_utf8_lossy(what));
+    assert_eq!(
+        e.kind,
+        ErrorKind::Protocol,
+        "{}",
+        String::from_utf8_lossy(what)
+    );
+}
+
+#[test]
+fn hostile_requests_are_protocol_errors() {
+    let ops = [
+        Op::Hello,
+        Op::Status,
+        Op::Devices,
+        Op::Outputs,
+        Op::Policy,
+        Op::Watch,
+        Op::Provide,
+        Op::Start {
+            seat: "a".into(),
+            user: Some("u".into()),
+            outputs: vec!["HDMI-A-1".into()],
+            devices: vec!["3-7:1532:0098".into()],
+        },
+    ];
+    let seeds: Vec<Vec<u8>> = ops
+        .into_iter()
+        .map(|op| serde_json::to_vec(&Request { v: VERSION, op }).unwrap())
+        .collect();
+    let tokens: &[&[u8]] = &[
+        b"{",
+        b"}",
+        b"[",
+        b"]",
+        b",",
+        b":",
+        b"\"v\"",
+        b"\"op\"",
+        b"\"start\"",
+        b"\"seat\"",
+        b"1",
+        b"-1",
+        b"4294967296",
+        b"1e999",
+        b"null",
+        b"true",
+        b"\"\\ud800\"",
+        b"\"\\u0000\"",
+        b"\xff",
+        b" ",
+        b"\"",
+    ];
+    let mut g = Garbage(0x5eed_f00d_ba55);
+    for round in 0..20_000 {
+        let data = match round % 4 {
+            // noise
+            0 => {
+                let n = g.below(300);
+                g.bytes(n)
+            }
+            // a request with a few bytes flipped, dropped or added
+            1 => {
+                let mut d = seeds[g.below(seeds.len())].clone();
+                for _ in 0..1 + g.below(6) {
+                    let at = g.below(d.len() + 1);
+                    match g.below(3) {
+                        0 if at < d.len() => d[at] = g.next() as u8,
+                        1 if at < d.len() => {
+                            d.remove(at);
+                        }
+                        _ => d.insert(at, g.next() as u8),
+                    }
+                }
+                d
+            }
+            // a request cut short
+            2 => {
+                let d = &seeds[g.below(seeds.len())];
+                d[..g.below(d.len())].to_vec()
+            }
+            // JSON's own pieces, in any order
+            _ => (0..g.below(40))
+                .flat_map(|_| tokens[g.below(tokens.len())].to_vec())
+                .collect(),
+        };
+        match request(&data, false) {
+            // garbling can make another valid request: then it is one, whole
+            Ok(r) => {
+                assert_eq!(r.v, VERSION);
+                let again = serde_json::to_vec(&r).unwrap();
+                assert_eq!(request(&again, false).unwrap(), r);
+            }
+            Err(_) => refused_as_malformed(request(&data, false), &data),
+        }
+    }
+}
+
+#[test]
+fn deep_huge_and_odd_requests_are_protocol_errors() {
+    let deep = "[".repeat(100_000);
+    let deep_field = format!(
+        r#"{{"v":1,"op":"start","seat":{}1{},"outputs":[],"devices":[]}}"#,
+        r#"{"a":"#.repeat(5_000),
+        "}".repeat(5_000)
+    );
+    let cases: Vec<Vec<u8>> = [
+        "",
+        " ",
+        "null",
+        "[]",
+        "\"status\"",
+        "{}",
+        r#"{"v":1}"#,
+        r#"{"op":"status"}"#,
+        r#"{"v":0,"op":"status"}"#,
+        r#"{"v":2,"op":"status"}"#,
+        r#"{"v":-1,"op":"status"}"#,
+        r#"{"v":4294967296,"op":"status"}"#,
+        r#"{"v":1e999,"op":"status"}"#,
+        r#"{"v":"1","op":"status"}"#,
+        r#"{"v":1,"op":"status","v":2}"#,
+        r#"{"v":1,"op":"status","extra":null}"#,
+        r#"{"v":1,"op":"STATUS"}"#,
+        r#"{"v":1,"op":"start","seat":1,"outputs":[],"devices":[]}"#,
+        r#"{"v":1,"op":"start","seat":"a","outputs":"DP-1","devices":[]}"#,
+        r#"{"v":1,"op":"status"} {"v":1,"op":"status"}"#,
+        r#"{"v":1,"op":"status"}x"#,
+        "\u{feff}{\"v\":1,\"op\":\"status\"}",
+        "{\"v\":1,\"op\":\"stat\0us\"}",
+        &deep,
+        &deep_field,
+    ]
+    .iter()
+    .map(|s| s.as_bytes().to_vec())
+    .chain([b"{\"v\":1,\"op\":\"\xc3\x28\"}".to_vec(), vec![0; 64]])
+    .collect();
+    for c in &cases {
+        refused_as_malformed(request(c, false), c);
+    }
+    // what does not fit in a datagram is refused before it is read, valid or not
+    let ok = br#"{"v":1,"op":"status"}"#;
+    assert_eq!(request(ok, false).unwrap().op, Op::Status);
+    let e = request(ok, true).unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (ErrorKind::Protocol, "message too large")
+    );
+}
+
+#[test]
+fn oversized_datagrams_are_cut_and_refused() {
+    use hyprseatd::unix::{recv, send, seqpacket_pair};
+    use std::time::Duration;
+    let (a, b) = seqpacket_pair().unwrap();
+    let wait = Some(Duration::from_secs(1));
+    // as much as fits: read whole, and judged for what it says
+    send(&a, &vec![b' '; MAX_MESSAGE], &[]).unwrap();
+    let d = recv(&b, MAX_MESSAGE, wait).unwrap();
+    assert!(!d.truncated && d.data.len() == MAX_MESSAGE);
+    refused_as_malformed(request(&d.data, d.truncated), b"spaces");
+    // one byte more: cut, and refused as such
+    let mut big = br#"{"v":1,"op":"status"}"#.to_vec();
+    big.resize(MAX_MESSAGE + 1, b' ');
+    send(&a, &big, &[]).unwrap();
+    let d = recv(&b, MAX_MESSAGE, wait).unwrap();
+    assert!(d.truncated && d.data.len() == MAX_MESSAGE);
+    let e = request(&d.data, d.truncated).unwrap_err();
+    assert_eq!(e.message, "message too large");
 }

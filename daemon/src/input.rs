@@ -13,6 +13,10 @@
 //! Built-in devices are never claimed: a claim must sit below a removable device (an external
 //! hub), or be a removable device or a hot-plug port itself. A port the firmware says nothing about
 //! ("unknown") is refused unless root's policy names it.
+//!
+//! A Bluetooth keyboard or mouse (already paired) is claimed by its address: the rules match its
+//! input devices and raw HID nodes by it, and the drivers of its HID devices are bound again in
+//! place of the unplug, so the connection stays up.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
@@ -138,15 +142,28 @@ impl fmt::Display for UsbId {
 
 /// What a seat claims: the USB subtree at `port`; with `kind` (vendor, product), only while that
 /// kind of device is on the port. Written `3-7` (a port) or `3-7:1532:0098` (a device, or a hub
-/// with everything plugged into it).
+/// with everything plugged into it). A Bluetooth device is claimed by its address, wherever it
+/// connects through: its `port` is `bt:<address>` (`bt:a4:c1:38:0e:5f:21`), with no kind.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Claim {
     pub port: String,
     pub kind: Option<(String, String)>,
 }
 
+/// The address in a Bluetooth device's `port` (`bt:<address>`).
+pub fn bt_address(port: &str) -> Option<&str> {
+    port.strip_prefix("bt:")
+}
+
 impl Claim {
     pub fn parse(s: &str) -> Option<Claim> {
+        if let Some(a) = bt_address(s) {
+            let c = Claim {
+                port: format!("bt:{}", a.to_ascii_lowercase()),
+                kind: None,
+            };
+            return check_claim(&c).ok().map(|_| c);
+        }
         let mut it = s.split(':');
         let port = it.next()?.to_string();
         let kind = match (it.next(), it.next(), it.next()) {
@@ -161,8 +178,16 @@ impl Claim {
     pub fn device(id: &UsbId) -> Claim {
         Claim {
             port: id.port.clone(),
-            kind: Some((id.vendor.clone(), id.product.clone())),
+            // a Bluetooth address is the device itself
+            kind: bt_address(&id.port)
+                .is_none()
+                .then(|| (id.vendor.clone(), id.product.clone())),
         }
+    }
+
+    /// The Bluetooth device's address, for a Bluetooth claim.
+    pub fn bluetooth(&self) -> Option<&str> {
+        bt_address(&self.port)
     }
 
     /// The port is this claim's or below it.
@@ -211,6 +236,9 @@ pub enum Removable {
     Unknown,
 }
 
+/// A device a claim can hold. On USB: what is on `id.port`. A Bluetooth input device connected
+/// now has `bt:<address>` for a port, the vendor and product it says it is, and its (first) HID
+/// device for `sysfs`.
 #[derive(Clone, Debug)]
 pub struct UsbDevice {
     pub id: UsbId,
@@ -262,7 +290,25 @@ fn valid_hex4(s: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+/// Six lowercase hex pairs, as the kernel writes a Bluetooth address (`uniq`).
+fn valid_bt(a: &str) -> bool {
+    let parts: Vec<&str> = a.split(':').collect();
+    parts.len() == 6
+        && parts.iter().all(|p| {
+            p.len() == 2
+                && p.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+}
+
 fn check_claim(c: &Claim) -> Result<()> {
+    if let Some(a) = c.bluetooth() {
+        return if valid_bt(a) && c.kind.is_none() {
+            Ok(())
+        } else {
+            Err(Error::Refused(format!("malformed claim {c}")))
+        };
+    }
     let kind_ok = c
         .kind
         .as_ref()
@@ -286,7 +332,63 @@ pub fn valid_seat(seat: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The HID devices of the Bluetooth device at `address` that have input devices now (none while
+/// it is not connected, or while their driver is being bound again), sorted. Classic ones hang from
+/// the adapter's connection, Low Energy ones from uhid (bluetoothd makes them).
+fn hid_dirs(host: &Host, address: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = bt_hids(host)
+        .into_iter()
+        .filter(|(a, ..)| a == address)
+        .map(|(_, dir, _)| dir)
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every Bluetooth HID device with input devices: its address, its directory, its uevent.
+fn bt_hids(host: &Host) -> Vec<(String, PathBuf, BTreeMap<String, String>)> {
+    let Ok(rd) = fs::read_dir(host.sys.join("bus/hid/devices")) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| {
+            let dir = fs::canonicalize(e.path()).ok()?;
+            let ev = parse_uevent(&dir.join("uevent"));
+            // HID_ID is <bus>:<vendor>:<product>, bus 0005 Bluetooth
+            ev.get("HID_ID")?.strip_prefix("0005:")?;
+            let address = ev.get("HID_UNIQ")?.to_ascii_lowercase();
+            (valid_bt(&address) && dir.join("input").is_dir()).then_some((address, dir, ev))
+        })
+        .collect()
+}
+
+/// The Bluetooth input device at `address`, if it is connected.
+fn bt_device(host: &Host, address: &str) -> Option<UsbDevice> {
+    let dir = hid_dirs(host, address).into_iter().next()?;
+    let ev = parse_uevent(&dir.join("uevent"));
+    let mut id = ev.get("HID_ID")?.split(':').skip(1);
+    // 0000046D: the low four digits, as USB writes them
+    let mut hex4 = || {
+        let v = id.next()?.to_ascii_lowercase();
+        Some(v[v.len().checked_sub(4)?..].to_string())
+    };
+    Some(UsbDevice {
+        id: UsbId {
+            port: format!("bt:{address}"),
+            vendor: hex4()?,
+            product: hex4()?,
+        },
+        name: ev.get("HID_NAME").cloned().unwrap_or_default(),
+        removable: Removable::Removable,
+        sysfs: dir,
+        hub: false,
+    })
+}
+
 fn device_at(host: &Host, port: &str) -> Option<UsbDevice> {
+    if let Some(a) = bt_address(port) {
+        return bt_device(host, a);
+    }
     let link = host.sys.join("bus/usb/devices").join(port);
     let vendor = read_trim(&link.join("idVendor"))?;
     let product = read_trim(&link.join("idProduct"))?;
@@ -307,7 +409,8 @@ fn device_at(host: &Host, port: &str) -> Option<UsbDevice> {
     })
 }
 
-/// Every USB device, hubs included, sorted by port.
+/// Every USB device, hubs included, sorted by port; then the Bluetooth input devices connected now,
+/// by address.
 pub fn list(host: &Host) -> io::Result<Vec<UsbDevice>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(host.sys.join("bus/usb/devices"))? {
@@ -319,6 +422,8 @@ pub fn list(host: &Host) -> io::Result<Vec<UsbDevice>> {
             out.push(d);
         }
     }
+    let addresses: BTreeSet<String> = bt_hids(host).into_iter().map(|(a, ..)| a).collect();
+    out.extend(addresses.iter().filter_map(|a| bt_device(host, a)));
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
@@ -404,6 +509,9 @@ pub fn with_peers(host: &Host, claims: &[Claim]) -> Vec<Claim> {
 /// removable device or a hot-plug port; an unknown one only if root's policy allows it.
 pub fn resolve_claim(host: &Host, c: &Claim) -> Result<()> {
     check_claim(c)?;
+    if c.bluetooth().is_some() {
+        return Ok(()); // never built in; paired or not, connected or not
+    }
     let here = device_at(host, &c.port);
     // a device claim may name a device not plugged in now (another may be on its port): what is
     // judged then is the port, as for a port claim
@@ -484,13 +592,17 @@ fn kind_of(name: &str) -> Option<NodeKind> {
 }
 
 /// Every device node of a USB device and of whatever is plugged into it (a hub's subtree): usbfs
-/// nodes, and every node of every subsystem below them.
+/// nodes, and every node of every subsystem below them. Of a Bluetooth device, those of all its
+/// HID devices.
 pub fn nodes(host: &Host, dev: &UsbDevice) -> io::Result<Vec<Node>> {
     let mut out = Vec::new();
     if let Some(n) = node_from(host, &dev.sysfs, NodeKind::Usbfs) {
         out.push(n);
     }
-    let mut stack = vec![dev.sysfs.clone()];
+    let mut stack = match bt_address(&dev.id.port) {
+        Some(a) => hid_dirs(host, a),
+        None => vec![dev.sysfs.clone()],
+    };
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
@@ -625,8 +737,17 @@ pub struct MainInput {
     /// A mouse, touchpad, pointing stick or tablet.
     pub pointer: bool,
     /// The USB devices it hangs from, nearest first (its own, then the hubs up to the root):
-    /// empty when it is not on USB (built in, PS/2, I2C, Bluetooth), where no claim reaches.
+    /// empty when it is not on USB (built in, PS/2, I2C, Bluetooth), where no USB claim reaches.
     pub usb: Vec<UsbId>,
+    /// Its address, for a Bluetooth device.
+    pub bt: Option<String>,
+}
+
+/// The address of a Bluetooth input device (`inputN`), from its bus and `uniq`.
+fn input_bt(input: &Path) -> Option<String> {
+    (read_trim(&input.join("id/bustype"))? == "0005").then_some(())?;
+    let a = read_trim(&input.join("uniq"))?.to_ascii_lowercase();
+    valid_bt(&a).then_some(a)
 }
 
 /// The main seat's keyboards and pointers now.
@@ -646,7 +767,9 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
         let Ok(dir) = fs::canonicalize(e.path()) else {
             continue;
         };
-        if dir.starts_with(&virt) {
+        // Bluetooth Low Energy devices are uhid's, so virtual ones too: they are real
+        let bt = dir.parent().and_then(input_bt);
+        if dir.starts_with(&virt) && bt.is_none() {
             continue;
         }
         let Some(node) = node_from(host, &dir, NodeKind::Evdev) else {
@@ -678,6 +801,7 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
                 keyboard,
                 pointer,
                 usb,
+                bt,
             });
         }
     }
@@ -689,13 +813,14 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
 /// does: they are the way back in.
 pub fn main_loses(main: &[MainInput], claims: &[Claim]) -> Option<&'static str> {
     let taken = |i: &MainInput| {
-        claims.iter().any(|c| {
-            i.usb.iter().any(|id| {
+        claims.iter().any(|c| match c.bluetooth() {
+            Some(a) => i.bt.as_deref() == Some(a),
+            None => i.usb.iter().any(|id| {
                 id.port == c.port
                     && c.kind
                         .as_ref()
                         .is_none_or(|(v, p)| id.vendor == *v && id.product == *p)
-            })
+            }),
         })
     };
     let loses = |is: fn(&MainInput) -> bool| {
@@ -915,27 +1040,48 @@ pub fn rules(seat: &str, claims: &[Claim], owners: impl Into<Owners>) -> Result<
     );
     let mut out =
         format!("# hyprseat: devices isolated for {seat}. Written and removed by hyprseatd.\n");
+    // a raw HID node (hidraw) has no address of its own: its HID device's is brought in
+    if claims.iter().any(|c| c.bluetooth().is_some()) {
+        out += &format!("ACTION!=\"remove\", {BT_HIDRAW}, IMPORT{{parent}}=\"HID_UNIQ\"\n");
+    }
     for c in claims {
         check_claim(c)?;
-        let mut parent = format!("KERNELS==\"{}\"", c.port);
-        if let Some((v, p)) = &c.kind {
-            parent += &format!(", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{p}\"");
+        let parents = match c.bluetooth() {
+            // its input devices, which carry its address, and its raw HID nodes
+            Some(a) => vec![
+                format!(
+                    "SUBSYSTEMS==\"input\", ATTRS{{uniq}}==\"{a}\", ATTRS{{id/bustype}}==\"0005\""
+                ),
+                format!("{BT_HIDRAW}, ENV{{HID_UNIQ}}==\"{a}\""),
+            ],
+            None => {
+                let mut parent = format!("KERNELS==\"{}\"", c.port);
+                if let Some((v, p)) = &c.kind {
+                    parent += &format!(", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{p}\"");
+                }
+                vec![parent]
+            }
+        };
+        for parent in parents {
+            // the first OWNER:= wins: the broker's sound cards, then the user's nodes, then root's
+            if let Some(uid) = owners.sound {
+                out += &format!(
+                    "ACTION!=\"remove\", {parent}, SUBSYSTEM==\"sound\", TAG==\"uaccess\", ENV{{{BROKER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
+                );
+            }
+            if let Some(uid) = owners.user {
+                out += &format!(
+                    "ACTION!=\"remove\", {parent}, TAG==\"uaccess\", ENV{{{USER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
+                );
+            }
+            out += &format!("ACTION!=\"remove\", {parent}, {tail}\n");
         }
-        // the first OWNER:= wins: the broker's sound cards, then the user's nodes, then root's
-        if let Some(uid) = owners.sound {
-            out += &format!(
-                "ACTION!=\"remove\", {parent}, SUBSYSTEM==\"sound\", TAG==\"uaccess\", ENV{{{BROKER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
-            );
-        }
-        if let Some(uid) = owners.user {
-            out += &format!(
-                "ACTION!=\"remove\", {parent}, TAG==\"uaccess\", ENV{{{USER_NODE}}}=\"1\", OWNER:=\"{uid}\"\n"
-            );
-        }
-        out += &format!("ACTION!=\"remove\", {parent}, {tail}\n");
     }
     Ok(out)
 }
+
+/// A raw HID node of a Bluetooth HID device.
+const BT_HIDRAW: &str = "SUBSYSTEM==\"hidraw\", SUBSYSTEMS==\"hid\", KERNELS==\"0005:*\"";
 
 /// The claims of a rules file we wrote (and of the M2 format, one device per `usb` line).
 pub fn parse_rules(text: &str) -> Vec<Claim> {
@@ -947,7 +1093,10 @@ pub fn parse_rules(text: &str) -> Vec<Claim> {
     let mut out: Vec<Claim> = text
         .lines()
         .filter_map(|l| {
-            let (port, v, p) = if l.starts_with("SUBSYSTEM==\"usb\"") {
+            let bt = field(l, "ATTRS{uniq}==\"").or_else(|| field(l, "ENV{HID_UNIQ}==\""));
+            let (port, v, p) = if let Some(a) = bt.filter(|_| l.contains("ENV{ID_SEAT}")) {
+                (format!("bt:{a}"), None, None)
+            } else if l.starts_with("SUBSYSTEM==\"usb\"") {
                 (
                     field(l, "KERNEL==\"")?,
                     field(l, "ATTR{idVendor}==\""),
@@ -1037,6 +1186,10 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
 /// again. Returns once it is back and udev has processed its events.
 pub fn replug(host: &Host, c: &Claim) -> Result<()> {
     check_claim(c)?;
+    if let Some(a) = c.bluetooth() {
+        rebind(host, a)?;
+        return udevadm(host, &["settle", "--timeout=10"]);
+    }
     let port = fs::canonicalize(host.sys.join("bus/usb/devices").join(&c.port).join("port"))?;
     let present = || present(host, c).is_some();
 
@@ -1061,10 +1214,43 @@ pub fn replug(host: &Host, c: &Claim) -> Result<()> {
     udevadm(host, &["settle", "--timeout=10"])
 }
 
+/// A Bluetooth device's replug: the drivers of its HID devices let them go and take them again,
+/// so their input devices and raw nodes are made anew (and descriptors of the old ones are dead)
+/// while the connection stays up. Returns once they are back.
+fn rebind(host: &Host, address: &str) -> Result<()> {
+    let dirs = hid_dirs(host, address);
+    for dir in &dirs {
+        let name = dir.file_name().unwrap_or_default();
+        // as for a port: should we die in between, the next start binds it again
+        let pending = host.rules_dir.join(format!(
+            "72-hyprseat-rebind-{}.pending",
+            name.to_string_lossy()
+        ));
+        fs::write(&pending, name.as_encoded_bytes())?;
+        if let Ok(driver) = fs::canonicalize(dir.join("driver")) {
+            fs::write(driver.join("unbind"), name.as_encoded_bytes())?;
+        }
+        fs::write(
+            host.sys.join("bus/hid/drivers_probe"),
+            name.as_encoded_bytes(),
+        )?;
+        let _ = fs::remove_file(&pending);
+    }
+    if !wait_until(Duration::from_secs(10), || {
+        dirs.iter().all(|d| d.join("input").is_dir())
+    }) {
+        return Err(Error::Timeout(format!("bt:{address} did not come back")));
+    }
+    Ok(())
+}
+
 /// `replug` of several claims at once: their ports go down together and come back together, so a
 /// start or a stop waits for one enumeration, not one per claim (a USB 3 hub is two). A claim on
-/// a port below another's comes back with it.
+/// a port below another's comes back with it. Bluetooth devices are bound again first.
 pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
+    for a in claims.iter().filter_map(Claim::bluetooth) {
+        rebind(host, a)?;
+    }
     let below = |c: &Claim| {
         claims
             .iter()
@@ -1072,7 +1258,7 @@ pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
     };
     let here: Vec<&Claim> = claims
         .iter()
-        .filter(|c| present(host, c).is_some() && !below(c))
+        .filter(|c| c.bluetooth().is_none() && present(host, c).is_some() && !below(c))
         .collect();
     let mut ports = Vec::new();
     for c in &here {
@@ -1134,12 +1320,37 @@ fn pending_path(host: &Host, port: &str) -> PathBuf {
         .join(format!("72-hyprseat-replug-{port}.pending"))
 }
 
+/// Whether `name` is a Bluetooth HID device's, as the kernel names them: `0005:046D:B342.0004`.
+fn valid_bt_hid(name: &str) -> bool {
+    let Some((ids, n)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let hex = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let parts: Vec<&str> = ids.split(':').collect();
+    parts.len() == 3 && parts[0] == "0005" && hex(parts[1], 4) && hex(parts[2], 4) && hex(n, 4)
+}
+
 /// Enables again the ports a replug left disabled (the process doing it died in between), and waits
-/// for their devices to come back. Returns the ports it enabled.
+/// for their devices to come back; binds again the Bluetooth HID devices a rebind left without a
+/// driver. Returns the ports it enabled and the devices (`bt:<address>`) it bound.
 pub fn enable_pending_ports(host: &Host) -> Result<Vec<String>> {
     let mut done = Vec::new();
     for e in fs::read_dir(&host.rules_dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(hid) = name
+            .strip_prefix("72-hyprseat-rebind-")
+            .and_then(|n| n.strip_suffix(".pending"))
+        {
+            let dir = host.sys.join("bus/hid/devices").join(hid);
+            if valid_bt_hid(hid) && dir.exists() && !dir.join("driver").exists() {
+                fs::write(host.sys.join("bus/hid/drivers_probe"), hid)?;
+                let ev = parse_uevent(&dir.join("uevent"));
+                let address = ev.get("HID_UNIQ").map(|a| a.to_ascii_lowercase());
+                done.push(format!("bt:{}", address.unwrap_or_else(|| hid.to_string())));
+            }
+            let _ = fs::remove_file(e.path());
+            continue;
+        }
         let Some(port) = name
             .strip_prefix("72-hyprseat-replug-")
             .and_then(|n| n.strip_suffix(".pending"))

@@ -16,7 +16,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed
           base-devel git rust gtk4 libadwaita pango cairo wayland wayland-protocols
-          libxkbcommon systemd gettext appstream desktop-file-utils shellcheck
+          libxkbcommon systemd gettext appstream desktop-file-utils shellcheck cargo-deny
       - uses: actions/checkout@v5
       - name: Format
         run: cargo fmt --all --check
@@ -24,6 +24,9 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Unit tests
         run: cargo test --locked
+      - name: Crates
+        # RustSec's advisories, the licences and the sources deny.toml allows
+        run: cargo deny --locked check
       - name: Lease agent
         run: make -C agent
       - name: Translations
@@ -35,4 +38,6 @@ jobs:
       - name: Scripts
         run: |
           for s in scripts/*.sh packaging/sddm/hyprseat-login-compositor; do bash -n "$s"; done
+          sh -n packaging/arch/hyprseat-compositor-check
           shellcheck -S error scripts/*.sh packaging/sddm/hyprseat-login-compositor
+          shellcheck -S error -s sh packaging/arch/hyprseat-compositor-check

@@ -1,0 +1,16 @@
+#!/bin/sh
+# What `hyprseat doctor` checks of the compositor, for pacman's hook (hyprseat-compositor.hook):
+# that Hyprseat's Hyprland loads, every library found and every symbol bound (a library can keep
+# its name and lose a symbol). Its --version only prints, root or not. A warning, never a failure:
+# the transaction is done by then.
+#
+#   hyprseat-compositor-check [<compositor>]
+hyprland=${1:-/opt/hyprseat/bin/Hyprland}
+[ -x "$hyprland" ] || exit 0
+if err=$(LD_BIND_NOW=1 "$hyprland" --version 2>&1 >/dev/null); then
+    exit 0
+fi
+echo "warning: Hyprseat's Hyprland does not start: $(printf '%s\n' "$err" | head -n 1)"
+echo "warning: the seats and the login screen need it: rebuild hyprseat-compositor (or -git) against"
+echo "warning: the libraries now installed, or update it; then \`hyprseat doctor\` says whether it starts"
+exit 0

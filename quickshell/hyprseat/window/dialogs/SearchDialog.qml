@@ -32,7 +32,8 @@ Rectangle {
     readonly property var all: {
         const out = [];
         const admin = Service.admin;
-        for (const o of Service.outputs.filter(x => x.connected)) {
+        // someone at a seat finds their seat and their drives, as their sidebar has them
+        for (const o of admin ? Service.outputs.filter(x => x.connected) : []) {
             const name = Model.outputName(o);
             const lent = !o.seat && !o.enabled;
             const where = o.seat ? T.f("at {seat}", { seat: o.seat }) : lent ? T.tr("free, lent by your desktop") : T.tr("on your desktop");
@@ -45,6 +46,10 @@ Rectangle {
                 out.push({ g: "actions", icon: "screen_share", label: T.f("Lend the {screen}", { screen: name }), sub: T.tr("For the seats: your windows move to your other screens"), t: o.name, run: () => Nav.ask("lend", { output: o.name }), page: ["screens", o.name] });
         }
         for (const s of Model.seats) {
+            if (s.hidden) {
+                out.push({ g: "seats", icon: "chair", label: s.seat, sub: Model.stateTag(s.view, s).label, t: s.seat, page: ["seats", ""] });
+                continue;
+            }
             const screens = s.outputs.map(x => Model.outputNameOf(x)).join(", ");
             out.push({ g: "seats", icon: "chair", label: s.seat, sub: (s.user || T.tr("login screen")) + (screens ? " · " + screens : ""), t: s.user + " " + screens, page: ["seat", s.seat] });
             out.push({ g: "actions", icon: "visibility", label: T.f("Show {seat}", { seat: s.seat }), sub: T.tr("Its name on its screens"), t: s.seat, run: () => Actions.show(s), page: ["seat", s.seat] });
@@ -55,7 +60,7 @@ Rectangle {
         }
         if (admin)
             out.push({ g: "actions", icon: "add", label: T.tr("New seat"), sub: T.tr("A screen, a keyboard and a mouse for someone else"), t: "create", run: () => Nav.open("new-seat", ""), page: ["new-seat", ""] });
-        for (const d of Service.devices.filter(x => !(x.kinds || []).includes("storage"))) {
+        for (const d of admin ? Service.devices.filter(x => !(x.kinds || []).includes("storage")) : []) {
             const holder = d.seat || T.tr("Main");
             out.push({ g: "devices", icon: Model.deviceIcon(d), label: Model.name(d), sub: Model.port(d) + " · " + holder + (d.present ? "" : " · " + T.tr("unplugged")), t: d.name + " " + d.id + " " + (d.kinds || []).join(" "), page: ["devices", d.id] });
             if (admin && d.selectable && d.removable !== "fixed")
@@ -70,11 +75,13 @@ Rectangle {
         }
         const p = Service.policy || {};
         const people = (p.admins || []).concat((p.users || []).filter(u => !(p.admins || []).includes(u)));
-        for (const u of people) {
+        for (const u of admin ? people : []) {
             const at = Model.seatOfUser(u);
-            out.push({ g: "people", icon: "person", label: u, sub: Model.roleLabel(u) + " · " + (at ? T.f("at {seat}", { seat: at.seat }) : u === Service.me ? T.tr("on the main seat") : T.tr("not signed in")), t: "", page: ["people", u] });
+            // where someone else is, is for admins to see
+            const where = !admin && u !== Service.me ? "" : at ? T.f("at {seat}", { seat: at.seat }) : u === Service.me ? T.tr("on the main seat") : T.tr("not signed in");
+            out.push({ g: "people", icon: "person", label: u, sub: Model.roleLabel(u) + (where ? " · " + where : ""), t: "", page: ["people", u] });
         }
-        for (const [page, label, icon] of [["seats", T.tr("Seats"), "chair"], ["screens", T.tr("Screens"), "desktop_windows"], ["devices", T.tr("Devices"), "keyboard"], ["drives", T.tr("Drives"), "usb"], ["setups", T.tr("Setups"), "bookmarks"], ["people", T.tr("People"), "group"], ["system", T.tr("System"), "monitor_heart"], ["settings", T.tr("Settings"), "settings"]])
+        for (const [page, label, icon] of [["seats", T.tr("Seats"), "chair"], ["screens", T.tr("Screens"), "desktop_windows"], ["devices", T.tr("Devices"), "keyboard"], ["drives", T.tr("Drives"), "usb"], ["setups", T.tr("Setups"), "bookmarks"], ["people", T.tr("People"), "group"], ["system", T.tr("System"), "monitor_heart"], ["settings", T.tr("Settings"), "settings"]].filter(([page]) => admin || ["seats", "drives", "settings"].includes(page)))
             out.push({ g: "pages", icon: icon, label: label, sub: T.tr("Page"), t: page, page: [page, ""] });
         return out;
     }

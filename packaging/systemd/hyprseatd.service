@@ -8,6 +8,27 @@ Wants=systemd-logind.service
 ExecStart=/opt/hyprseat/bin/hyprseatd
 Restart=on-failure
 RestartSec=2
+# The seats outlive a restart or a crash of the daemon (docs/design/restart.md). Their compositors
+# run in their logind sessions' scopes, out of this cgroup, so stopping it kills none of them;
+# what each seat's thread holds that cannot be opened again (its compositor's channels, its lease,
+# its input) waits in systemd's store for the next daemon: 16 seats, 32 descriptors each. A
+# restart keeps them; a stop ends the seats as before. It tells systemd when it listens, over the
+# same socket.
+Type=notify
+NotifyAccess=main
+FileDescriptorStoreMax=512
+FileDescriptorStorePreserve=yes
+
+# Sandboxing: none, on purpose (systemd-analyze security calls it UNSAFE, and is right about the
+# daemon alone). Every seat's desktop is the daemon's child: the namespaces, seccomp filters,
+# no_new_privs, capability bounding set and limits a service is given pass to it. ProtectSystem=,
+# ProtectHome=, PrivateTmp=, PrivateDevices= and the Protect*= that remount would also keep the
+# sticks it mounts from the computer's own desktop; NoNewPrivileges=, RestrictSUIDSGID= and
+# CapabilityBoundingSet= would break sudo, su and fusermount3 at a seat, SystemCallArchitectures=
+# 32-bit games, MemoryDenyWriteExecute= browsers' JavaScript, RestrictNamespaces= their sandbox,
+# IPAddressDeny= sign-ins that go through LDAP or Kerberos. What a seat user may not do to the
+# computer is kept by polkit's rule and the bus policy the daemon writes, not here.
+# docs/design/security.md
 
 [Install]
 WantedBy=multi-user.target

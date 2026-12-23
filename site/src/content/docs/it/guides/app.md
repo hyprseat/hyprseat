@@ -36,7 +36,8 @@ KDE…). Il servizio utente `hyprseat-panel` la avvia con la tua sessione.
 La prima volta che si apre, accompagna in ciò che serve: la sessione con le patch, il servizio, i
 pezzi che aggiunge a Hyprland, l'icona all'accesso.
 
-Anche chi usa una postazione può aprire la finestra, in sola lettura.
+Anche chi usa una postazione può aprire la finestra, in sola lettura. Delle altre postazioni vede
+se sono libere o occupate, non chi c'è; la pagina **Setup** è degli admin.
 
 ## Il pannello
 

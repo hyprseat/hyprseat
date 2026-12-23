@@ -36,7 +36,8 @@ KDE…). The user service `hyprseat-panel` starts it with your session.
 The first time it opens, it walks through what is needed: the patched session, the service, the
 pieces it adds to Hyprland, the icon at sign-in.
 
-Seat users may open the window too: they see it read-only.
+Seat users may open the window too: they see it read-only. Of the other seats they see whether
+each is free or in use, not who is in; the **Setups** page is the admins'.
 
 ## The panel
 

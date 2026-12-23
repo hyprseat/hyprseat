@@ -28,6 +28,23 @@ Your desktop always keeps a keyboard and a mouse, as it keeps a screen: its last
 back in. Built-in keyboards and touchpads never move. On a desktop PC, where none is built in, plug
 in a keyboard and a mouse for each seat.
 
+## Bluetooth keyboards and mice
+
+A Bluetooth keyboard or mouse already paired from your desktop (its settings, or `bluetoothctl`)
+can go to a seat too. It is named by its address, `bt:<address>`, and listed while it is
+connected, with its battery when it reports one:
+
+```sh
+hyprseat devices                      # bt:a4:c1:38:0e:5f:21 ... keyboard
+hyprseat assign bt:a4:c1:38:0e:5f:21 tv
+hyprseat start tv --output HDMI-A-1 --device bt:a4:c1:38:0e:5f:21 --device bt:f0:1d:bc:22:7a:40
+```
+
+It stays the seat's when it turns off and connects again, through whichever adapter. Pairing stays
+yours: Hyprseat never pairs, connects or forgets a device. Moving it does not drop the connection:
+the device is made anew in the kernel, so what had it open stops receiving from it. If it is your
+desktop's last keyboard or mouse, it stays, as a USB one does.
+
 ## Share
 
 ```sh

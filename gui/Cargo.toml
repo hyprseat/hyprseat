@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Hyprseat's interface: the bridge to hyprseatd, the tray icon, and the way to open it"
+# built with the daemon it talks to, never alone: not for crates.io
+publish = false
 
 [dependencies]
 hyprseatd = { path = "../daemon" }

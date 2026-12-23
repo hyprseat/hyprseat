@@ -49,12 +49,14 @@ you have screens for.
 - Several at once, each user in a normal logind session of their own (`/run/user/<uid>`, user bus).
 - A seat with several monitors runs on those plugged in and takes the others as they come.
 - Seats outlive your compositor: they wait without a picture and get their screens back.
+- Seats outlive the service too: restarting it for an upgrade, or a crash, leaves them running.
 
 **Devices**
 - Give a seat a device, a whole hub, or a port (whatever gets plugged in there), and move it to
   another seat while it is in use.
 - Share a device with the seats you choose: a headset, a webcam, a USB stick, read-only for some.
 - A device unplugged and plugged back on the same port stays with its seat.
+- Bluetooth keyboards and mice, paired from your desktop, go to a seat by their address.
 
 **Sound and storage**
 - A monitor's HDMI audio follows the seat that holds it, or goes wherever you send it.
@@ -63,7 +65,9 @@ you have screens for.
 
 **Safety**
 - Seat users are never root and get no extra groups; they never open a device node themselves.
-- Seat users can't suspend, power off or reboot the computer (polkit).
+- Seat users can't suspend, power off or reboot the computer, nor change its network, disks,
+  software or Bluetooth for everyone (polkit and a bus policy).
+- Seat users see the other seats only as free or in use: not who is there, nor with what.
 - Built-in keyboards and touchpads, power buttons and internal devices are never taken.
 - `hyprseat recover` gives back whatever no seat holds.
 
@@ -112,6 +116,9 @@ flowchart LR
 | Encrypted sticks unlocked at a seat; formatting a stick | | ✅ |
 | A desktop for someone without their own (launcher, terminal, browser) | | ✅ |
 | Your desktop keeps its last screen (and, unit-tested, its last keyboard and mouse) | | ✅ |
+| Seats outlive a restart or a crash of the service | | ✅ |
+| Bluetooth keyboards and mice given to a seat (emulated ones) | | ✅ |
+| Seat users see the other seats only as free or in use, and are kept off BlueZ | | ✅ |
 | Tray icon, settings (language, size, colours) | ✅ | ✅ |
 
 *Automated tests* run the real kernel DRM on a virtual device (VKMS) and real USB through emulated
@@ -203,7 +210,7 @@ next time the login screen starts.
 |---|---|
 | `start <seat> --output <o>... --device <claim>... [--user <u>]` | a seat; without `--user` it shows the login screen |
 | `stop <seat>` · `status` | end a seat · list seats |
-| `devices` · `outputs` | USB devices, hubs and ports · screens; and who holds them |
+| `devices` · `outputs` | USB devices, hubs and ports, Bluetooth keyboards and mice · screens; and who holds them |
 | `identify` | press a key or move a mouse: it names that device |
 | `show <output>` | the name of its seat on that screen, for a few seconds |
 | `lend <output>` · `reclaim <output>` | take a screen off your desktop for the seats · put it back where it was |
@@ -218,6 +225,7 @@ next time the login screen starts.
 | `login-screen [on\|off]` | this computer's login screen lending the seats their screens |
 | `provide` | lend your session's screens to the seats (the user service runs it) |
 | `recover` · `doctor` | give back what no seat holds · check the system |
+| `report [<file>]` | what to attach to a bug report, without names, home folders or addresses |
 | `help [<command>]` | the commands; `man hyprseat` says more |
 
 A *claim* is `<port>:<vendor>:<product>` for one device (a hub with everything on it), or `<port>`
@@ -242,6 +250,11 @@ for whatever is plugged in there.
   Hyprland's and Aquamarine's new releases. More hardware (other GPUs, desktops) comes with use.
 - [x] **M11**: a seat with screens on two graphics cards (a hybrid laptop's ports are split
   between them): a lease of each, one card drawing for the other.
+- [x] **M12**: a seat's screen layout (position, scale, rotation, mode), kept for that seat.
+- [x] **Toward 1.0**: the room view; seats private to each other; a restart of the service that
+  keeps the seats; Bluetooth keyboards and mice; seat users kept from changing the computer for
+  everyone; `hyprseat report`; API v1 frozen; a release in one command.
+- [ ] **1.0**: the end-to-end tests in CI, the beta in daily use; then tests on more hardware.
 
 ## Repository
 

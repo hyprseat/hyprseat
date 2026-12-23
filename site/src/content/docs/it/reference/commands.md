@@ -22,7 +22,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | Comando | Fa |
 |---|---|
 | `status` | le postazioni: nome, stato, schermi, utente, dispositivi |
-| `devices` | dispositivi USB, hub e porte: cos'è ognuno (tastiera, puntatore, touchpad, controller, audio, webcam, archiviazione, hub) e chi lo tiene. Un dispositivo di una postazione staccato compare col nome che aveva. L'ultimo campo è ciò che dice il kernel: batteria e carica, velocità ed energia, cos'altro offre. I numeri di serie non vengono mostrati. |
+| `devices` | dispositivi USB, hub e porte, e le tastiere e i mouse Bluetooth connessi ora (`bt:<indirizzo>`): cos'è ognuno (tastiera, puntatore, touchpad, controller, audio, webcam, archiviazione, hub) e chi lo tiene. Un dispositivo di una postazione staccato compare col nome che aveva. L'ultimo campo è ciò che dice il kernel: batteria e carica, velocità ed energia, cos'altro offre. I numeri di serie non vengono mostrati. |
 | `outputs` | i connettori delle schede video: se c'è un monitor, quale, e la postazione a cui appartiene |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | aspetta un tasto, un clic o un movimento su un dispositivo che una postazione potrebbe prendere e che nessuno tiene, e lo nomina. Non legge cosa premi. `--held` ascolta anche i dispositivi di postazioni e condivisioni, e dice di chi sono. |
 | `notices` | cosa ti è stato detto negli ultimi dieci minuti |
@@ -95,6 +95,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `settings [transition on\|off] [notices on\|off] [countdown on\|off] [terminal <programma>\|auto]` | [ciò che vale per tutto il computer](/hyprseat/it/reference/settings/#per-tutto-il-computer). Tutti leggono; gli admin cambiano. |
 | `recover` | ridà l'input che nessuna postazione tiene (lasciato da un servizio morto) e riabilita le porte che un ricollegamento ha lasciato spente |
 | `doctor [--json]` | cosa serve a una postazione e cosa manca; non cambia nulla. `--json` per i programmi, con le versioni in uso. |
+| `report [<file>]` | scrive cosa allegare a una segnalazione di bug (`hyprseat-report.txt` se non dici altro): versioni, `doctor`, schede grafiche e connettori, l'albero USB e i dispositivi Bluetooth senza numeri di serie, quanti admin, utenti, postazioni e setup, le ultime righe del log del servizio. Nomi degli account, cartelle home, il nome del computer e gli indirizzi hardware vengono sostituiti. Leggilo prima di allegarlo. |
 | `pieces [--conf]` | stampa [ciò che l'interfaccia aggiunge a Hyprland](/hyprseat/it/reference/runtime-pieces/), in Lua o (`--conf`) per hyprland.conf |
 
 ## Ambiente

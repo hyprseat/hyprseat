@@ -386,7 +386,7 @@ Page {
                         Layout.fillWidth: true
                         style: "sub"
                         wrapMode: Text.Wrap
-                        text: deskCard.running ? T.f("{port} · {seat}: nothing on it opens (not formatted, or a filesystem Hyprseat does not know)", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : deskCard.d.seat ? T.f("{port} · for {seat}, when it starts", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : T.f("{port} · on the main seat: your desktop opens it, as any stick", { port: Model.port(deskCard.d) })
+                        text: deskCard.running ? T.f("{port} · {seat}: nothing on it opens (not formatted, or a filesystem Hyprseat does not know)", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : deskCard.d.seat ? T.f("{port} · for {seat}, when it starts", { port: Model.port(deskCard.d), seat: deskCard.d.seat }) : T.f("{port} · on the main seat: your desktop opens it, as any drive", { port: Model.port(deskCard.d) })
                     }
                 }
                 Btn {
@@ -446,7 +446,7 @@ Page {
             Txt {
                 Layout.alignment: Qt.AlignHCenter
                 color: Theme.onv
-                text: T.tr("No stick or disk plugged into a seat.")
+                text: T.tr("No drive plugged into a seat.")
             }
         }
     }

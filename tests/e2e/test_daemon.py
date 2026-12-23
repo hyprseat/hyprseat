@@ -386,7 +386,7 @@ class Greeter:
 
 class Daemon(Process):
     def __init__(self, workdir, socket, policy, run_dir, pam_confdir, hyprland=B_HYPRLAND, greeter=None, polkit=None,
-                 audio=None, panel=False):
+                 audio=None, panel=False, bus_policy=None):
         super().__init__("hyprseatd", workdir)
         # in a scope of its own, as a service would be: logind opens no session inside another one,
         # and under sudo we are inside the invoking user's
@@ -394,6 +394,8 @@ class Daemon(Process):
                      "--policy", str(policy), "--run-dir", str(run_dir), "--hyprland", str(hyprland),
                      "--session-helper", str(SESSION), "--pam-confdir", str(pam_confdir),
                      "--polkit-rules", str(polkit or "none"),
+                     # never the real system bus's: it would reload with the test's lab users in it
+                     "--bus-policy", str(bus_policy or "none"),
                      # the users' doors to storage: never the real /run/media in tests
                      "--user-media", str(run_dir) + "-media",
                      "--setups", str(Path(workdir) / "setups.json"),
@@ -417,6 +419,49 @@ class Daemon(Process):
             self.proc = subprocess.Popen(self.args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         wait_for(lambda: self.socket.exists() or not self.alive(), 10, "hyprseatd to listen")
         assert self.alive(), self.tail()
+
+
+class ServiceDaemon(Daemon):
+    """hyprseatd as the system runs it: a service of systemd's (Type=notify) with a file descriptor
+    store, so that its seats outlive it (docs/design/restart.md)."""
+
+    started = 0  # a unit of its own each, never one systemd may still be collecting
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        ServiceDaemon.started += 1
+        self.unit = f"hyprseat-e2e-{os.getpid()}-{ServiceDaemon.started}"
+        assert self.args[:4] == ["systemd-run", "--scope", "--quiet", "--collect"]
+        self.args = ["systemd-run", f"--unit={self.unit}", "--quiet", "--collect", "--service-type=notify",
+                     "-p", "NotifyAccess=main", "-p", "FileDescriptorStoreMax=512",
+                     "-p", "FileDescriptorStorePreserve=yes", "-p", "Restart=on-failure", "-p", "RestartSec=1",
+                     "-p", f"StandardOutput=append:{self.log}", "-p", f"StandardError=append:{self.log}",
+                     *self.args[4:]]
+
+    def alive(self):
+        return subprocess.run(["systemctl", "is-active", "--quiet", self.unit]).returncode == 0
+
+    def main_pid(self):
+        out = subprocess.run(["systemctl", "show", "-P", "MainPID", self.unit], capture_output=True, text=True)
+        return int(out.stdout.strip() or 0)
+
+    def start(self):
+        self.socket.unlink(missing_ok=True)
+        # back once systemd has its READY=1
+        subprocess.run(self.args, stdin=subprocess.DEVNULL, check=True, timeout=60)
+        wait_for(lambda: self.socket.exists() or not self.alive(), 10, "hyprseatd to listen")
+        assert self.alive(), self.tail()
+
+    def restart(self):
+        subprocess.run(["systemctl", "restart", self.unit], check=True, timeout=60)
+
+    def kill(self, sig=signal.SIGKILL):
+        subprocess.run(["systemctl", "kill", "--kill-whom=main", f"--signal={int(sig)}", self.unit], check=False)
+
+    def stop(self, timeout=10.0):
+        # collected once stopped, and its store with it (a second stop finds nothing: quietly)
+        subprocess.run(["systemctl", "stop", self.unit], check=False, timeout=60, capture_output=True)
+        return 0
 
 
 class Provider(Process):
@@ -765,11 +810,14 @@ class DaemonSeat(unittest.TestCase):
 
     # --- crashes and refusals while a seat is starting: each must leave nothing behind
 
-    def restart_daemon(self, hyprland=B_HYPRLAND, greeter=None, polkit=None, audio=None, panel=False):
-        """Replaces the daemon with one that starts `hyprland` as B (and `greeter` on login screens)."""
+    def restart_daemon(self, hyprland=B_HYPRLAND, greeter=None, polkit=None, audio=None, panel=False,
+                       service=False, bus_policy=None):
+        """Replaces the daemon with one that starts `hyprland` as B (and `greeter` on login screens);
+        run as a service of systemd's with a file descriptor store if `service`."""
         self.daemon.stop()
-        self.daemon = self.spawn(Daemon(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir, hyprland,
-                                        greeter, polkit, audio, panel))
+        kind = ServiceDaemon if service else Daemon
+        self.daemon = self.spawn(kind(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir, hyprland,
+                                      greeter, polkit, audio, panel, bus_policy))
 
     def fake_b(self, body):
         """A compositor that misbehaves: a shell script the secondary user can run."""
@@ -1507,11 +1555,31 @@ class DaemonSeat(unittest.TestCase):
         events("setups")
         self.assertEqual(self.cli("setup", "save", "One", "--seat", "e2e1", "--starts", "login").returncode, 0)
         self.assertEqual(self.setups(), {"Both": (True, "manual", "e2e1,e2e2"), "One": (False, "login", "e2e1")})
-        # seat users may look, not save
+        # seat users may not save, nor see the setups: they say who sits where
         r = self.cli("setup", "save", "Mine", user=ids(u1))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("is not an admin", r.stderr)
-        self.assertIn("Both", self.cli("setups", user=ids(u1)).stdout)
+        r = self.cli("setups", user=ids(u1))
+        self.assertNotIn("Both", r.stdout)
+        self.assertIn("only admins see the setups", r.stdout)
+        # their own seat as it is; of the other, whether someone is in, not who nor with what
+        status = self.cli("status", user=ids(u1)).stdout
+        self.assertRegex(status, rf"e2e1\s+running\s+Virtual-2\s+user {u1}\s")
+        self.assertRegex(status, r"e2e2\s+running\s+-\s+in use\s+-\s+#\d+ colour \d+")
+        self.assertNotIn(u2, status)
+        self.assertNotIn("Virtual-3", status)
+        outputs = self.cli("outputs", user=ids(u1)).stdout
+        self.assertIn("Virtual-2", outputs)
+        self.assertNotIn("Virtual-3", outputs)
+        devices = self.cli("devices", user=ids(u1)).stdout
+        self.assertIn(self.mice[0].id, devices)
+        self.assertNotIn(self.mice[1].id, devices)
+        # an admin sees both as they are
+        status = self.cli("status").stdout
+        self.assertRegex(status, rf"e2e2\s+running\s+Virtual-3\s+user {u2}\s")
+        devices = self.cli("devices").stdout
+        self.assertIn(self.mice[0].id, devices)
+        self.assertIn(self.mice[1].id, devices)
 
         # One: e2e2 stops, e2e1 goes on untouched
         b1 = self.b_proc(u1)
@@ -1666,6 +1734,62 @@ class DaemonSeat(unittest.TestCase):
         self.assertNotIn(m1.id, self.cli("status").stdout)
         self.assertEqual(self.b_proc("mslab14"), b, "B restarted")
 
+    def test_bluetooth_keyboards_and_mice_go_to_a_seat_by_address(self):
+        ti = test_input
+        kb = ti.Uhid("hyprseat test bt keyboard", ti.BT_KEYBOARD, ti.KEYBOARD_RD, 0x5EF1)
+        self.addCleanup(kb.close)
+        bt = ti.Uhid("hyprseat test bt mouse", ti.BT_MOUSE, ti.MOUSE_RD, 0x5EF2)
+        self.addCleanup(bt.close)
+        kb_id, bt_id = f"bt:{kb.address}", f"bt:{bt.address}"
+        r = self.cli("devices")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listed = r.stdout
+        self.assertIn(kb_id, listed)
+        self.assertIn(bt_id, listed)
+        # identify names it (a nudge of one pixel: it is still the desktop's)
+        p = self.identify("--seconds", "15")
+        time.sleep(1)
+        bt.send(bytes([0, 1, 0]))
+        out, err = p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 0, f"{err}\n{self.daemon.tail(10)}")
+        self.assertEqual(out.split("\t")[:2], [bt_id, "pointer"])
+        self.start_a()
+
+        # a seat started with the Bluetooth keyboard, beside a USB mouse
+        r = self.cli("start", "e2e", "--user", "mslab14", "--output", "Virtual-2",
+                     "--device", self.mice[0].id, "--device", kb_id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        b = self.b_proc("mslab14")
+
+        def b_keyboards():
+            try:
+                return {k["name"] for k in json.loads(self.b_hyprctl("-j", "devices"))["keyboards"]}
+            except (ValueError, KeyError, StopIteration, OSError):
+                return set()
+
+        wait_for(lambda: "hyprseat-test-bt-keyboard" in b_keyboards(), 15, "B to get the Bluetooth keyboard")
+        self.assertEqual(ti.seat_of(kb.evdev()), "seat-hyprseat-e2e")
+
+        # the Bluetooth mouse, assigned while B runs: B gets it, and its events
+        r = self.cli("assign", bt_id, "e2e")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(20)}")
+        wait_for(lambda: ti.BT_MOUSE_NAME in (self.b_mice("mslab14") or set()), 10, "B to get the Bluetooth mouse")
+        self.assertEqual(ti.seat_of(bt.evdev()), "seat-hyprseat-e2e")
+        before = self.b_hyprctl("cursorpos")
+        for _ in range(5):
+            bt.send(bytes([0, 20, 10]))
+            time.sleep(0.02)
+        wait_for(lambda: self.b_hyprctl("cursorpos") != before, 5, "B's cursor to move with it")
+        self.assertIn(bt_id, self.cli("status").stdout)
+
+        # back to the admin, at once; B keeps running
+        r = self.cli("unassign", bt_id)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: ti.BT_MOUSE_NAME not in (self.b_mice("mslab14") or {ti.BT_MOUSE_NAME}), 10, "B to lose it")
+        wait_for(lambda: ti.seat_of(bt.evdev() or "") == "seat0", 15, "the mouse back on the primary seat")
+        self.assertEqual(self.b_proc("mslab14"), b, "B restarted")
+
     def test_seat_users_cannot_stop_the_computer(self):
         # a real rule, under a name of its own, gone after the test (polkit reloads on its own)
         rules = Path("/etc/polkit-1/rules.d/49-hyprseat-e2e.rules")
@@ -1682,7 +1806,26 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: may("CanSuspend", lab) == "no", 15, "polkit to refuse a seat user's suspend")
         for what in ("CanPowerOff", "CanReboot", "CanHibernate"):
             self.assertIn(may(what, lab), ("no", "na"), what)  # na: not available here (no swap)
-        self.assertNotEqual(may("CanSuspend", pwd.getpwuid(self.user[0]).pw_name), "no", "the admin still may")
+        admin = pwd.getpwuid(self.user[0]).pw_name
+        self.assertNotEqual(may("CanSuspend", admin), "no", "the admin still may")
+
+        def check(action, user):
+            """pkcheck's answer for a process of `user`: 0 yes, 1 no, 2 only with a password."""
+            return subprocess.run(["sh", "-c", 'exec pkcheck --action-id "$1" --process $$', "sh", action],
+                                  capture_output=True, text=True, timeout=30,
+                                  user=ids(user)[0], group=ids(user)[1], extra_groups=[]).returncode
+
+        # nor switch the computer's consoles; what changes it for everyone asks an admin; what a
+        # seat needs is polkit's, as before
+        self.assertEqual(check("org.freedesktop.login1.chvt", lab), 1)
+        self.assertEqual(check("org.freedesktop.NetworkManager.network-control", lab), 2)
+        self.assertEqual(check("org.freedesktop.RealtimeKit1.acquire-real-time", lab), 0)
+        self.assertNotEqual(check("org.freedesktop.login1.chvt", admin), 1, "the admin's consoles")
+        # and a seat still starts for them, under the rule
+        self.start_a()
+        self.assertIsNotNone(self.start_seat(user=lab), "B under the rule")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.seats.remove("e2e")
         # nor may a seat user block the admin's suspend
         r = subprocess.run(["systemd-inhibit", "--what=sleep", "--mode=block", "true"], capture_output=True,
                            text=True, timeout=30, user=ids(lab)[0], group=ids(lab)[1], extra_groups=[])
@@ -1695,6 +1838,76 @@ class DaemonSeat(unittest.TestCase):
         if not others:
             wait_for(lambda: may("CanSuspend", lab) != "no", 15, "polkit to follow the policy")
         self.assertNotIn(f'"{lab}"', rules.read_text())
+
+    def test_seat_users_are_kept_off_bluez(self):
+        # the daemon's policy, read by a bus of the test's own that lets anyone call BlueZ, as BlueZ's
+        # own policy does; never the system bus's, which would apply it to the lab users
+        bus = self.root / "bus"
+        bus.mkdir(mode=0o755)
+        policy = bus / "hyprseat.conf"
+        self.restart_daemon(bus_policy=policy)
+        lab = self.users[0]
+        admin = pwd.getpwuid(self.user[0]).pw_name
+        wait_for(lambda: policy.exists() and f'"{lab}"' in policy.read_text(), 15, "the daemon to write its policy")
+        sock = bus / "socket"
+        (bus / "bus.conf").write_text(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>system</type>
+  <listen>unix:path={sock}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow user="*"/>
+    <deny own="*"/>
+    <deny send_type="method_call"/>
+    <allow send_type="signal"/>
+    <allow send_requested_reply="true" send_type="method_return"/>
+    <allow send_requested_reply="true" send_type="error"/>
+    <allow receive_type="method_call"/>
+    <allow receive_type="method_return"/>
+    <allow receive_type="error"/>
+    <allow receive_type="signal"/>
+    <allow send_destination="org.freedesktop.DBus"/>
+    <allow send_destination="org.bluez"/>
+    <allow send_destination="org.example.Neighbour"/>
+  </policy>
+  <policy user="root">
+    <allow own="org.bluez"/>
+    <allow own="org.example.Neighbour"/>
+  </policy>
+  <include>{policy}</include>
+</busconfig>
+""")
+        daemon = subprocess.Popen(["dbus-daemon", "--config-file", str(bus / "bus.conf"), "--nofork"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(daemon.wait, 10)
+        self.addCleanup(daemon.terminate)
+        wait_for(sock.exists, 10, "the test's bus")
+        os.chmod(sock, 0o666)
+        env = {"PATH": "/usr/bin", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={sock}"}
+        for name in ("org.bluez", "org.example.Neighbour"):
+            service = subprocess.Popen(["dbus-test-tool", "echo", "--system", f"--name={name}"], env=env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(service.wait, 10)
+            self.addCleanup(service.terminate)
+
+        def call(name, user=None):
+            uid, gid = ids(user) if user else (0, 0)
+            r = subprocess.run(["busctl", f"--address=unix:path={sock}", "--timeout=5", "call", name, "/",
+                                "org.example.Test", "Ping"], capture_output=True, text=True, timeout=30,
+                               user=uid, group=gid, extra_groups=[])
+            return r.returncode == 0 or r.stderr.strip()
+
+        for name in ("org.bluez", "org.example.Neighbour"):
+            wait_for(lambda: call(name) is True, 10, f"{name} on the test's bus")
+        self.assertEqual(call("org.bluez", lab), "Call failed: Access denied")
+        self.assertIs(call("org.example.Neighbour", lab), True, "only BlueZ is kept from them")
+        self.assertIs(call("org.bluez", admin), True, "the admin's own Bluetooth")
+        # the policy follows the policy file, once the bus reads it again
+        self.assertEqual(self.cli("policy", "remove", "user", lab).returncode, 0)
+        wait_for(lambda: f'"{lab}"' not in policy.read_text(), 15, "the bus policy to follow the policy")
+        daemon.send_signal(signal.SIGHUP)
+        wait_for(lambda: call("org.bluez", lab) is True, 15, "a former seat user to reach BlueZ")
 
     def test_admins_edit_the_policy_through_the_daemon(self):
         admin = pwd.getpwuid(self.user[0]).pw_name
@@ -1757,7 +1970,7 @@ class DaemonSeat(unittest.TestCase):
                 self.shadow[user] = next(line.split(":")[1] for line in f if line.split(":")[0] == user)
         subprocess.run(["chpasswd"], input=f"{user}:{LAB_PASSWORD}\n", text=True, check=True)
 
-    def greeter_daemon(self, greeter=None, panel=False):
+    def greeter_daemon(self, greeter=None, panel=False, service=False):
         """A daemon whose seats show a login screen as GREETER, for mslab14 and mslab15; `greeter`:
         the greeter the login screen runs (default: one that only waits: the test speaks for it)."""
         if greeter is None:
@@ -1765,7 +1978,7 @@ class DaemonSeat(unittest.TestCase):
         admin = pwd.getpwuid(self.user[0]).pw_name
         self.policy.write_text(f"admin = {admin}\nuser = mslab14\nuser = mslab15\ngreeter = {GREETER}\n"
                                + "".join(f"allow-port = {m.port}\n" for m in self.mice))
-        self.restart_daemon(greeter=greeter, panel=panel)
+        self.restart_daemon(greeter=greeter, panel=panel, service=service)
 
     def greeter_socket(self, seat="e2e"):
         return self.run_dir / f"seat-hyprseat-{seat}.greeter"
@@ -2559,6 +2772,86 @@ class DaemonSeat(unittest.TestCase):
         self.assertIsNone(self.b_proc())
         self.assertFalse(self.rules("e2e").exists(), "left for recovery instead of released")
         wait_for(lambda: self.master.lessees() == [], 10, "the lease to end")
+
+    def a_seat_outlives_the_daemon(self, replace):
+        """A seat under a daemon run as a service: `replace` puts another daemon in its place, which
+        takes the seat over, its user's session untouched, and supervises it from then on."""
+        self.restart_daemon(service=True)
+        self.start_a()
+        b = self.start_seat()
+        # in its logind session's scope, out of the daemon's cgroup: systemd leaves it alone
+        self.assertIn("/session-", Path(f"/proc/{b}/cgroup").read_text())
+        wait_for(lambda: self.b_mice("mslab14") == {self.mice[0].name}, 10, "B to list its mouse")
+        lessees = self.master.lessees()
+        self.assertTrue(lessees)
+        before = self.daemon.main_pid()
+        replace()
+        wait_for(lambda: self.daemon.main_pid() not in (0, before) and self.socket.exists(), 30,
+                 "the next daemon to listen")
+        wait_for(lambda: "taken over" in self.daemon.tail(80), 10, "the seat to be taken over")
+        self.assertEqual(self.b_proc(), b, "B's session started again")
+        self.assertTrue(self.rules("e2e").exists(), "the input left its seat")
+        self.assertEqual(self.master.lessees(), lessees, "the lease changed")
+        wait_for(lambda: "e2e" in self.cli("status").stdout, 10, "the seat to be listed again")
+        self.assertEqual(self.b_mice("mslab14"), {self.mice[0].name}, "B lost its mouse")
+        # supervised again: stopping it takes everything back
+        r = self.cli("stop", "e2e")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for(lambda: self.b_proc() is None, 20, "B to end")
+        self.assert_nothing_left()
+
+    def test_a_seat_outlives_a_restart_of_the_daemon(self):
+        self.a_seat_outlives_the_daemon(lambda: self.daemon.restart())
+
+    def test_stopping_the_service_still_ends_its_seats_cleanly(self):
+        # a stop, not a restart (an uninstall, a shutdown): nothing is left for a next daemon
+        self.restart_daemon(service=True)
+        self.start_a()
+        self.start_seat()
+        self.daemon.stop()
+        self.assertIsNone(self.b_proc())
+        self.assertFalse(self.rules("e2e").exists(), "left for recovery instead of released")
+        wait_for(lambda: self.master.lessees() == [], 10, "the lease to end")
+
+    def test_a_login_screen_and_the_desktop_after_it_outlive_restarts_of_the_daemon(self):
+        self.greeter_daemon(service=True)
+        self.set_password("mslab15")
+        self.start_a()
+        r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        greeter_b = self.b_proc(GREETER)
+        wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
+        g = Greeter(self.greeter_socket())
+        g.connect()
+        dict(g.until("HostName", "Capabilities") + g.until("HostName", "Capabilities"))
+        self.daemon.restart()
+        wait_for(lambda: "taken over" in self.daemon.tail(80), 30, "the seat to be taken over")
+        self.assertEqual(self.b_proc(GREETER), greeter_b, "the login screen started again")
+        # the login screen's connection is the one it had: it logs in through it
+        g.login("mslab15", LAB_PASSWORD)
+        self.assertEqual(g.until("LoginFailed", "LoginSucceeded")[-1][0], "LoginSucceeded")
+        g.close()
+        wait_for(lambda: self.b_proc("mslab15") is not None, 15, "mslab15's desktop")
+        wait_for(lambda: self.b_mice("mslab15") == {self.mice[0].name}, 10, "mslab15's desktop to get the mouse")
+        # signed in, through another restart: the desktop stays, still mslab15's
+        b = self.b_proc("mslab15")
+        self.daemon.restart()
+        wait_for(lambda: self.daemon.tail(120).count("taken over") >= 2, 30, "the seat to be taken over again")
+        self.assertEqual(self.b_proc("mslab15"), b)
+        wait_for(lambda: re.search(r"e2e\s+running\s+Virtual-2\s+user mslab15", self.cli("status").stdout), 10,
+                 "the seat to be listed again")
+        # signing out still brings the login screen back
+        self.as_seat_user("mslab15", "sign-out")
+        wait_for(lambda: re.search(r"e2e\s+greeter\s+Virtual-2\s+user -", self.cli("status").stdout), 20,
+                 "the login screen to be back")
+        wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
+        self.assertEqual(self.cli("stop", "e2e").returncode, 0)
+        self.assert_nothing_left()
+
+    def test_a_seat_outlives_a_killed_daemon(self):
+        # systemd starts it again (Restart=on-failure)
+        self.a_seat_outlives_the_daemon(lambda: self.daemon.kill())
 
     def test_a_crashed_daemon_leaves_nothing_behind_after_restart(self):
         self.start_a()

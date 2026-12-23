@@ -2,7 +2,7 @@
 //!
 //!   hyprseatd [--socket PATH] [--policy PATH] [--run-dir DIR] [--hyprland PATH]
 //!             [--session-helper PATH] [--pam-confdir DIR] [--greeter PATH]
-//!             [--polkit-rules PATH|none]
+//!             [--polkit-rules PATH|none] [--bus-policy PATH|none]
 //!             [--audio USER|none] [--audio-config DIR] [--audio-run-dir DIR]
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
@@ -10,6 +10,9 @@
 //!             [--panel PATH|none]
 //!             [--login-screen PATH|none] [--login-screen-user NAME] [--login-screen-compositor PATH]
 //!
+//! `--polkit-rules` (/etc/polkit-1/rules.d/50-hyprseat.rules) and `--bus-policy`
+//! (/etc/dbus-1/system.d/hyprseat.conf) keep seat users off the whole computer; `none`: neither
+//! is written (tests).
 //! The audio broker runs as USER (default `hyprseat-audio`, when that account exists).
 //! `--audio-output` names the broker node of an output's audio instead of finding it, and
 //! `--audio-device` the nodes of a shared device on a port instead of its sound cards' (tests);
@@ -25,7 +28,7 @@
 //! asks (/etc/sddm.conf.d/hyprseat.conf; `none`: never), for SDDM's account (`sddm`), running
 //! hyprseat-login-compositor (next to the daemon).
 
-use hyprseatd::{api, broker, policy, server, storage, unix};
+use hyprseatd::{api, broker, handover, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
@@ -51,6 +54,8 @@ fn signals() -> std::io::Result<OwnedFd> {
 }
 
 fn run() -> Result<(), String> {
+    // what systemd kept of the seats a previous daemon handed over: ours before anything is started
+    let passed = handover::take_passed();
     let mut cfg = server::default_config();
     let mut socket = PathBuf::from(api::SOCKET);
     let mut policy_path = PathBuf::from(policy::PATH);
@@ -117,6 +122,10 @@ fn run() -> Result<(), String> {
             "--polkit-rules" => {
                 let v = value()?;
                 cfg.polkit_rules = (v != "none").then(|| v.into());
+            }
+            "--bus-policy" => {
+                let v = value()?;
+                cfg.bus_policy = (v != "none").then(|| v.into());
             }
             "--audio" => {
                 let v = value()?;
@@ -207,11 +216,16 @@ fn run() -> Result<(), String> {
 
     let daemon = server::Daemon::new(cfg, policy, Some(policy_path));
     daemon.sync_polkit(&daemon.policy());
-    daemon.recover();
+    // the seats a previous daemon handed over, then what no seat holds any more
+    daemon.take_over(passed);
     // anyone may connect: what they may do is the policy's business
     let listener =
         unix::listen(&socket, 0o666).map_err(|e| format!("{}: {e}", socket.display()))?;
     eprintln!("hyprseatd: listening on {}", socket.display());
+    // under systemd (Type=notify): started
+    if let Err(e) = handover::notify("READY=1", &[]) {
+        eprintln!("hyprseatd: telling systemd: {e}");
+    }
     daemon.serve(listener, &quit);
     let _ = std::fs::remove_file(&socket);
     if let Some(b) = broker {

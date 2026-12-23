@@ -54,6 +54,27 @@ window closes. `tests/ui/tray.sh` checks the tray icon on a bus of its own.
 - Patches to Hyprland and Aquamarine stay small and generic, in `patches/` as `git format-patch`
   series on the upstream release, and on the `hyprseat/*` branches of the forks.
 
+## Releasing
+
+Maintainers release from the development repository's `main`, with a clone of this repository
+next to it (`../hyprseat-public`, its `user.email` a GitHub noreply address) and the AUR clones in
+`../aur` (`--public`, `--aur-dir` name others). What changed goes under `## Unreleased` in
+`CHANGELOG.md`; then:
+
+```sh
+scripts/release.sh 1.0.0-beta.1 --summary "<the release in a sentence or two>" --dry-run
+scripts/release.sh 1.0.0-beta.1 --summary "<the same>" --aur
+```
+
+The dry run makes the checks (clean trees on `main`, the public CI green) and prints every step,
+the files' changes as a diff. The release writes the version where it is written (Cargo, the man
+pages, the metainfo, the PKGBUILDs), makes `## Unreleased` the version's section, commits signed,
+syncs the public repository (`scripts/release-sync.sh`) and waits for its CI, tags both
+repositories signed, publishes the GitHub release with the section's notes (a pre-release for
+`-alpha`, `-beta`, `-rc`), puts the tag tarball's checksum in the stable PKGBUILD and syncs again,
+then updates the two AUR packages. After it, build both packages in a clean Arch container,
+install them together and remove them.
+
 ## License
 
 By contributing you agree that your work is under the BSD-3-Clause license of the project

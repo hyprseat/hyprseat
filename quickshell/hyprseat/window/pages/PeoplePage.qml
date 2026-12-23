@@ -344,6 +344,7 @@ Page {
                         }
                         Txt {
                             Layout.fillWidth: true
+                            visible: text !== ""
                             style: "sub"
                             elide: Text.ElideRight
                             text: {
@@ -351,6 +352,9 @@ Page {
                                     return T.tr("System account, made at installation");
                                 if (group.role === "admin" && person.u === Service.me)
                                     return T.tr("you");
+                                // whether someone else is in, and where, is theirs: admins see it
+                                if (!page.admin && person.u !== Service.me)
+                                    return "";
                                 if (group.role === "lender")
                                     return person.sess && person.sess.seat === "seat0" ? T.tr("From the main seat") : T.tr("Not signed in");
                                 return person.sess ? T.tr("In a session") : T.tr("Not signed in");

@@ -12,9 +12,17 @@ pub const MAX_MESSAGE: usize = 64 * 1024;
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
     Hello,
+    /// The USB devices, hubs and ports, and who holds what. Root and admins get all of them;
+    /// anyone else the devices of their own seats, those shared with them and those no seat
+    /// holds, and of what is shared only that it is shared with them (or with the main seat),
+    /// except for their own seats' devices: who else sees those is theirs to know.
     Devices,
+    /// The seats that run. Root and admins see each in full; anyone else their own seats (those
+    /// they are signed in to) and of the others only what `SeatStatus::hidden` says.
     Status,
-    /// The connectors of the graphics cards, the monitor on each and the seat holding it.
+    /// The connectors of the graphics cards, the monitor on each and the seat holding it. Root
+    /// and admins get all of them; anyone else the screens of their own seats and those no seat
+    /// holds.
     Outputs,
     /// The connection becomes an event stream: from then on the daemon sends it an `Event` each
     /// time something the other ops report changes, and reads nothing more from it.
@@ -144,7 +152,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seconds: Option<u32>,
     },
-    /// The saved setups, and the one that is running now if any (`current`).
+    /// The saved setups, and the one that is running now if any (`current`). For root and admins:
+    /// anyone else gets none, since setups say who sits where.
     Setups,
     /// Saves, as `name`, what runs now: the seats named (running), the shares of the devices
     /// named and the audio of the outputs named (detached now). `starts`: "manual", "login" (when
@@ -361,9 +370,9 @@ pub struct Notice {
 /// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
 /// (`status`, `devices`, `outputs`, `media`, `audio`, `policy`, `setups`, `notices`, `settings`;
 /// `layouts`: a seat's `layout` kept).
-/// Events of one kind that come close together may arrive as one.
+/// Events of one kind that come close together may arrive as one. What the daemon sends, a client
+/// reads leniently: a field it does not know came from a newer daemon (API v1 only grows).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Event {
     pub event: String,
 }
@@ -406,10 +415,28 @@ impl<'de> Deserialize<'de> for Request {
     }
 }
 
+/// A request as the daemon reads it off its socket (`truncated`: it did not fit in
+/// [`MAX_MESSAGE`]). Whatever else a caller sends, garbled, oversized or of another version, is a
+/// protocol error, to answer with.
+pub fn request(data: &[u8], truncated: bool) -> Result<Request, ApiError> {
+    let protocol = |message: String| ApiError {
+        kind: ErrorKind::Protocol,
+        message,
+    };
+    if truncated {
+        return Err(protocol("message too large".into()));
+    }
+    match serde_json::from_slice::<Request>(data) {
+        Err(e) => Err(protocol(format!("bad request: {e}"))),
+        Ok(r) if r.v != VERSION => Err(protocol(format!("unsupported version {}", r.v))),
+        Ok(r) => Ok(r),
+    }
+}
+
 /// From the daemon to a display provider: start a lease agent for the outputs `lease`, for `seat`
-/// (its name as `start` took it).
+/// (its name as `start` took it). Read leniently, as `Event`: the provider may be older than the
+/// daemon for a moment, after an upgrade.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProviderRequest {
     pub lease: Vec<String>,
     pub seat: String,
@@ -660,6 +687,11 @@ pub struct SeatStatus {
     /// A stop with grace is pending: the seat stops at this time (seconds since the epoch).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping: Option<u64>,
+    /// The caller is neither root nor an admin, and the seat is not theirs: they see only its
+    /// name, number, colour and state. `user` is then empty, whether someone is in or not
+    /// ("greeter" says nobody is); `outputs` and `devices` are empty; `pid` and `stopping` none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

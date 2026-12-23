@@ -171,12 +171,13 @@ fn send_event(out: &Out, kind: &str, last_seats: &Mutex<Option<Vec<api::SeatStat
 /// The seats this bridge asked the service to stop: when they go, the list says who stopped them.
 static STOPPED_HERE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Seats gone since the last look are remembered (`recent`); seats running are not.
+/// Seats gone since the last look are remembered (`recent`); seats running are not, nor those
+/// the service showed hidden (someone else's: nothing of them to start again).
 fn seats_changed(last: &mut Option<Vec<api::SeatStatus>>, now: &[api::SeatStatus]) {
     if let Some(before) = last.as_ref() {
         for s in before
             .iter()
-            .filter(|s| !now.iter().any(|n| n.seat == s.seat))
+            .filter(|s| !s.hidden && !now.iter().any(|n| n.seat == s.seat))
         {
             let mut here = STOPPED_HERE.lock().unwrap();
             let by_me = here.contains(&s.seat);
@@ -670,6 +671,7 @@ mod tests {
             number: 2,
             colour: 2,
             stopping: None,
+            hidden: false,
         };
         let me = u64::from(std::process::id());
         let at = started(me).expect("our own start");

@@ -176,6 +176,34 @@ Singleton {
     function px(n: real): real {
         return Math.round(n * k);
     }
+    // the corners: small (a pressed button, a chip), medium (rows, fields), large (cards, dialogs);
+    // a button at rest is round
+    readonly property real rs: px(10)
+    readonly property real rm: px(18)
+    readonly property real rl: px(28)
+
+    // ---- tokens (DESIGN.md): spacing and the type scale (the corners are just above) ----
+    // spacing: these steps and no others
+    readonly property real gap1: px(4)
+    readonly property real gap2: px(8)
+    readonly property real gap3: px(12)
+    readonly property real gap4: px(16)
+    readonly property real gap5: px(24)
+    readonly property real gap6: px(32)
+    readonly property real gap7: px(48)
+    // the type scale, as Txt's styles: size in points before px(), and weight. `h` heads a section,
+    // in sentence case: nothing is written in capitals.
+    readonly property var type: ({
+            t1: { size: 28, weight: Font.DemiBold },
+            t2: { size: 18, weight: Font.DemiBold },
+            t3: { size: 15, weight: Font.DemiBold },
+            body: { size: 14, weight: Font.Normal },
+            sub: { size: 12.5, weight: Font.Normal },
+            h: { size: 12.5, weight: Font.DemiBold },
+            mono: { size: 11.5, weight: Font.Normal }
+        })
+    // ---- end of tokens ----
+
     readonly property string font: rubik.name || "Rubik"
     readonly property string mono: jetbrains.name || "JetBrains Mono"
     readonly property string icons: "Material Symbols Rounded"

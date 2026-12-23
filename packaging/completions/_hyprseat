@@ -45,6 +45,7 @@ _hyprseat() {
         "login-screen:this computer's login screen lending screens"
         'recover:give back what no seat holds'
         'doctor:check the system'
+        'report:write a report for a bug'
         "pieces:what Hyprseat adds to Hyprland"
         'help:the commands'
     )

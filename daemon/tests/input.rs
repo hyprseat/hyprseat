@@ -766,6 +766,27 @@ fn rules_pass_udevadm_verify() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // a Bluetooth device's: by address, its raw HID nodes through their parent
+    fs::write(
+        &p,
+        rules(
+            "seat-hyprseat-b",
+            &[Claim::parse("bt:02:00:00:5e:00:01").unwrap()],
+            Some(65534),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let out = Command::new("udevadm")
+        .args(["verify", "--no-style"])
+        .arg(&p)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -861,6 +882,33 @@ fn ports_a_dead_replug_left_disabled_are_enabled_again() {
     assert_eq!(fs::read_to_string(outside.join("disable")).unwrap(), "1");
     assert_eq!(fs::read_dir(&host.rules_dir).unwrap().count(), 0);
     assert!(enable_pending_ports(&host).unwrap().is_empty());
+
+    // a Bluetooth HID device a rebind left without its driver is bound again; only such a name
+    // is ever written to drivers_probe
+    let hid = "0005:046D:B342.0004";
+    let dir = f.root.join("sys/devices/virtual/misc/uhid").join(hid);
+    write(
+        &dir.join("uevent"),
+        "HID_ID=0005:0000046D:0000B342\nHID_UNIQ=02:00:00:5E:00:01\n",
+    );
+    fs::create_dir_all(f.root.join("sys/bus/hid/devices")).unwrap();
+    symlink(&dir, f.root.join("sys/bus/hid/devices").join(hid)).unwrap();
+    let probe = f.root.join("sys/bus/hid/drivers_probe");
+    write(&probe, "");
+    for name in [hid, "0005:046D:B342", "0003:046D:C31C.0001"] {
+        write(
+            &host
+                .rules_dir
+                .join(format!("72-hyprseat-rebind-{name}.pending")),
+            name,
+        );
+    }
+    assert_eq!(
+        enable_pending_ports(&host).unwrap(),
+        ["bt:02:00:00:5e:00:01"]
+    );
+    assert_eq!(fs::read_to_string(&probe).unwrap(), hid);
+    assert_eq!(fs::read_dir(&host.rules_dir).unwrap().count(), 0);
 }
 
 #[test]
@@ -996,4 +1044,156 @@ fn the_main_seat_keeps_its_last_keyboard_and_pointer() {
     assert_eq!(main_loses(&main, &[kb, port("3-3")]), None);
     // a seat-less device with no keyboard or pointer is not counted
     assert!(main.iter().all(|i| i.keyboard || i.pointer));
+}
+
+/// A Bluetooth HID device as the kernel shows it: under `parent` (uhid for Low Energy, the
+/// adapter's connection for classic ones), with an input device of `props` (udev's) and a raw node.
+fn bt_hid(f: &Fixture, parent: &str, hid: &str, address: &str, n: u32, props: &str) -> PathBuf {
+    let dir = f.root.join("sys/devices").join(parent).join(hid);
+    let (vendor, product) = (&hid[5..9], &hid[10..14]);
+    write(
+        &dir.join("uevent"),
+        &format!(
+            "HID_ID=0005:0000{vendor}:0000{product}\nHID_NAME=Test keys {n}\nHID_UNIQ={address}\n"
+        ),
+    );
+    let input = dir.join(format!("input/input{n}"));
+    write(&input.join("id/bustype"), "0005\n");
+    write(&input.join("uniq"), &format!("{address}\n"));
+    f.class_node(
+        &input,
+        &format!("event{n}"),
+        &format!("input/event{n}"),
+        (13, 64 + n),
+    );
+    write(&f.root.join("udev").join(format!("c13:{}", 64 + n)), props);
+    f.class_node(
+        &dir,
+        &format!("hidraw/hidraw{n}"),
+        &format!("hidraw{n}"),
+        (240, n),
+    );
+    fs::create_dir_all(f.root.join("sys/bus/hid/devices")).unwrap();
+    symlink(&dir, f.root.join("sys/bus/hid/devices").join(hid)).unwrap();
+    fs::create_dir_all(f.root.join("sys/class/input")).unwrap();
+    symlink(
+        input.join(format!("event{n}")),
+        f.root.join("sys/class/input").join(format!("event{n}")),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn bluetooth_devices_are_claimed_by_address() {
+    let f = Fixture::new("bluetooth");
+    let h = f.host();
+    let kb = Claim::parse("bt:02:00:00:5E:00:01").unwrap();
+    assert_eq!(kb.to_string(), "bt:02:00:00:5e:00:01");
+    assert_eq!(kb.bluetooth(), Some("02:00:00:5e:00:01"));
+    assert_eq!(Claim::parse(&kb.to_string()), Some(kb.clone()));
+    for bad in [
+        "bt:02:00:00:5e:00",
+        "bt:02:00:00:5e:00:0g",
+        "bt:02:00:00:5e:00:01:046d:b342",
+        "bt:",
+    ] {
+        assert_eq!(Claim::parse(bad), None, "{bad}");
+    }
+    // a Low Energy keyboard (uhid's, so under virtual) with a battery, a classic mouse
+    let keyboard = "E:ID_INPUT=1\nE:ID_INPUT_KEYBOARD=1\n";
+    let k = bt_hid(
+        &f,
+        "virtual/misc/uhid",
+        "0005:046D:B342.0004",
+        "02:00:00:5e:00:01",
+        20,
+        keyboard,
+    );
+    let battery = k.join("power_supply/hid-02:00:00:5e:00:01-battery");
+    write(&battery.join("scope"), "Device\n");
+    write(&battery.join("type"), "Battery\n");
+    write(&battery.join("capacity"), "73\n");
+    write(&battery.join("status"), "Discharging\n");
+    bt_hid(
+        &f,
+        "pci0000:00/0000:00:14.0/usb1/1-5/1-5:1.0/bluetooth/hci0/hci0:256",
+        "0005:05AC:030D.0005",
+        "02:00:00:5e:00:02",
+        21,
+        "E:ID_INPUT=1\nE:ID_INPUT_MOUSE=1\n",
+    );
+    let list = list(&h).unwrap();
+    let ports: Vec<&str> = list.iter().map(|d| d.id.port.as_str()).collect();
+    assert_eq!(ports, ["bt:02:00:00:5e:00:01", "bt:02:00:00:5e:00:02"]);
+    let d = present(&h, &kb).unwrap();
+    assert_eq!(
+        (d.id.vendor.as_str(), d.id.product.as_str(), d.name.as_str()),
+        ("046d", "b342", "Test keys 20")
+    );
+    assert_eq!(Claim::device(&d.id), kb);
+    assert!(resolve_claim(&h, &kb).is_ok());
+    let kinds_of: Vec<NodeKind> = nodes(&h, &d).unwrap().iter().map(|n| n.kind).collect();
+    assert_eq!(kinds_of, [NodeKind::Evdev, NodeKind::Hidraw]);
+    assert_eq!(kinds(&h, &d), ["keyboard"]);
+    assert_eq!(list[1].name, "Test keys 21");
+    assert_eq!(kinds(&h, &list[1]), ["pointer"]);
+    assert_eq!(
+        hyprseatd::about::about(&d).and_then(|a| a.battery),
+        Some(73)
+    );
+    // not connected: nothing there, still a claim that may be taken
+    let off = Claim::parse("bt:02:00:00:5e:00:09").unwrap();
+    assert!(present(&h, &off).is_none());
+    assert!(resolve_claim(&h, &off).is_ok());
+    // the rules match by address; the files in place tell the claims back
+    let text = rules(
+        "seat-hyprseat-b",
+        &[kb.clone(), id("3-7", "1532", "0098")],
+        None,
+    )
+    .unwrap();
+    assert!(
+        text.contains("ATTRS{uniq}==\"02:00:00:5e:00:01\""),
+        "{text}"
+    );
+    assert!(text.contains("IMPORT{parent}=\"HID_UNIQ\""), "{text}");
+    assert!(
+        text.contains("ENV{HID_UNIQ}==\"02:00:00:5e:00:01\""),
+        "{text}"
+    );
+    assert_eq!(parse_rules(&text), [id("3-7", "1532", "0098"), kb.clone()]);
+    // the main seat's last keyboard is the Bluetooth one, its last pointer the classic mouse
+    let main = main_inputs(&h);
+    assert_eq!(main.len(), 2, "{main:?}");
+    assert_eq!(
+        main_loses(&main, std::slice::from_ref(&kb)),
+        Some("keyboard")
+    );
+    let mouse = Claim::parse("bt:02:00:00:5e:00:02").unwrap();
+    assert_eq!(
+        main_loses(&main, std::slice::from_ref(&mouse)),
+        Some("pointer")
+    );
+    assert_eq!(main_loses(&main, &[off]), None);
+    // a USB keyboard too: either may go
+    let u = f.device("usb3", "3-1", "046d", "c31c", "removable", "00", (189, 300));
+    f.class_node(
+        &u,
+        "3-1:1.0/0003:046D:C31C.0001/input/input1/event1",
+        "input/event1",
+        (13, 65),
+    );
+    write(&f.root.join("udev/c13:65"), keyboard);
+    symlink(
+        u.join("3-1:1.0/0003:046D:C31C.0001/input/input1/event1"),
+        f.root.join("sys/class/input/event1"),
+    )
+    .unwrap();
+    let main = main_inputs(&h);
+    assert_eq!(main_loses(&main, std::slice::from_ref(&kb)), None);
+    assert_eq!(
+        main_loses(&main, &[kb, id("3-1", "046d", "c31c")]),
+        Some("keyboard")
+    );
 }

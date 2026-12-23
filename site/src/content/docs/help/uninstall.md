@@ -12,8 +12,8 @@ From the AUR packages:
 sudo pacman -Rns hyprseat hyprseat-compositor   # or hyprseat-git hyprseat-compositor-git
 ```
 
-Removing turns the login screen off, disables the services and removes the polkit rule first. What
-stays is as below.
+Removing turns the login screen off, disables the services and removes the polkit rule and the
+bus policy first. What stays is as below.
 
 From source:
 
@@ -37,7 +37,7 @@ sudo scripts/dev-install.sh uninstall   # the patched compositor and the system 
 - removes `/opt/hyprseat` (the patched Hyprland and Aquamarine) and the
   **Hyprland (Hyprseat)** session;
 - removes the PAM services (only if they are the files it installed), the policy
-  (`/etc/hyprseat`), the polkit rule, and `/etc/sysusers.d/hyprseat.conf`.
+  (`/etc/hyprseat`), the polkit rule, the bus policy and `/etc/sysusers.d/hyprseat.conf`.
 
 ## What stays
 

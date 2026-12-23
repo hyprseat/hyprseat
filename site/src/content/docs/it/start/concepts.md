@@ -39,6 +39,7 @@ Un **claim** è la parte dell'albero USB che una postazione tiene:
 |---|---|
 | `3-7:1532:0098` (`porta:vendor:product`) | quel dispositivo. Un hub: con tutto ciò che è collegato, ora o dopo. |
 | `3-10` (`porta`) | qualunque cosa sia collegata a quella porta. |
+| `bt:a4:c1:38:0e:5f:21` (`bt:indirizzo`) | quella tastiera o quel mouse Bluetooth, già associato, da qualunque adattatore. |
 
 `hyprseat devices` elenca le porte e cosa c'è sopra. Un dispositivo può essere:
 
@@ -70,6 +71,11 @@ Le porte di cui il firmware non dice nulla si possono permettere a mano, da root
 
 Chi usa una postazione non sospende, non spegne e non riavvia mai il computer. Sospendere spetta
 all'admin; al ritorno, ogni postazione riprende a funzionare.
+
+Delle postazioni che non sono sue, chi usa una postazione vede solo il nome, il numero e il colore,
+e se c'è qualcuno: non chi, né gli schermi e i dispositivi della postazione. I setup, che dicono chi
+siede dove, sono degli admin. Questo è ciò che dice Hyprseat; Linux stesso dice comunque a ogni
+account locale chi è entrato e dove (`loginctl`, `who`).
 
 ## I pezzi
 

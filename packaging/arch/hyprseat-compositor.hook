@@ -1,0 +1,16 @@
+# After a transaction that changed a library, or Hyprseat's compositor: whether that Hyprland still
+# starts (scripts/package-files.sh ships this hook and its check). The compositor package depends
+# on its libraries' sonames, so pacman refuses an upgrade that takes one away; a forced one (-dd)
+# goes through, and then the seats and the login screen would not start at the next boot.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/*.so*
+Target = opt/hyprseat/*
+
+[Action]
+Description = Checking that Hyprseat's Hyprland starts...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/hyprseat-compositor-check

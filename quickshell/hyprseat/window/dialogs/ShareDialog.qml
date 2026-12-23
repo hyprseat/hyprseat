@@ -5,33 +5,47 @@ import QtQuick.Layouts
 import qs.services
 import qs.components
 
-// Sharing a device with some seats, each with its permission (drives: read only, or read and
-// write). The service gives a shared device only to those named: the main seat is one of the
-// rows, ticked when it has it now. Nav.ask("share", {device}).
+// Sharing a device, or some together, with some seats, each with its permission (drives: read
+// only, or read and write). The service gives a shared device only to those named: the main seat
+// is one of the rows, ticked when it has it now. Nav.ask("share", {device}) or ({devices: [ids],
+// done}): done runs once they are shared.
 Dialog {
     id: root
 
-    readonly property var d: Model.device(Nav.dialogArgs.device)
-    readonly property bool drive: !!d && (d.kinds || []).includes("storage")
+    readonly property var ds: (Nav.dialogArgs.devices || [Nav.dialogArgs.device]).map(id => Model.device(id)).filter(x => !!x)
+    readonly property var d: ds.length === 1 ? ds[0] : null
+    readonly property bool drive: ds.some(x => (x.kinds || []).includes("storage"))
     readonly property var m: d ? Service.media.find(x => x.device === d.id) || null : null
-    // seat → "off", "ro" or "rw"; the main seat is "seat0"
+    // seat → "off", "ro" or "rw"; the main seat is "seat0". Several devices: what they all have,
+    // or "some" where they differ: left so, each keeps what it has there
     property var modes: {
         const out = {};
-        const was = d ? d.shared || [] : [];
-        out.seat0 = !d ? "off" : was.length ? (was.includes("seat0") ? "rw" : was.includes("seat0:ro") ? "ro" : "off") : (d.seat ? "off" : "rw");
-        for (const s of Model.seats) {
-            out[s.seat] = was.includes(s.seat) ? "rw" : was.includes(s.seat + ":ro") ? "ro" : (d && d.seat === s.seat && !was.length ? "rw" : "off");
+        for (const seat of ["seat0"].concat(Model.seats.map(s => s.seat))) {
+            const all = root.ds.map(x => root.modeOf(x, seat));
+            out[seat] = all.length && all.every(v => v === all[0]) ? all[0] : "some";
         }
         return out;
+    }
+    function modeOf(x: var, seat: string): string {
+        const was = x.shared || [];
+        if (was.length)
+            return was.includes(seat) ? "rw" : was.includes(seat + ":ro") ? "ro" : "off";
+        return (x.seat || "seat0") === seat ? "rw" : "off";
     }
     readonly property var rows: [{ seat: "seat0", name: T.tr("Main"), who: Service.me, number: 1, colour: 1 }].concat(Model.seats.map(s => ({
                     seat: s.seat,
                     name: s.seat,
-                    who: s.user || T.tr("login screen"),
+                    who: s.user || "",
                     number: s.number,
                     colour: s.colour
                 })))
-    readonly property var with_: Object.keys(modes).filter(k => modes[k] !== "off").map(k => modes[k] === "ro" ? k + ":ro" : k)
+    readonly property bool sharing: Object.keys(modes).some(k => modes[k] !== "off")
+
+    // the seats a device goes to: "seat" or "seat:ro" (read only is for drives)
+    function withFor(x: var): var {
+        const disk = (x.kinds || []).includes("storage");
+        return Object.keys(root.modes).map(k => [k, root.modes[k] === "some" ? root.modeOf(x, k) : root.modes[k]]).filter(e => e[1] !== "off").map(e => e[1] === "ro" && disk ? e[0] + ":ro" : e[0]);
+    }
 
     function set(seat: string, mode: string): void {
         const c = Object.assign({}, modes);
@@ -39,10 +53,10 @@ Dialog {
         modes = c;
     }
 
-    title: T.f("Share {device}", { device: d ? Model.name(d) : "" })
+    title: d ? T.f("Share {device}", { device: Model.name(d) }) : T.n("Share {n} device", "Share {n} devices", ds.length)
     sub: {
         if (!d)
-            return "";
+            return T.list(ds.map(x => Model.shortName(x)));
         const parts = [];
         if (m && m.size)
             parts.push(Model.bytes(m.size));
@@ -50,7 +64,7 @@ Dialog {
         parts.push(Model.port(d));
         return parts.join(" · ");
     }
-    icon: drive ? "hard_drive" : Model.deviceIcon(d)
+    icon: !d ? "devices" : drive ? "hard_drive" : Model.deviceIcon(d)
 
     Txt {
         style: "sub"
@@ -89,10 +103,10 @@ Dialog {
 
                     Check {
                         Layout.fillWidth: true
-                        checked: r.mode !== "off"
+                        checked: r.mode !== "off" && r.mode !== "some"
                         label: r.modelData.name
-                        hint: r.modelData.who
-                        onToggled: root.set(r.modelData.seat, r.mode === "off" ? (root.drive ? "ro" : "rw") : "off")
+                        hint: r.mode === "some" ? T.tr("Has some of them: they stay as they are") : r.modelData.who
+                        onToggled: root.set(r.modelData.seat, r.mode === "off" || r.mode === "some" ? (root.drive ? "ro" : "rw") : "off")
 
                         SeatChip {
                             size: "s"
@@ -101,7 +115,7 @@ Dialog {
                         }
                     }
                     Seg {
-                        visible: root.drive && r.mode !== "off"
+                        visible: root.drive && r.mode !== "off" && r.mode !== "some"
                         Layout.preferredWidth: Theme.px(230)
                         tray: Theme.c1
                         label: T.f("Permission for {seat}", { seat: r.modelData.name })
@@ -135,11 +149,23 @@ Dialog {
         },
         Btn {
             kind: "fill"
-            text: root.with_.length ? T.tr("Share") : T.tr("Stop sharing")
+            text: root.sharing ? T.tr("Share") : T.tr("Stop sharing")
             onClicked: {
-                const dev = root.d, w = root.with_;
+                const ds = root.ds, on = root.sharing, done = Nav.dialogArgs.done;
+                const ws = ds.map(x => root.withFor(x));
                 Nav.dialog = "";
-                Service.act("share", { device: dev.id, with: w }, () => Notify.show(w.length ? T.f("{device} shared", { device: Model.name(dev) }) : T.f("{device} is no longer shared", { device: Model.name(dev) })));
+                if (done)
+                    done();
+                if (ds.length === 1) {
+                    const dev = ds[0];
+                    Service.act("share", { device: dev.id, with: ws[0] }, () => Notify.show(on ? T.f("{device} shared", { device: Model.name(dev) }) : T.f("{device} is no longer shared", { device: Model.name(dev) })));
+                    return;
+                }
+                let left = ds.length;
+                ds.forEach((x, i) => Service.act("share", { device: x.id, with: ws[i] }, () => {
+                    if (--left === 0)
+                        Notify.show(on ? T.n("{n} device shared", "{n} devices shared", ds.length) : T.n("{n} device no longer shared", "{n} devices no longer shared", ds.length));
+                }));
             }
         }
     ]

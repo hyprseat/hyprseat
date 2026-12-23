@@ -14,7 +14,7 @@ Popup {
 
     // the one ↑ ↓ are on
     property int current: -1
-    readonly property var choices: [{ seat: "", name: T.tr("Main"), user: Service.me, number: 1, colour: 1 }].concat(Model.seats.map(s => ({
+    readonly property var choices: [{ seat: "", name: T.tr("Main"), user: Service.me, number: 1, colour: 1 }].concat(Model.seats.filter(s => !s.hidden).map(s => ({
                     seat: s.seat,
                     name: s.seat,
                     user: s.user || T.tr("login"),

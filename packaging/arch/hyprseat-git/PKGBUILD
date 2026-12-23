@@ -33,7 +33,7 @@ _src=hyprseat
 
 pkgver() {
 	cd "$srcdir/$_src"
-	git describe --long --tags --abbrev=7 | sed 's/^v//; s/-alpha/alpha/; s/\([^-]*-g\)/r\1/; s/-/./g'
+	git describe --long --tags --abbrev=7 | sed 's/^v//; s/-\(alpha\|beta\|rc\)/\1/; s/\([^-]*-g\)/r\1/; s/-/./g'
 }
 
 prepare() {

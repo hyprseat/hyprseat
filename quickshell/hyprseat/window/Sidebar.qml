@@ -126,15 +126,17 @@ Item {
         }
 
         Repeater {
+            // someone at a seat has their seat and their drives; the rest is the admins' (setups
+            // and people say who sits where). Only System counts, its problems.
             model: [
-                { id: "seats", label: T.tr("Seats"), icon: "chair", count: Model.seats.length + 1 },
-                { id: "screens", label: T.tr("Screens"), icon: "desktop_windows", count: Service.outputs.filter(o => o.connected).length },
-                { id: "devices", label: T.tr("Devices"), icon: "keyboard", count: Service.devices.filter(d => d.present && (d.kinds || [])[0] !== "port").length },
-                { id: "drives", label: T.tr("Drives"), icon: "usb", count: Service.media.length + Service.devices.filter(d => d.present && Model.kind(d) === "storage" && !Service.media.some(m => m.device === d.id)).length },
-                { id: "setups", label: T.tr("Setups"), icon: "bookmarks", count: Service.setups.length },
-                { id: "people", label: T.tr("People"), icon: "group", count: new Set((Service.policy.admins || []).concat(Service.policy.users || [])).size },
+                { id: "seats", label: T.tr("Seats"), icon: "chair" },
+                { id: "screens", label: T.tr("Screens"), icon: "desktop_windows" },
+                { id: "devices", label: T.tr("Devices"), icon: "keyboard" },
+                { id: "drives", label: T.tr("Drives"), icon: "usb" },
+                { id: "setups", label: T.tr("Setups"), icon: "bookmarks" },
+                { id: "people", label: T.tr("People"), icon: "group" },
                 { id: "system", label: T.tr("System"), icon: "monitor_heart", count: Doctor.problems, warn: true }
-            ]
+            ].filter(p => Service.admin || p.id === "seats" || p.id === "drives")
 
             delegate: NavButton {
                 required property var modelData
@@ -142,7 +144,7 @@ Item {
                 icon: modelData.icon
                 label: modelData.label
                 current: Nav.page === modelData.id || (modelData.id === "seats" && (Nav.page === "seat" || Nav.page === "layout"))
-                count: modelData.count
+                count: modelData.count ?? -1
                 warn: !!modelData.warn
                 onClicked: Nav.open(modelData.id)
             }
@@ -237,13 +239,7 @@ Item {
                 size: 16
                 color: Theme.onv
             }
-            // what it holds; System's problems as a badge
-            Txt {
-                visible: nb.count >= 0 && !nb.warn
-                text: nb.count
-                size: 12
-                color: Theme.onv
-            }
+            // System's problems
             Rectangle {
                 visible: nb.warn && nb.count > 0
                 implicitWidth: Math.max(Theme.px(20), badge.implicitWidth + Theme.px(12))

@@ -12,10 +12,11 @@ Page {
     id: page
 
     readonly property bool main: Nav.seat === ""
-    readonly property var mainSession: Service.sessions.find(x => x.seat === "seat0" && x["class"] === "user") || null
+    // who is at the main seat, for admins and for themselves: logind tells anyone, Hyprseat does not
+    readonly property var mainSession: Service.admin || Service.onMain ? Service.sessions.find(x => x.seat === "seat0" && x["class"] === "user") || null : null
     readonly property var s: main ? ({
             seat: "",
-            user: mainSession ? mainSession.user : Service.me,
+            user: mainSession ? mainSession.user : Service.onMain ? Service.me : "",
             outputs: Service.outputs.filter(o => o.connected && !o.seat && o.enabled).map(o => o.name),
             devices: [],
             number: 1,
@@ -23,7 +24,7 @@ Page {
             view: "on",
             since: mainSession ? mainSession.since : 0,
             session: mainSession
-        }) : Model.seat(Nav.seat)
+        }) : (x => x && !x.hidden ? x : null)(Model.seat(Nav.seat))
     readonly property string name: main ? T.tr("Main") : Nav.seat
     readonly property bool admin: Service.admin
     readonly property var tag: s ? Model.stateTag(s.view, s) : ({})
@@ -202,19 +203,12 @@ Page {
                         }
                     }
                 }
-                RowLayout {
+                Btn {
                     visible: page.admin && !page.main
-                    spacing: Theme.px(8)
-                    Btn {
-                        kind: "out"
-                        size: "sm"
-                        text: T.tr("Change person…")
-                        onClicked: Actions.askPerson(page.s)
-                    }
-                    Txt {
-                        style: "sub"
-                        text: T.tr("restarts the seat")
-                    }
+                    kind: "out"
+                    size: "sm"
+                    text: T.tr("Change person…")
+                    onClicked: Actions.askPerson(page.s)
                 }
             }
 
@@ -226,7 +220,7 @@ Page {
                 Btn {
                     Layout.alignment: Qt.AlignRight
                     Layout.topMargin: -Theme.px(36)
-                    visible: !page.main && (page.admin || page.s.seat === Service.mySeat)
+                    visible: !page.main && (page.admin || !!page.s && page.s.seat === Service.mySeat)
                     kind: "text"
                     size: "sm"
                     icon: "dashboard"
@@ -404,7 +398,7 @@ Page {
             // drives
             Section {
                 visible: page.drives.length > 0
-                title: T.tr("Sticks")
+                title: T.tr("Drives")
 
                 Repeater {
                     model: page.drives
@@ -432,6 +426,7 @@ Page {
                             Txt {
                                 Layout.fillWidth: true
                                 style: "sub"
+                                wrapMode: Text.Wrap
                                 text: {
                                     const m = drive.modelData, parts = [];
                                     if (drive.users.length)
@@ -554,7 +549,7 @@ Page {
                     }
 
                     Flow {
-                        visible: page.admin || (!page.main && page.s.seat === Service.mySeat)
+                        visible: page.admin || (!page.main && !!page.s && page.s.seat === Service.mySeat)
                         Layout.fillWidth: true
                         Layout.topMargin: Theme.px(6)
                         Layout.leftMargin: Theme.px(8)
@@ -581,7 +576,7 @@ Page {
                             kind: "ghost"
                             size: "sm"
                             icon: "keyboard"
-                            text: T.tr("Keyboard…")
+                            text: T.tr("Keyboard layout…")
                             onClicked: Nav.ask("keyboard", { seat: page.s.seat })
                         }
                     }
@@ -819,8 +814,10 @@ Page {
                     text: Model.name(row.device)
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: Theme.px(8)
                     Txt {
+                        Layout.alignment: Qt.AlignTop
                         style: "mono"
                         color: Theme.onv
                         text: Model.port(row.device)
@@ -828,6 +825,7 @@ Page {
                     Txt {
                         Layout.fillWidth: true
                         style: "sub"
+                        wrapMode: Text.Wrap
                         text: !row.device ? "" : !row.device.present ? (page.main ? "" : T.tr("comes back here when you plug it in again")) : row.device.hub && !page.main ? T.tr("also what you plug into it later") : row.device.removable === "fixed" ? T.tr("it always stays here") : ""
                     }
                 }

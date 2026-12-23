@@ -12,8 +12,10 @@ Flickable {
     default property alias content: column.data
     property alias actions: actionRow.data
     property alias header: head
+    // the window's bottom under the snacks and banners, and what the page itself floats there
+    property real covered: Nav.covered
 
-    contentHeight: column.implicitHeight + Theme.px(60)
+    contentHeight: column.implicitHeight + Theme.px(60) + covered
     contentWidth: width
     clip: true
     boundsBehavior: Flickable.StopAtBounds
@@ -83,6 +85,30 @@ Flickable {
         }
     }
 
+    // when something comes over the bottom and the page was at its end, the page rises with it:
+    // its last row stays in sight; when it goes, the page settles back
+    property real lastCovered: 0
+    onCoveredChanged: {
+        const was = root.lastCovered;
+        root.lastCovered = root.covered;
+        const end = column.implicitHeight + Theme.px(60);
+        if (root.covered > was && root.contentY + root.height >= end + was - Theme.px(2)) {
+            rise.to = Math.max(0, end + root.covered - root.height);
+            rise.restart();
+        } else if (root.covered < was) {
+            root.returnToBounds();
+        }
+    }
+    NumberAnimation {
+        id: rise
+
+        target: root
+        property: "contentY"
+        duration: Theme.d2
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.emph
+    }
+
     // the sections come in from below, one after the other
     function play(): void {
         arrive.play();
@@ -93,5 +119,8 @@ Flickable {
         column: column
     }
 
-    Component.onCompleted: play()
+    Component.onCompleted: {
+        lastCovered = covered;
+        play();
+    }
 }

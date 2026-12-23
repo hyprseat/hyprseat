@@ -315,5 +315,205 @@ class IsolatedMouseDrivesB(unittest.TestCase):
         self.assertTrue(self.b.alive())
 
 
+# Bluetooth input devices, made on uhid as bluetoothd makes Low Energy ones: bus Bluetooth, the
+# device's address in `uniq`. Locally administered addresses: no real device has them.
+UHID_CREATE2, UHID_DESTROY, UHID_INPUT2 = 11, 1, 12
+BUS_BLUETOOTH = 5
+BT_KEYBOARD = "02:00:00:5e:00:01"
+BT_MOUSE = "02:00:00:5e:00:02"
+EV_KEY = 1
+KEYBOARD_RD = bytes.fromhex(
+    "05010906a101050719e029e71500250175019508810295017508810195067508150025650507190029658100c0"
+)
+MOUSE_RD = bytes.fromhex(
+    "05010902a1010901a100050919012903150025019503750181029501750581010501093009311581257f750895028106c0c0"
+)
+
+
+class Uhid:
+    """A Bluetooth HID device of our own: a keyboard or a mouse."""
+
+    def __init__(self, name, address, rd, product):
+        self.address = address
+        self.fd = os.open("/dev/uhid", os.O_RDWR | os.O_CLOEXEC)
+        os.write(
+            self.fd,
+            struct.pack(
+                "<I128s64s64sHHIIII",
+                UHID_CREATE2,
+                name.encode(),
+                b"",
+                address.encode(),
+                len(rd),
+                BUS_BLUETOOTH,
+                0x1209,
+                product,
+                0,
+                0,
+            )
+            + rd,
+        )
+        wait(lambda: self.evdev(), "the kernel to make " + name)
+
+    def evdev(self):
+        """Its evdev node now (a new one after each bind of its driver), or None."""
+        for e in Path("/sys/class/input").glob("event*"):
+            try:
+                if (e / "device/uniq").read_text().strip() == self.address and (
+                    e / "device/id/bustype"
+                ).read_text().strip() == "0005":
+                    return f"/dev/input/{e.name}"
+            except OSError:
+                continue
+        return None
+
+    def send(self, report):
+        os.write(self.fd, struct.pack("<IH", UHID_INPUT2, len(report)) + report)
+
+    def close(self):
+        os.write(self.fd, struct.pack("<I", UHID_DESTROY))
+        os.close(self.fd)
+
+
+def wait(cond, what, timeout=10):
+    end = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.05)
+
+
+def seat_of(node):
+    out = subprocess.run(
+        ["udevadm", "info", "--query=property", f"--name={node}"], capture_output=True, text=True
+    ).stdout
+    return dict(l.split("=", 1) for l in out.splitlines() if "=" in l).get("ID_SEAT", "seat0")
+
+
+def bt_prerequisites():
+    if os.geteuid() != 0:
+        return "needs root: sudo scripts/e2e.sh test_input"
+    if not TOOL.exists():
+        return f"no {TOOL} (cargo build -p hyprseatd)"
+    if not Path("/dev/uhid").exists():
+        return "no /dev/uhid (modprobe uhid)"
+    return None
+
+
+@unittest.skipIf(bt_prerequisites(), bt_prerequisites() or "")
+class BluetoothIsolation(unittest.TestCase):
+    """Bluetooth devices are claimed by address: their input and raw HID nodes leave seat0, and
+    descriptors opened before die, while the connection stays (their driver is bound again).
+    Events are sent only while they are isolated, never to the desktop."""
+
+    def setUp(self):
+        self.assertFalse(RULES.exists(), f"stale {RULES}")
+        self.keyboard = Uhid("hyprseat test bt keyboard", BT_KEYBOARD, KEYBOARD_RD, 0x5EF1)
+        self.mouse = Uhid("hyprseat test bt mouse", BT_MOUSE, MOUSE_RD, 0x5EF2)
+        self.claims = [f"bt:{BT_KEYBOARD}", f"bt:{BT_MOUSE}"]
+
+    def tearDown(self):
+        tool("release", SEAT, *self.claims, check=False)
+        self.keyboard.close()
+        self.mouse.close()
+        self.assertFalse(RULES.exists())
+
+    def isolate(self):
+        nodes = {}
+        for line in tool("isolate", SEAT, *self.claims).stdout.splitlines():
+            _, kind, path = line.split("\t")
+            nodes.setdefault(kind, []).append(path)
+        return nodes
+
+    def test_listed_by_address(self):
+        listed = {l.split("\t")[0] for l in tool("list").stdout.splitlines()}
+        self.assertLessEqual(set(self.claims), listed)
+
+    def test_isolated_by_address_and_old_descriptors_die(self):
+        before = os.open(self.keyboard.evdev(), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            self.assertTrue(alive(before))
+            nodes = self.isolate()
+            self.assertFalse(alive(before), "a descriptor opened before isolation still works")
+        finally:
+            os.close(before)
+        self.assertIn("Evdev", nodes)
+        self.assertIn("Hidraw", nodes)
+        self.assertEqual(len(nodes["Hidraw"]), 2)
+        for paths in nodes.values():
+            for p in paths:
+                st = os.stat(p)
+                self.assertEqual((st.st_uid, st.st_gid, st.st_mode & 0o7777), (0, 0, 0o600), p)
+                self.assertFalse(opens_as(NOBODY, p), f"{p} opens as nobody")
+                self.assertEqual(seat_of(p), SEAT, p)
+        tool("check", SEAT, *self.claims)
+
+    def test_an_isolated_keyboard_still_delivers_events_to_its_holder(self):
+        self.isolate()
+        node = self.keyboard.evdev()
+        self.assertEqual(seat_of(node), SEAT)
+        fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            self.keyboard.send(bytes([0, 0, 0x04, 0, 0, 0, 0, 0]))  # a key down
+            self.keyboard.send(bytes(8))  # and up
+            r, _, _ = select.select([fd], [], [], 5)
+            self.assertTrue(r, "no event")
+            data = os.read(fd, 24 * 16)
+            types = {struct.unpack_from("llHHi", data, i)[2] for i in range(0, len(data), 24)}
+            self.assertIn(EV_KEY, types)
+        finally:
+            os.close(fd)
+
+    def test_release_gives_them_back_and_kills_seat_descriptors(self):
+        self.isolate()
+        held = os.open(self.mouse.evdev(), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            tool("release", SEAT, *self.claims)
+            self.assertFalse(alive(held), "a descriptor opened while isolated survives the release")
+        finally:
+            os.close(held)
+        self.assertFalse(RULES.exists())
+        for d in (self.keyboard, self.mouse):
+            self.assertEqual(seat_of(d.evdev()), "seat0")
+        self.assertNotEqual(tool("check", SEAT, *self.claims, check=False).returncode, 0)
+
+
+BT_MOUSE_NAME = "hyprseat-test-bt-mouse"
+
+
+@unittest.skipIf(bt_prerequisites() or compositor_prerequisites(), "needs root, uhid and B")
+class BluetoothMouseDrivesB(IsolatedMouseDrivesB):
+    """The isolated Bluetooth mouse goes to B, which runs as the seat's user, and moves its cursor."""
+
+    def setUp(self):
+        super().setUp()
+        self.bt = Uhid("hyprseat test bt mouse", BT_MOUSE, MOUSE_RD, 0x5EF2)
+
+    def tearDown(self):
+        super().tearDown()
+        tool("release", SEAT, f"bt:{BT_MOUSE}", check=False)
+        self.bt.close()
+
+    def move(self):
+        for _ in range(5):
+            self.bt.send(bytes([0, 20, 10]))
+            time.sleep(0.02)
+
+    def test_b_gets_the_mouse_and_its_cursor_moves(self):
+        self.start_b()
+        tool("isolate", SEAT, f"bt:{BT_MOUSE}")
+        _, status = self.give(self.bt.evdev(), device=1)
+        self.assertEqual(status, 0)
+        self.harness.wait_for(lambda: BT_MOUSE_NAME in self.b_mice(), 10, "B to list the mouse")
+        before = self.b_cursor()
+        self.move()
+        self.harness.wait_for(lambda: self.b_cursor() != before, 5, "B's cursor to move")
+        self.assertEqual(self.b.supervisor.request(self.harness.Supervisor.INPUT_REMOVE, device=1), 0)
+        self.assertTrue(self.b.alive())
+
+    test_revoking_our_copy_cuts_b_off = None
+    test_release_cuts_b_off_and_b_survives = None
+
+
 if __name__ == "__main__":
     unittest.main()

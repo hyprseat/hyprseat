@@ -320,30 +320,54 @@ Rectangle {
                 }
             }
 
+            // the steps: a dot each, joined by the way done so far, each name whole under its dot
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Theme.px(6)
+                spacing: 0
 
                 Repeater {
                     model: [T.tr("Screens"), T.tr("Keyboard and mouse"), T.tr("Who"), T.tr("Name and more"), T.tr("Summary")]
 
-                    delegate: RowLayout {
+                    delegate: Item {
                         id: st
 
                         required property string modelData
                         required property int index
                         readonly property bool done: index < root.step
                         readonly property bool cur: index === root.step
+                        readonly property real gap: dot.width / 2 + Theme.px(6)
 
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
-                        spacing: Theme.px(8)
+                        implicitHeight: dot.height + Theme.px(6) + label.implicitHeight
                         Accessible.role: Accessible.StaticText
                         Accessible.name: modelData + (done ? ", " + T.tr("done") : cur ? ", " + T.tr("current step") : "")
 
+                        // the way in, from the step before, and the way on, to the next
                         Rectangle {
-                            implicitWidth: Theme.px(24)
-                            implicitHeight: Theme.px(24)
+                            visible: st.index > 0
+                            x: 0
+                            y: dot.y + dot.height / 2 - height / 2
+                            width: st.width / 2 - st.gap
+                            height: Theme.px(2)
+                            radius: height / 2
+                            color: st.index <= root.step ? Theme.p : Theme.c3
+                        }
+                        Rectangle {
+                            visible: st.index < 4
+                            x: st.width / 2 + st.gap
+                            y: dot.y + dot.height / 2 - height / 2
+                            width: st.width / 2 - st.gap
+                            height: Theme.px(2)
+                            radius: height / 2
+                            color: st.index < root.step ? Theme.p : Theme.c3
+                        }
+                        Rectangle {
+                            id: dot
+
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Theme.px(24)
+                            height: Theme.px(24)
                             radius: width / 2
                             color: st.done ? Theme.p : "transparent"
                             border.width: st.done ? 0 : st.cur ? Theme.px(2) : Theme.px(1.5)
@@ -366,34 +390,19 @@ Rectangle {
                             }
                         }
                         Txt {
-                            Layout.fillWidth: true
+                            id: label
+
+                            anchors.top: dot.bottom
+                            anchors.topMargin: Theme.px(6)
+                            x: Theme.px(2)
+                            width: st.width - Theme.px(4)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             size: 12.5
-                            elide: Text.ElideRight
                             font.weight: st.cur ? Font.DemiBold : Font.Normal
                             color: st.cur ? Theme.on : Theme.onv
                             text: st.modelData
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: Theme.px(4)
-                radius: Theme.px(2)
-                color: Theme.c3
-
-                Rectangle {
-                    width: parent.width * Math.min(1, root.step / 5)
-                    height: parent.height
-                    radius: parent.radius
-                    color: Theme.p
-
-                    Behavior on width {
-                        NumberAnimation {
-                            duration: Theme.d3
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: Theme.emph
                         }
                     }
                 }
@@ -643,11 +652,13 @@ Rectangle {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: Theme.px(104)
+                        implicitHeight: Math.max(Theme.px(104), pressRow.implicitHeight + Theme.px(40))
                         radius: Theme.px(20)
                         color: Theme.c2
 
                         RowLayout {
+                            id: pressRow
+
                             anchors.fill: parent
                             anchors.margins: Theme.px(20)
                             spacing: Theme.px(20)
@@ -676,9 +687,10 @@ Rectangle {
                                             PauseAnimation {
                                                 duration: ping.index * 900
                                             }
+                                            // up to the card's edge, never over it
                                             NumberAnimation {
                                                 from: 0.6
-                                                to: 1.9
+                                                to: 1.45
                                                 duration: 1800
                                                 easing.type: Easing.BezierSpline
                                                 easing.bezierCurve: Theme.emph
@@ -933,7 +945,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 style: "sub"
                                 wrapMode: Text.Wrap
-                                text: T.tr("The login screen appears on the screen. Each one signs in with their password.")
+                                text: T.tr("Whoever sits there signs in with their account")
                             }
                         }
                     }
@@ -1446,7 +1458,7 @@ Rectangle {
                                     size: 13
                                     wrapMode: Text.Wrap
                                     color: NewSeat.error ? Theme.onerrc : Theme.onokc
-                                    text: NewSeat.error ? NewSeat.error : startCol.p.user ? T.f("{user} is in, on the {screen}. Keyboard and mouse already work.", { user: startCol.p.user, screen: startCol.screen }) : T.f("The login screen is on the {screen}. Keyboard and mouse already work.", { screen: startCol.screen })
+                                    text: NewSeat.error ? NewSeat.error : startCol.p.user ? T.f("{user} is in, on the {screen}. Keyboard and mouse already work.", { user: startCol.p.user, screen: startCol.screen }) : T.f("On the {screen}, whoever sits there signs in with their account. Keyboard and mouse already work.", { screen: startCol.screen })
                                 }
                             }
                         }
@@ -1593,6 +1605,25 @@ Rectangle {
                 text: root.step === 4 ? T.tr("Start") : T.tr("Next")
                 trailing: root.step === 4 ? "play_arrow" : "arrow_forward"
                 onClicked: root.enter()
+            }
+        }
+    }
+
+    // more of the step below: it fades out at the edge instead of looking cut
+    Rectangle {
+        x: flick.x
+        y: flick.y + flick.height - height
+        width: flick.width
+        height: Theme.px(32)
+        visible: flick.contentY + flick.height < flick.contentHeight - Theme.px(2)
+        gradient: Gradient {
+            GradientStop {
+                position: 0
+                color: Theme.alpha(Theme.c1, 0)
+            }
+            GradientStop {
+                position: 1
+                color: Theme.c1
             }
         }
     }

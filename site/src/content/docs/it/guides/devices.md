@@ -30,6 +30,23 @@ Il tuo desktop tiene sempre una tastiera e un mouse, come tiene uno schermo: gli
 la via per rientrare. Tastiere e touchpad integrati non si spostano mai. Su un PC fisso, dove non ce
 n'è uno integrato, collega una tastiera e un mouse per ogni postazione.
 
+## Tastiere e mouse Bluetooth
+
+Anche una tastiera o un mouse Bluetooth già associato dal tuo desktop (dalle sue impostazioni, o
+con `bluetoothctl`) può andare a una postazione. Si indica col suo indirizzo, `bt:<indirizzo>`, ed è
+elencato mentre è connesso, con la batteria quando la dice:
+
+```sh
+hyprseat devices                      # bt:a4:c1:38:0e:5f:21 ... keyboard
+hyprseat assign bt:a4:c1:38:0e:5f:21 tv
+hyprseat start tv --output HDMI-A-1 --device bt:a4:c1:38:0e:5f:21 --device bt:f0:1d:bc:22:7a:40
+```
+
+Resta della postazione quando si spegne e si riconnette, da qualunque adattatore. L'associazione
+resta tua: Hyprseat non associa, non connette e non dimentica mai un dispositivo. Spostarlo non fa
+cadere la connessione: il kernel crea il dispositivo da capo, così chi lo teneva aperto smette di
+riceverne. Se è l'ultima tastiera o l'ultimo mouse del tuo desktop, resta, come uno USB.
+
 ## Condividere
 
 ```sh

@@ -32,24 +32,32 @@ is that device (a hub: with everything plugged into it; a USB 3 hub, both of its
 and the USB 2 hub the kernel shows for it),
 .I port
 whatever is plugged into that port (\fB3\-7\fR, \fB3\-10.2\fR).
+A Bluetooth keyboard or mouse, already paired from the desktop, is
+.BI bt: address
+(\fBbt:a4:c1:38:0e:5f:21\fR): the device itself, connected or not, whichever adapter it
+connects through.
 .B devices
 lists ports with what is on them.
 .SH COMMANDS
 .SS Looking
 .TP
 .B status
-The seats: name, state, screens, user, devices.
+The seats: name, state, screens, user, devices. Who is not an admin sees their own seat so, and
+of the others only the name, the number and colour, and whether someone is in
+.RB ( free ,
+.BR "in use" ).
 .TP
 .B devices
-USB devices, hubs and ports: what each is (keyboard, pointer, touchpad, controller, audio, webcam,
-storage, hub), and who holds it. A seat's device that is unplugged is listed too, with the name it
+USB devices, hubs and ports, and the Bluetooth keyboards and mice connected now: what each is
+(keyboard, pointer, touchpad, controller, audio, webcam, storage, hub), and who holds it. A seat's device that is unplugged is listed too, with the name it
 had. The last field is what the kernel tells of it, when it tells: its battery and charging, its
 speed and the power it asks for, what else it offers (photos, files, network, apple: an Apple
-device's sync) and an iPhone's chip. The serial number is not shown.
+device's sync) and an iPhone's chip. The serial number is not shown. Who is not an admin sees
+the devices of their seat, those shared with it and those no seat holds.
 .TP
 .B outputs
 The graphics cards' connectors: whether a monitor is plugged in, which one, and the seat it
-belongs to.
+belongs to. Who is not an admin sees those of their seat and those no seat holds.
 .TP
 .BR identify " [" \-\-seconds
 .IR n "] [" \-\-exclude
@@ -180,7 +188,7 @@ lets it follow its monitor again.
 .B setups
 The saved setups;
 .B *
-marks the one running now.
+marks the one running now. Only admins see them: they say who sits where.
 .TP
 .BI "setup save " name "\fR [\fB\-\-seat\fR \fIseat\fR]... [\fB\-\-share\fR \fIclaim\fR]... [\fB\-\-audio\fR \fIoutput\fR]... [\fB\-\-starts manual\fR|\fBlogin\fR|\fBoutputs\fR]"
 Saves what runs now (every seat, share and detached sound, or only those named). It starts by
@@ -258,6 +266,16 @@ Reports what a seat needs and what is missing. Changes nothing.
 says it for programs, with the versions of what runs (Hyprseat, its compositor and patches,
 Quickshell). In a Hyprland session also what Hyprseat's interface adds to Hyprland, and
 whether the icon and the panel start at sign-in.
+.TP
+.BR report " [\fIfile\fR]"
+Writes what to attach to a bug report, by default to
+.BR hyprseat\-report.txt :
+the versions, what
+.B doctor
+says, the graphics cards and their connectors, the USB tree and the Bluetooth devices (no serial
+numbers), how many admins, seat users, seats and setups there are, and the service's last log
+lines. Account names, home folders, the computer's name and hardware addresses are replaced.
+Read it before you attach it. Changes nothing.
 .TP
 .BR pieces " [" \-\-conf ]
 Prints what Hyprseat's interface adds to Hyprland while it runs (the window floating and

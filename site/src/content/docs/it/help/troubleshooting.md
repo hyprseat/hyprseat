@@ -74,12 +74,31 @@ desktop a fare i capricci, esci e rientra.
 Ciò che gira tiene la versione con cui è partito. `hyprseat doctor` dice cosa gira ancora con una
 versione più vecchia, e come riavviarlo:
 
-- il servizio: `sudo systemctl restart hyprseatd`, quando nessuna postazione è accesa (le
-  postazioni finiscono con lui);
+- il servizio: `sudo systemctl restart hyprseatd`, in qualsiasi momento: le postazioni restano
+  accese, e chi ci lavora tiene la sua sessione (vedi sotto);
 - l'interfaccia: `systemctl --user restart hyprseat-panel`;
 - lo Hyprland del tuo desktop: esci e rientra.
 
 Una ricompilazione che non ha cambiato nulla in un programma non conta.
+
+### Cosa tiene un riavvio del servizio
+
+Il nuovo servizio riprende ogni postazione accesa: il desktop del suo utente, i suoi schermi, la
+sua tastiera e il suo mouse, la sua schermata di accesso. `journalctl -u hyprseatd` scrive
+"taken over from the daemon before" per ciascuna. Vale anche se il servizio va in crash: systemd lo
+riavvia, e lui riprende le postazioni. Ripartono invece:
+
+- i pannelli delle postazioni, un attimo dopo;
+- l'audio delle uscite e dei dispositivi condivisi, dopo una breve pausa;
+- le chiavette delle postazioni: smontate e rimontate (un file aperto resta leggibile);
+- i dispositivi condivisi tra postazioni: non più condivisi, tornano a chi li aveva condivisi.
+
+Una postazione che il suo proprietario aveva chiesto di fermare, con il conto alla rovescia in
+corso, si ferma. `sudo systemctl stop hyprseatd` (come la disinstallazione e lo spegnimento del
+computer) chiude ancora prima ogni postazione.
+
+Per tornare a un Hyprseat più vecchio, ferma prima il servizio (`sudo systemctl stop hyprseatd`):
+uno più vecchio potrebbe non saper riprendere le postazioni, e le lascerebbe accese senza di lui.
 
 ## La schermata d'accesso non compare
 
@@ -97,11 +116,15 @@ postazioni finché non le fermi.
 
 ## Segnalare un problema
 
-[Apri una segnalazione](https://github.com/hyprseat/hyprseat/issues/new/choose) con:
+[Apri una segnalazione](https://github.com/hyprseat/hyprseat/issues/new/choose) e allega il
+resoconto:
 
 ```sh
-hyprseat doctor --json                 # versioni e controlli
-journalctl -u hyprseatd -b --no-pager  # il servizio, dall'avvio
+hyprseat report    # scrive hyprseat-report.txt
 ```
 
-Leggili prima: contengono i nomi dei tuoi dispositivi e dei tuoi schermi.
+Contiene le versioni, ciò che dice `doctor`, le schede grafiche e i loro connettori, l'albero USB e
+i dispositivi Bluetooth, quante postazioni e quanti setup ci sono, e le ultime righe del log del
+servizio. Nomi degli account, cartelle home, il nome del computer e gli indirizzi hardware vengono
+sostituiti, e i numeri di serie non vengono mai letti. Contiene comunque i nomi dei tuoi dispositivi
+e dei tuoi schermi: leggilo prima.

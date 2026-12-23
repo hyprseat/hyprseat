@@ -109,7 +109,9 @@ locks it). The rule stays when the daemon stops; uninstall removes it.
 The daemon keeps no state that the system does not already show:
 
 - If the daemon dies, B loses its supervisor and exits by itself (protocol: supervisor loss), and
-  the agent loses its channel and exits, which ends the lease: A takes the output back.
+  the agent loses its channel and exits, which ends the lease: A takes the output back. Under
+  systemd neither loses anything: systemd's file descriptor store keeps both channels open, and
+  the next daemon takes the seat over (`restart.md`).
 - If A dies, its leases die with its DRM master; the seat keeps B running headless and asks A's
   next display provider for the output (`m3.md`).
 - Isolated input is the only thing that outlives it: the rule files
@@ -167,6 +169,17 @@ it waiting for its outputs (`status` says `waiting`). `SIGTERM` stops every seat
 is left for recovery.
 
 Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`.
+
+### Compatibility
+API v1 only grows, from 1.0 on:
+- ops and fields are added, never removed, renamed or given another meaning;
+- what the daemon sends (answers, events, a provider's request) is read leniently: a client
+  ignores a field it does not know, which came from a newer daemon;
+- what the daemon is asked is read strictly: a field it does not know is a protocol error, so a
+  newer client learns that the daemon is older instead of having part of its request dropped;
+- `hello` says the API's version and the daemon's; a change that breaks these rules would be v2.
+
+`daemon/tests/api.rs` (`api_v1_only_grows`) holds the daemon to it.
 
 ## A seat's layout
 `layout` keeps, by seat name and output, where each screen goes; the daemon puts it in the desktop of

@@ -1,16 +1,17 @@
 import QtQuick
 import qs.services
 
-// Text in Hyprseat's type: `style` is body (14), t1 (28), t2 (18), t3 (15), lbl (12, capitals),
-// sub (12.5, the quieter colour) or mono.
+// Text in Hyprseat's type (Theme.type): `style` is body (14), t1 (28), t2 (18), t3 (15), sub (12.5,
+// the quieter colour), h (12.5, semibold, the quieter colour: a section's heading, in sentence
+// case), mono, or lbl (12, capitals: the older label, not for new screens).
 Text {
     property string style: "body"
-    property real size: style === "t1" ? 28 : style === "t2" ? 18 : style === "t3" ? 15 : style === "lbl" ? 12 : style === "sub" ? 12.5 : style === "mono" ? 11.5 : 14
+    property real size: style === "lbl" ? 12 : (Theme.type[style] || Theme.type.body).size
 
-    color: style === "lbl" || style === "sub" ? Theme.onv : Theme.on
+    color: style === "lbl" || style === "sub" || style === "h" ? Theme.onv : Theme.on
     font.family: style === "mono" ? Theme.mono : Theme.font
     font.pixelSize: Theme.px(size)
-    font.weight: style === "t1" || style === "t2" || style === "t3" ? Font.DemiBold : style === "lbl" ? Font.Medium : Font.Normal
+    font.weight: style === "lbl" ? Font.Medium : (Theme.type[style] || Theme.type.body).weight
     font.letterSpacing: Theme.px(size) * (style === "t1" ? -0.02 : style === "t2" ? -0.01 : style === "lbl" ? 0.06 : 0)
     font.capitalization: style === "lbl" ? Font.AllUppercase : Font.MixedCase
     lineHeight: style === "t1" ? 1.15 : 1.0

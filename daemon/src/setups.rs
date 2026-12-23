@@ -8,6 +8,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const PATH: &str = "/var/lib/hyprseat/setups.json";
+/// The layout it is written in (`files`): `{"version": 1, "setups": [...]}`; 0 was the bare list.
+pub const VERSION: u32 = 1;
 /// At most this many setups.
 pub const MAX: usize = 32;
 pub const STARTS: [&str; 3] = ["manual", "login", "outputs"];
@@ -21,7 +23,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The setups in `path`; none if it does not exist. Refused if anyone but root may write it.
+/// The setups in `path`; none if it does not exist. Refused if anyone but root may write it, and if
+/// a newer Hyprseat wrote it.
 pub fn load(path: &Path) -> io::Result<Vec<Setup>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -35,8 +38,24 @@ pub fn load(path: &Path) -> io::Result<Vec<Setup>> {
             path.display()
         )));
     }
-    let list: Vec<Setup> = serde_json::from_slice(&fs::read(path)?)
-        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+    parse(path, &fs::read(path)?)
+}
+
+/// The setups `text` (read from `path`) holds, in the layout of now.
+fn parse(path: &Path, text: &[u8]) -> io::Result<Vec<Setup>> {
+    let bad = |e: serde_json::Error| io::Error::other(format!("{}: {e}", path.display()));
+    let mut doc: serde_json::Value = serde_json::from_slice(text).map_err(bad)?;
+    let version = crate::files::take_version(&mut doc);
+    crate::files::check(path, version, VERSION)?;
+    let list = match doc {
+        // layout 0: the list itself
+        list @ serde_json::Value::Array(_) if version == 0 => list,
+        mut doc => doc
+            .as_object_mut()
+            .and_then(|o| o.remove("setups"))
+            .unwrap_or_default(),
+    };
+    let list: Vec<Setup> = serde_json::from_value(list).map_err(bad)?;
     for s in &list {
         check_name(&s.name).map_err(io::Error::other)?;
     }
@@ -55,7 +74,8 @@ pub fn save(path: &Path, list: &[Setup]) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
-    let mut text = serde_json::to_vec_pretty(list).map_err(io::Error::other)?;
+    let doc = serde_json::json!({ "version": VERSION, "setups": list });
+    let mut text = serde_json::to_vec_pretty(&doc).map_err(io::Error::other)?;
     text.push(b'\n');
     f.write_all(&text)?;
     f.sync_all()?;
@@ -184,6 +204,23 @@ mod tests {
         } else {
             assert!(load(&path).is_err());
         }
+        assert_eq!(parse(&path, &fs::read(&path).unwrap()).unwrap(), list);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_layouts_are_read_and_newer_ones_refused() {
+        let p = Path::new("setups.json");
+        let list = vec![setup("Evening", vec![seat("tv", &["HDMI-A-1"], None)])];
+        // layout 0: the bare list
+        let old = serde_json::to_vec(&list).unwrap();
+        assert_eq!(parse(p, &old).unwrap(), list);
+        let now = serde_json::to_vec(&serde_json::json!({"version": 1, "setups": list})).unwrap();
+        assert_eq!(parse(p, &now).unwrap(), list);
+        let newer = serde_json::to_vec(&serde_json::json!({"version": 2, "setups": list})).unwrap();
+        assert_eq!(
+            parse(p, &newer).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
     }
 }

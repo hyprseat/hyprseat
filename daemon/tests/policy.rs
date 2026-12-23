@@ -137,8 +137,177 @@ fn saving_replaces_the_file() {
 #[test]
 fn the_polkit_rule_names_seat_users_only() {
     let r = hyprseatd::polkit::rules(&["bob".into(), "hyprseat-greeter".into()]);
-    assert!(r.contains(r#"["bob","hyprseat-greeter"]"#));
-    assert!(r.contains("polkit.Result.NO"));
-    assert!(r.contains("suspend") && r.contains("inhibit-block-"));
+    // what pacman's pre_remove looks for before removing it
+    assert!(r.starts_with("// Written by hyprseatd from /etc/hyprseat/policy.conf"));
+    assert!(r.contains(r#"var users = ["bob","hyprseat-greeter"];"#));
+    assert!(r.contains(
+        "if (users.indexOf(subject.user) < 0)\n        return polkit.Result.NOT_HANDLED;"
+    ));
+    assert!(r.contains("if (any(never))\n        return polkit.Result.NO;"));
+    assert!(r.contains("if (any(admin))\n        return polkit.Result.AUTH_ADMIN;"));
+    // the lists are the ones the tests below check, as JSON
+    let json = |l: &[&str]| serde_json::to_string(l).unwrap();
+    assert!(r.contains(&format!("var never = {};", json(hyprseatd::polkit::NEVER))));
+    assert!(r.contains(&format!("var admin = {};", json(hyprseatd::polkit::ADMIN))));
+    assert_eq!(r.matches('{').count(), r.matches('}').count());
+    assert_eq!(r.matches('(').count(), r.matches(')').count());
     assert!(hyprseatd::polkit::rules(&[]).contains("var users = [];"));
+}
+
+/// What the rule answers a seat user, as its JavaScript decides: by prefix, `never` first.
+fn answers(action: &str) -> &'static str {
+    let any = |l: &[&str]| l.iter().any(|p| action.starts_with(p));
+    if any(hyprseatd::polkit::NEVER) {
+        "no"
+    } else if any(hyprseatd::polkit::ADMIN) {
+        "admin"
+    } else {
+        "polkit's"
+    }
+}
+
+#[test]
+fn seat_users_never_stop_the_computer_nor_switch_its_consoles() {
+    for a in [
+        "power-off",
+        "power-off-multiple-sessions",
+        "power-off-ignore-inhibit",
+        "reboot",
+        "reboot-multiple-sessions",
+        "halt",
+        "suspend",
+        "suspend-ignore-inhibit",
+        "suspend-then-hibernate",
+        "hibernate-multiple-sessions",
+        "hybrid-sleep",
+        "inhibit-block-sleep",
+        "inhibit-block-shutdown",
+        "inhibit-handle-power-key",
+        "inhibit-handle-suspend-key",
+        "inhibit-handle-hibernate-key",
+        "inhibit-handle-reboot-key",
+        "inhibit-handle-lid-switch",
+        "set-reboot-parameter",
+        "set-reboot-to-firmware-setup",
+        "set-reboot-to-boot-loader-menu",
+        "set-reboot-to-boot-loader-entry",
+        "chvt",
+    ] {
+        assert_eq!(answers(&format!("org.freedesktop.login1.{a}")), "no", "{a}");
+    }
+}
+
+#[test]
+fn what_changes_the_computer_for_everyone_needs_an_admin() {
+    for a in [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.enable-disable-network",
+        "org.freedesktop.NetworkManager.enable-disable-wifi",
+        "org.freedesktop.NetworkManager.wifi.share.open",
+        "org.freedesktop.NetworkManager.settings.modify.own",
+        "org.freedesktop.network1.set-dns-servers",
+        "org.freedesktop.resolve1.set-dns-servers",
+        "org.freedesktop.ModemManager1.Messaging",
+        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.encrypted-unlock",
+        "org.freedesktop.udisks2.modify-device",
+        "org.freedesktop.udisks2.power-off-drive",
+        "org.freedesktop.packagekit.package-install",
+        "org.freedesktop.Flatpak.app-install",
+        "org.freedesktop.fwupd.update-hotplug",
+        "org.freedesktop.sysupdate1.update",
+        "org.freedesktop.UPower.enable-charging-limit",
+        "org.freedesktop.UPower.PowerProfiles.switch-profile",
+        "net.hadess.PowerProfiles.switch-profile",
+        "net.hadess.PowerProfiles.hold-profile",
+        "com.redhat.tuned.switch_profile",
+        "com.redhat.tuned.auto_profile",
+        "org.freedesktop.timedate1.set-timezone",
+        "org.freedesktop.hostname1.set-static-hostname",
+        "org.freedesktop.locale1.set-keyboard",
+        "org.freedesktop.bolt.enroll",
+        "org.freedesktop.color-manager.modify-device",
+        "org.debian.pcsc-lite.access_card",
+        "org.freedesktop.login1.set-self-linger",
+    ] {
+        assert_eq!(answers(a), "admin", "{a}");
+    }
+}
+
+#[test]
+fn what_a_seat_needs_is_left_to_polkit() {
+    for a in [
+        // audio, lockers before sleep, players, the user's own records and namespaces
+        "org.freedesktop.RealtimeKit1.acquire-real-time",
+        "org.freedesktop.RealtimeKit1.acquire-high-priority",
+        "org.freedesktop.login1.inhibit-delay-sleep",
+        "org.freedesktop.login1.inhibit-delay-shutdown",
+        "org.freedesktop.login1.inhibit-block-idle",
+        "org.freedesktop.login1.lock-sessions",
+        "org.freedesktop.accounts.change-own-user-data",
+        "org.freedesktop.home1.update-home-by-owner",
+        "io.systemd.namespace-resource.allocate-user-namespace",
+        "com.redhat.tuned.active_profile",
+        "org.opensuse.cupspkhelper.mechanism.job-edit",
+        "org.freedesktop.policykit.exec",
+    ] {
+        assert_eq!(answers(a), "polkit's", "{a}");
+    }
+}
+
+#[test]
+fn the_bus_policy_keeps_seat_users_off_bluez() {
+    let p = hyprseatd::dbus::policy(&["bob".into(), "hyprseat-greeter".into()]);
+    // what pacman's pre_remove looks for before removing it
+    assert!(p.starts_with("<!-- Written by hyprseatd from /etc/hyprseat/policy.conf"));
+    assert!(p.contains("<!DOCTYPE busconfig PUBLIC"));
+    assert!(p.ends_with("</busconfig>\n"));
+    for u in ["bob", "hyprseat-greeter"] {
+        let at = p.find(&format!("<policy user=\"{u}\">")).expect(u);
+        let section = &p[at..at + p[at..].find("</policy>").unwrap()];
+        for name in ["org.bluez", "org.bluez.mesh"] {
+            assert!(
+                section.contains(&format!("<deny send_destination=\"{name}\"/>")),
+                "{u} {name}"
+            );
+            assert!(
+                section.contains(&format!("<deny receive_sender=\"{name}\"/>")),
+                "{u} {name}"
+            );
+        }
+    }
+    assert_eq!(p.matches("<policy ").count(), 2);
+    assert_eq!(p.matches("</policy>").count(), 2);
+    // nothing allowed, nobody else touched
+    assert!(!p.contains("<allow") && !p.contains("context=") && !p.contains("group="));
+    // still a file the bus reads, with nobody in it
+    assert!(hyprseatd::dbus::policy(&[]).ends_with("<busconfig>\n</busconfig>\n"));
+    // and a name never closes its attribute
+    let odd = hyprseatd::dbus::policy(&["a\"b<c>&'".into()]);
+    assert!(odd.contains(r#"<policy user="a&quot;b&lt;c&gt;&amp;&apos;">"#));
+}
+
+#[test]
+fn the_bus_policy_is_written_when_it_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("hyprseat-bus-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("hyprseat.conf");
+    let users = vec!["bob".to_string()];
+    assert!(hyprseatd::dbus::write(&f, &users).unwrap());
+    assert!(
+        !hyprseatd::dbus::write(&f, &users).unwrap(),
+        "rewritten unchanged"
+    );
+    assert!(hyprseatd::dbus::write(&f, &[]).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        hyprseatd::dbus::policy(&[])
+    );
+    // readable by everyone, as the bus's other files are
+    let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode & 0o644, 0o644);
+    assert!(!dir.join("hyprseat.conf.new").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

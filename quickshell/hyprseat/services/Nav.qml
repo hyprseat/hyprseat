@@ -28,6 +28,9 @@ Singleton {
     // keys, new-seat
     property string dialog: ""
     property var dialogArgs: ({})
+    // how much of the window's bottom the snacks and the service's banner cover: the pages scroll
+    // past it, so that their last row can come out from under them
+    property real covered: 0
 
     readonly property var pages: ["seats", "screens", "devices", "drives", "setups", "people", "system"]
 

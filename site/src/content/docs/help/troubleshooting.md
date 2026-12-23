@@ -74,11 +74,30 @@ misbehaves, sign out and back in.
 What runs keeps the version it started with. `hyprseat doctor` says what still runs an older one,
 and how to restart it:
 
-- the service: `sudo systemctl restart hyprseatd`, when no seat runs (the seats end with it);
+- the service: `sudo systemctl restart hyprseatd`, at any time: the seats keep running, and
+  whoever works at them keeps their session (see below);
 - the interface: `systemctl --user restart hyprseat-panel`;
 - your desktop's Hyprland: sign out and in again.
 
 A rebuild that changed nothing in a program is not counted.
+
+### What a restart of the service keeps
+
+The new service takes over every seat that runs: its user's desktop, its screens, its keyboard
+and mouse, its login screen. `journalctl -u hyprseatd` says "taken over from the daemon before"
+for each. The same holds if the service crashes: systemd starts it again, and it takes the seats
+over. What starts again instead:
+
+- the seat panels, a moment later;
+- the sound of the outputs and of the shared devices, after a short gap;
+- the sticks of the seats: unmounted and mounted again (a file open on one stays readable);
+- the devices shared between seats: shared no more, they go back to whoever shared them.
+
+A seat its owner had asked to stop, with a countdown running, stops. `sudo systemctl stop
+hyprseatd` (and an uninstall, and turning the computer off) still ends every seat first.
+
+Going back to an older Hyprseat: stop the service first (`sudo systemctl stop hyprseatd`). An
+older one may not know how to take the seats over, and would leave them running without it.
 
 ## The login screen does not come up
 
@@ -96,11 +115,13 @@ you stop them.
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/hyprseat/hyprseat/issues/new/choose) with:
+[Open an issue](https://github.com/hyprseat/hyprseat/issues/new/choose) and attach the report:
 
 ```sh
-hyprseat doctor --json                 # versions and checks
-journalctl -u hyprseatd -b --no-pager  # the service, since boot
+hyprseat report    # writes hyprseat-report.txt
 ```
 
-Read them first: they name your devices and your screens.
+It has the versions, what `doctor` says, the graphics cards and their connectors, the USB tree and
+the Bluetooth devices, how many seats and setups there are, and the service's last log lines.
+Account names, home folders, the computer's name and hardware addresses are replaced, and serial
+numbers are never read. It still names your devices and your screens: read it first.

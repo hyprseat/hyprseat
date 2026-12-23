@@ -6,8 +6,9 @@ import qs.services
 import qs.components
 
 // The devices: by seat (what hangs from a hub under it) or by USB bus, filtered by kind and by
-// what is typed; each moved to a seat with a menu, or shared. Built-in keyboards and touchpads
-// stay with the main seat: your way back in.
+// what is typed; each moved to a seat with a menu, or shared; or some picked with their boxes and
+// moved, given back or shared together from one bar. Built-in keyboards and touchpads stay with
+// the main seat: your way back in.
 Page {
     id: page
 
@@ -16,6 +17,10 @@ Page {
     property string q: ""
     readonly property string focusId: Nav.focus
     readonly property bool admin: Service.admin
+    // the devices picked, to move or share together: their ids; what has gone or can no longer
+    // move drops out by itself
+    property var picked: []
+    readonly property var pickedDevices: picked.map(id => Model.device(id)).filter(d => !!d && page.movable(d))
 
     // drives too (what is plugged where, to give or share); their files are on their own page
     readonly property var all: Service.devices
@@ -37,6 +42,15 @@ Page {
     }
     function under(h: var, d: var): bool {
         return Model.hangs(h, d);
+    }
+    // what can be picked: plugged in, not the way back in, not a bare port, not under a hub that
+    // goes whole to a seat
+    function movable(d: var): bool {
+        const hub = page.hubOf(d);
+        return page.admin && !page.keeps(d) && !!d.present && (d.kinds || [])[0] !== "port" && !(hub && hub.seat);
+    }
+    function pick(id: string): void {
+        page.picked = page.picked.includes(id) ? page.picked.filter(x => x !== id) : page.picked.concat(id);
     }
     function hubOf(d: var): var {
         return page.all.find(h => h.hub && page.under(h, d)) || null;
@@ -106,15 +120,17 @@ Page {
             const buses = {};
             for (const d of shown) {
                 // under its hub, on the hub's bus (a USB 3 hub's USB 2 half is on another)
-                const b = d.removable === "fixed" ? "internal" : Model.portOf(page.hubOf(d) || d).split("-")[0];
+                const b = d.removable === "fixed" ? "internal" : d.id.startsWith("bt:") ? "bluetooth" : Model.portOf(page.hubOf(d) || d).split("-")[0];
                 (buses[b] = buses[b] || []).push(d);
             }
-            const keys = Object.keys(buses).filter(k => k !== "internal").sort((a, b) => Number(a) - Number(b));
-            if (buses.internal)
-                keys.push("internal");
+            const keys = Object.keys(buses).filter(k => k !== "internal" && k !== "bluetooth").sort((a, b) => Number(a) - Number(b));
+            for (const k of ["bluetooth", "internal"])
+                if (buses[k])
+                    keys.push(k);
             for (const b of keys) {
                 const list = buses[b].sort((x, y) => Model.portOf(x).localeCompare(Model.portOf(y), undefined, { numeric: true }));
-                out.push({ title: b === "internal" ? T.tr("Built in") : "USB " + b, seat: null, icon: b === "internal" ? "laptop" : "usb", rows: tree(list), count: list.length });
+                const title = { internal: T.tr("Built in"), bluetooth: "Bluetooth" }[b] || "USB " + b;
+                out.push({ title: title, seat: null, icon: { internal: "laptop", bluetooth: "bluetooth" }[b] || "usb", rows: tree(list), count: list.length });
             }
         }
         return out;
@@ -125,6 +141,7 @@ Page {
     readonly property int waiting: all.filter(d => !d.present && d.seat).length
 
     title: T.tr("Devices")
+    covered: Nav.covered + (bar.visible ? bar.height + Theme.px(16) : 0)
     summary: {
         const parts = [T.n("{n} plugged in", "{n} plugged in", plugged)];
         if (sharedCount)
@@ -182,7 +199,7 @@ Page {
 
                 visible: modelData[0] === "all" || count > 0
                 size: "sm"
-                kind: page.kindFilter === modelData[0] ? "tonal" : "out"
+                kind: page.kindFilter === modelData[0] ? "tonal" : "ghost"
                 text: modelData[1] + "  " + count
                 Accessible.role: Accessible.RadioButton
                 Accessible.checked: page.kindFilter === modelData[0]
@@ -296,6 +313,82 @@ Page {
         id: menu
     }
 
+    // ---- what is picked: one bar for all of it, over the bottom of the page ----
+    Rectangle {
+        id: bar
+
+        readonly property var ds: page.pickedDevices
+
+        // over the page, not in it: it stays while the list scrolls, above the snacks
+        Component.onCompleted: parent = page
+        visible: ds.length > 0
+        x: Theme.px(32)
+        y: page.height - height - Theme.px(16) - Nav.covered
+        z: 10
+        width: page.width - Theme.px(64)
+        height: Theme.px(64)
+        radius: Theme.rl
+        color: Theme.c3
+        border.width: 1
+        border.color: Theme.olv
+        Accessible.role: Accessible.ToolBar
+        Accessible.name: T.tr("Selected devices")
+
+        Behavior on y {
+            NumberAnimation {
+                duration: Theme.d2
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.emph
+            }
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Theme.px(20)
+            anchors.rightMargin: Theme.px(12)
+            spacing: Theme.px(8)
+
+            Txt {
+                Layout.fillWidth: true
+                font.weight: Font.Medium
+                text: T.n("{n} selected", "{n} selected", bar.ds.length)
+            }
+            Btn {
+                kind: "ghost"
+                size: "sm"
+                text: T.tr("Cancel")
+                onClicked: page.picked = []
+            }
+            Btn {
+                visible: bar.ds.some(d => !!d.seat)
+                kind: "ghost"
+                size: "sm"
+                icon: "undo"
+                text: T.tr("Give back to Main")
+                onClicked: {
+                    Actions.moveMany(bar.ds.filter(d => !!d.seat), "");
+                    page.picked = [];
+                }
+            }
+            Btn {
+                kind: "tonal"
+                size: "sm"
+                icon: "share"
+                text: T.tr("Share…")
+                onClicked: Nav.ask("share", {
+                    devices: bar.ds.map(d => d.id),
+                    done: () => page.picked = []
+                })
+            }
+            Btn {
+                kind: "fill"
+                size: "sm"
+                text: T.tr("Move to…")
+                onClicked: Actions.askMoveMany(bar.ds, () => page.picked = [])
+            }
+        }
+    }
+
     // one device
     component DeviceRow: Rectangle {
         id: row
@@ -307,12 +400,14 @@ Page {
         readonly property bool focused: page.focusId === device.id
         readonly property var holder: device.seat ? Model.seat(device.seat) : null
         readonly property var sharedTo: (device.shared || []).filter(w => !w.startsWith("seat0")).map(w => w.replace(/:ro$/, ""))
+        readonly property bool movable: page.movable(device)
+        readonly property bool picked: movable && page.picked.includes(device.id)
 
         Layout.fillWidth: true
         Layout.leftMargin: indent ? Theme.px(27) : 0
         implicitHeight: rowLay.implicitHeight + Theme.px(16)
         radius: Theme.px(16)
-        color: focused || (menu.opened && menu.device === device) ? Theme.c2 : hov.hovered ? Theme.alpha(Theme.on, 0.03) : "transparent"
+        color: picked ? Theme.alpha(Theme.p, 0.1) : focused || (menu.opened && menu.device === device) ? Theme.c2 : hov.hovered ? Theme.alpha(Theme.on, 0.03) : "transparent"
         opacity: !device.present || portOnly ? 0.78 : 1
 
         HoverHandler {
@@ -336,6 +431,53 @@ Page {
             anchors.rightMargin: Theme.px(8)
             spacing: Theme.px(12)
 
+            // the box to pick it with, to move or share it with others; the same room on every
+            // row, so that the names line up
+            Item {
+                visible: page.admin
+                implicitWidth: Theme.px(20)
+                implicitHeight: Theme.px(20)
+
+                Rectangle {
+                    id: box
+
+                    anchors.fill: parent
+                    visible: row.movable
+                    radius: Theme.px(6)
+                    color: row.picked ? Theme.p : "transparent"
+                    border.width: row.picked ? 0 : Theme.px(2)
+                    border.color: Theme.ol
+                    activeFocusOnTab: visible
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: T.f("Select {device}", { device: Model.name(row.device) })
+                    Accessible.checked: row.picked
+                    Accessible.onToggleAction: page.pick(row.device.id)
+                    Keys.onSpacePressed: page.pick(row.device.id)
+
+                    Icon {
+                        anchors.centerIn: parent
+                        visible: row.picked
+                        name: "check"
+                        size: 16
+                        color: Theme.onp
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -Theme.px(4)
+                        radius: Theme.px(10)
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Theme.p
+                        visible: box.activeFocus
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -Theme.px(10)
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: page.pick(row.device.id)
+                    }
+                }
+            }
             IconBox {
                 name: row.portOnly ? "usb" : Model.deviceIcon(row.device)
                 color: row.device.hub ? Theme.alpha(Theme.p, 0.16) : row.portOnly ? "transparent" : Theme.c2
