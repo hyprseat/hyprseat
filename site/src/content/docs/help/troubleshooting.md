@@ -75,7 +75,8 @@ What runs keeps the version it started with. `hyprseat doctor` says what still r
 and how to restart it:
 
 - the service: `sudo systemctl restart hyprseatd`, at any time: the seats keep running, and
-  whoever works at them keeps their session (see below);
+  whoever works at them keeps their session (see below). Only the upgrade from a version before
+  1.0.0-beta.1 ends them, once: the old service cannot hand them over;
 - the interface: `systemctl --user restart hyprseat-panel`;
 - your desktop's Hyprland: sign out and in again.
 

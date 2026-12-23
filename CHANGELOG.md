@@ -7,7 +7,8 @@
   the seats: whoever works at one keeps their desktop, screens, keyboard and mouse, or their login
   screen, and the new service takes the seat over. A crash keeps them too: systemd starts the
   service again. `systemctl stop`, an uninstall and turning the computer off still end every seat
-  first. Sound has a short gap, sticks are mounted again, shares end.
+  first. Sound has a short gap, sticks are mounted again, shares end. The upgrade to this version
+  still ends them, once: the old service cannot hand them over.
 - memory.json and setups.json say which layout they are in. One written by a newer Hyprseat is left
   as it is after a downgrade, not written over.
 

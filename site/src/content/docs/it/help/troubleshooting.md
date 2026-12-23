@@ -75,7 +75,8 @@ Ciò che gira tiene la versione con cui è partito. `hyprseat doctor` dice cosa 
 versione più vecchia, e come riavviarlo:
 
 - il servizio: `sudo systemctl restart hyprseatd`, in qualsiasi momento: le postazioni restano
-  accese, e chi ci lavora tiene la sua sessione (vedi sotto);
+  accese, e chi ci lavora tiene la sua sessione (vedi sotto). Solo l'aggiornamento da una versione
+  precedente alla 1.0.0-beta.1 le chiude, una volta: il servizio vecchio non sa passarle;
 - l'interfaccia: `systemctl --user restart hyprseat-panel`;
 - lo Hyprland del tuo desktop: esci e rientra.
 
