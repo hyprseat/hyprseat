@@ -267,7 +267,8 @@ pub enum Op {
     /// Releases input that no seat holds (left by a daemon that died) and enables ports a replug
     /// left disabled; what the daemon also does when it starts.
     Recover,
-    /// The caller's notices of the last ten minutes (see `Notice`).
+    /// The caller's notices (see `Notice`): of the last ten minutes, and what an admin must hear
+    /// ("peeked") of the last day.
     Notices,
 }
 

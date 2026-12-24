@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A release in one command, from the dev repository's main: the version where it is written, the
-# changelog's section, a signed commit, the public tree synced and its CI waited for, signed tags
-# on both repositories, the GitHub release, the stable package's tarball checksum and, with --aur,
-# the two AUR packages. What the 0.3.2-alpha and 0.3.3-alpha releases did by hand.
+# changelog's section, a signed commit, the public tree synced and its workflows waited for (CI, and
+# E2E: up to half an hour), signed tags on both repositories, the GitHub release, the stable package's
+# tarball checksum and, with --aur, the two AUR packages. What the 0.3.2-alpha and 0.3.3-alpha
+# releases did by hand.
 #
 #   scripts/release.sh <version> --summary "<text>" [--dry-run] [--aur] [--public <clone>]
 #                      [--aur-dir <dir>] [--notes <file>] [--trailer "<line>"]
@@ -107,6 +108,9 @@ tagged() {
 }
 tag_pushed() { git -C "$1" ls-remote --exit-code origin "refs/tags/$tag"; }
 
+# the public repository's tests, by the names of their workflows: a release wants both green
+workflows=(CI E2E)
+
 say "Hyprseat $version: tag $tag, Cargo $version, pkgver $pkgver, AppStream $appstream ($kind)"
 
 # ---- checks ----
@@ -138,10 +142,12 @@ if [[ -d $public/.git ]]; then
     email=$(git -C "$public" config user.email || true)
     [[ $email == *@users.noreply.github.com ]] || fail "$public: user.email is not a GitHub noreply address"
     head=$(git -C "$public" rev-parse HEAD)
-    # (an earlier run may have stopped on it: this one waits for it below)
-    ci=$(gh run list -R "$repo" --workflow CI --commit "$head" --json status,conclusion \
-        --jq '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || true)
-    (( again )) || [[ $ci == "completed success" ]] || fail "the public CI of ${head:0:7} is ${ci:-not there}"
+    # (an earlier run may have stopped on one: this one waits for it below)
+    for w in "${workflows[@]}"; do
+        ran=$(gh run list -R "$repo" --workflow "$w" --commit "$head" --json status,conclusion \
+            --jq '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || true)
+        (( again )) || [[ $ran == "completed success" ]] || fail "the public $w of ${head:0:7} is ${ran:-not there}"
+    done
 else
     fail "$public is not a clone of the public repository (--public)"
 fi
@@ -266,33 +272,39 @@ sync_public() {
     git -C "$here" worktree remove --force "$tmp/tree"
     git -C "$public" push -q
 }
-# The public CI of the public HEAD, to its end: a failure stops the release.
-wait_ci() {
-    local head id=''
+# The workflows of the public HEAD, to their end: a failure stops the release. (The next push would
+# cancel an E2E still running: the tagged commit would never have its verdict.)
+wait_workflows() {
+    local head w id
     if (( dry )); then
-        printf '  + %s\n' "gh run watch -R $repo <the CI run of the public HEAD> --exit-status"
+        for w in "${workflows[@]}"; do
+            printf '  + %s\n' "gh run watch -R $repo <the $w run of the public HEAD> --exit-status"
+        done
         return
     fi
     head=$(git -C "$public" rev-parse HEAD)
-    for _ in $(seq 60); do
-        id=$(gh run list -R "$repo" --workflow CI --commit "$head" --json databaseId --jq '.[0].databaseId // empty')
-        [[ -z $id ]] || break
-        sleep 5
+    for w in "${workflows[@]}"; do
+        id=''
+        for _ in $(seq 60); do
+            id=$(gh run list -R "$repo" --workflow "$w" --commit "$head" --json databaseId --jq '.[0].databaseId // empty')
+            [[ -z $id ]] || break
+            sleep 5
+        done
+        [[ -n $id ]] || { echo "no $w run of ${head:0:7} after five minutes" >&2; exit 1; }
+        echo "  the $w of ${head:0:7}: https://github.com/$repo/actions/runs/$id"
+        gh run watch -R "$repo" "$id" --exit-status >/dev/null ||
+            { echo "the public $w failed: gh run view -R $repo $id --log-failed" >&2; exit 1; }
     done
-    [[ -n $id ]] || { echo "no CI run of ${head:0:7} after five minutes" >&2; exit 1; }
-    echo "  the CI of ${head:0:7}: https://github.com/$repo/actions/runs/$id"
-    gh run watch -R "$repo" "$id" --exit-status >/dev/null ||
-        { echo "the public CI failed: gh run view -R $repo $id --log-failed" >&2; exit 1; }
 }
 
-say "The public repository, and its CI"
-# the commit it is made from, for the tag here: main may go on while the CI runs, or before a run
+say "The public repository, and its workflows (${workflows[*]})"
+# the commit it is made from, for the tag here: main may go on while those run, or before a run
 # that stopped is taken up again
 from=refs/release/$tag
-if ! have "synced, its CI passed: $tag is on it" tagged "$public"; then
+if ! have "synced, its workflows passed: $tag is on it" tagged "$public"; then
     (( dry )) || git -C "$here" update-ref "$from" HEAD
     sync_public "Hyprseat $version"
-    wait_ci
+    wait_workflows
 fi
 
 say "Tags $tag, signed"

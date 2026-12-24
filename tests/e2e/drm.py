@@ -5,6 +5,7 @@ import contextlib
 import ctypes
 import ctypes.util
 import fcntl
+import mmap
 import os
 import threading
 import time
@@ -20,6 +21,7 @@ DRM_MODE_OBJECT_PLANE = 0xEEEEEEEE
 PLANE_TYPE_PRIMARY = 1
 DRM_CLIENT_CAP_UNIVERSAL_PLANES = 2
 SET_MASTER, DROP_MASTER = 0x641E, 0x641F
+DRM_CLIENT_CAP_ATOMIC = 3
 
 
 class _Res(ctypes.Structure):
@@ -123,8 +125,29 @@ _getFB2 = _sig("drmModeGetFB2", ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32)
 _getCrtc = _sig("drmModeGetCrtc", ctypes.POINTER(_Crtc), ctypes.c_int, ctypes.c_uint32)
 _freeCrtc = _sig("drmModeFreeCrtc", None, ctypes.POINTER(_Crtc))
 _pageFlip = _sig("drmModePageFlip", ctypes.c_int, ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p)
+_setPlane = _sig("drmModeSetPlane", ctypes.c_int, ctypes.c_int, *[ctypes.c_uint32] * 4, *[ctypes.c_int32] * 2, *[ctypes.c_uint32] * 6)
+_atomicAlloc = _sig("drmModeAtomicAlloc", ctypes.c_void_p)
+_atomicAdd = _sig("drmModeAtomicAddProperty", ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64)
+_atomicCommit = _sig("drmModeAtomicCommit", ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p)
+_atomicFree = _sig("drmModeAtomicFree", None, ctypes.c_void_p)
 _dropMaster = _sig("drmDropMaster", ctypes.c_int, ctypes.c_int)
 _setMaster = _sig("drmSetMaster", ctypes.c_int, ctypes.c_int)
+
+
+def _plane_property(fd, plane, name):
+    """A plane's property by its name: (its number, its value now), or (None, None)."""
+    props = _getProps(fd, plane, DRM_MODE_OBJECT_PLANE)
+    try:
+        for i in range(props.contents.count_props):
+            prop = _getProperty(fd, props.contents.props[i])
+            try:
+                if prop.contents.name == name.encode():
+                    return prop.contents.prop_id, props.contents.prop_values[i]
+            finally:
+                _freeProperty(prop)
+    finally:
+        _freeProps(props)
+    return None, None
 
 
 @dataclass(frozen=True)
@@ -190,20 +213,6 @@ class Master:
             os.close(self.fd)
             self.fd = -1
 
-    def _plane_type(self, plane_id):
-        props = _getProps(self.fd, plane_id, DRM_MODE_OBJECT_PLANE)
-        try:
-            for i in range(props.contents.count_props):
-                prop = _getProperty(self.fd, props.contents.props[i])
-                try:
-                    if prop.contents.name == b"type":
-                        return props.contents.prop_values[i]
-                finally:
-                    _freeProperty(prop)
-        finally:
-            _freeProps(props)
-        return None
-
     def pipes(self):
         """Connected connectors, each with a CRTC and primary plane that can drive it, no two the same."""
         res = _getResources(self.fd)
@@ -218,7 +227,7 @@ class Master:
                 plane = _getPlane(self.fd, pid)
                 possible = plane.contents.possible_crtcs
                 _freePlane(plane)
-                if self._plane_type(pid) == PLANE_TYPE_PRIMARY:
+                if _plane_property(self.fd, pid, "type")[1] == PLANE_TYPE_PRIMARY:
                     for idx in range(len(crtcs)):
                         if possible & (1 << idx):
                             primaries.setdefault(idx, pid)
@@ -388,12 +397,29 @@ def framebuffers(fd):
     return found
 
 
+def _request(number):
+    """A request of the card's, by its number, that takes and gives 128 bytes."""
+    return 3 << 30 | 128 << 16 | ord("d") << 8 | number
+
+
 def asked(fd, request):
     """What the kernel answers `fd` to a request, by its number, with nothing in it: an errno, or 0.
     Not for a card in use: some drivers do as they are asked all the same."""
     nothing = ctypes.create_string_buffer(128)
     ask = ctypes.CDLL(None, use_errno=True).ioctl
-    return ctypes.get_errno() if ask(fd, ctypes.c_ulong(3 << 30 | 128 << 16 | ord("d") << 8 | request), nothing) else 0
+    return ctypes.get_errno() if ask(fd, ctypes.c_ulong(_request(request)), nothing) else 0
+
+
+def asked_by_32_bits(fd, request):
+    """The same as a 32-bit program asks it: by another door of the kernel's, which a 64-bit one can
+    take too. A kernel without that one ends who tries (SIGSEGV)."""
+    # push rbx; mov eax, 54 (ioctl); mov ebx, edi; mov ecx, esi; xor edx, edx; int 0x80; cdqe; pop rbx; ret
+    code = bytes.fromhex("53 b8 36000000 89fb 89f1 31d2 cd80 4898 5b c3")
+    door = mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+    door.write(code)
+    at = ctypes.addressof(ctypes.c_char.from_buffer(door))
+    ask = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_uint, ctypes.c_uint)(at)
+    return -ask(fd, _request(request))
 
 
 def show(fd, pipe, fb, clock=None):
@@ -411,6 +437,23 @@ def show(fd, pipe, fb, clock=None):
 def flip(fd, pipe, fb):
     """Has framebuffer `fb` shown from the pipe's next frame on; what the kernel answers, at once."""
     return _pageFlip(fd, pipe.crtc, fb, 0, None)
+
+
+def set_plane(fd, pipe, fb):
+    """Shows the first 64 pixels by 64 of framebuffer `fb`, by the pipe's plane."""
+    return _setPlane(fd, pipe.plane, pipe.crtc, fb, 0, 0, 0, 64, 64, 0, 0, 64 << 16, 64 << 16)
+
+
+def commit(fd, pipe, fb):
+    """Shows framebuffer `fb` by an atomic commit, in place of the one the pipe shows."""
+    for cap in DRM_CLIENT_CAP_UNIVERSAL_PLANES, DRM_CLIENT_CAP_ATOMIC:
+        _setClientCap(fd, cap, 1)
+    request = _atomicAlloc()
+    try:
+        _atomicAdd(request, pipe.plane, _plane_property(fd, pipe.plane, "FB_ID")[0], fb)
+        return _atomicCommit(fd, request, 0, None)
+    finally:
+        _atomicFree(request)
 
 
 def find_test_card(name="hyprseat-test"):

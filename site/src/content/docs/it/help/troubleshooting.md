@@ -132,10 +132,11 @@ sua tastiera e il suo mouse, la sua schermata di accesso. `journalctl -u hyprsea
 "taken over from the daemon before" per ciascuna. Vale anche se il servizio va in crash: systemd lo
 riavvia, e lui riprende le postazioni. Ripartono invece:
 
-- i pannelli delle postazioni, un attimo dopo;
-- l'audio delle uscite e dei dispositivi condivisi, dopo una breve pausa;
+- i pannelli delle postazioni, un attimo dopo; un programma aperto da un pannello può chiudersi con lui;
+- l'audio degli schermi, dopo una breve pausa; quello mandato a un'altra postazione va ancora lì;
 - le chiavette delle postazioni: smontate e rimontate (un file aperto resta leggibile);
-- i dispositivi condivisi tra postazioni: non più condivisi, tornano a chi li aveva condivisi.
+- i dispositivi condivisi tra postazioni: non più condivisi, tornano a chi li aveva condivisi, audio
+  compreso.
 
 Una postazione che il suo proprietario aveva chiesto di fermare, con il conto alla rovescia in
 corso, si ferma. `sudo systemctl stop hyprseatd` (come la disinstallazione e lo spegnimento del

@@ -5,6 +5,7 @@
 //! one name per descriptor; what the thread knows, in a state file in the run directory. Both are
 //! kept as they change; the next daemon takes both back.
 
+use crate::guard::Whose;
 use crate::unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -33,6 +34,9 @@ pub type Node = (u32, u32, u64, u64);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handover {
     pub seats: Vec<SeatRecord>,
+    /// Where the outputs' audio was sent (`Broker::routes`). 1.0.0-beta.1 did not say.
+    #[serde(default)]
+    pub routes: BTreeMap<String, String>,
 }
 
 /// One running seat, as its thread knows it. Its descriptors are in the store under
@@ -73,6 +77,19 @@ pub struct SeatRecord {
     pub agent: bool,
     /// The login screen's connection is in the store (`conn`).
     pub conn: bool,
+}
+
+impl SeatRecord {
+    /// Whose the desktop there is: who signed in, or who it was started for, or the login screen's
+    /// account.
+    pub fn whose(&self) -> Whose {
+        let user = self.signed_in.as_ref().or(self.user.as_ref());
+        Whose {
+            seat: self.id.clone(),
+            owner: self.owner,
+            user: user.or(self.greeter.as_ref()).cloned(),
+        }
+    }
 }
 
 /// The name of a seat's descriptor in the store: systemd takes up to 255 characters, no colon.
@@ -303,6 +320,7 @@ mod tests {
     fn handed_over_and_read_back_once() {
         let h = Handover {
             seats: vec![record()],
+            routes: BTreeMap::from([("DP-1".into(), "seat-hyprseat-tv".into())]),
         };
         let p = Path::new("seats.json");
         let doc = crate::files::with_version(serde_json::to_value(&h).unwrap(), VERSION);
@@ -322,6 +340,9 @@ mod tests {
             .unwrap()
             .seats;
         assert_eq!(seats, [beta]);
+        // 1.0.0-beta.1's
+        let older = parse(p, br#"{"version":1,"seats":[]}"#).unwrap();
+        assert_eq!(older, Handover::default());
 
         let dir = std::env::temp_dir().join(format!("hyprseat-handover-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

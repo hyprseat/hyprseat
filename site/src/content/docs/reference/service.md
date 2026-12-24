@@ -42,7 +42,7 @@ The defaults are those of an install; the options are for tests and other layout
 | `--audio-config <dir>`, `--audio-run-dir <dir>`, `--audio-user-runtime <dir>` | `/opt/hyprseat/share/hyprseat/audio`, the broker's configuration; `/run/hyprseat-audio`, its runtime directory; `/run/user`, where the users' are |
 | `--audio-output <output>=<node>`, `--audio-device <port>=<node>[,<node>]`, `--audio-no-cards` | for tests: the broker's node that plays an output's sound, or those of a shared device, instead of the ones it finds; the screens' sound cards left alone |
 | `--setups <path>\|none` | `/var/lib/hyprseat/setups.json` |
-| `--memory <path>\|none` | `/var/lib/hyprseat/memory.json`: devices seen, the two halves of USB 3 hubs, seats' numbers and colours, the computer's settings |
+| `--memory <path>\|none` | `/var/lib/hyprseat/memory.json`: devices seen, the two halves of USB 3 hubs, seats' numbers and colours, the computer's settings, what an admin must hear within a day |
 | `--bluetooth-dir <dir>\|none` | `/var/lib/bluetooth`, BlueZ's: the paired keyboards and mice that are off are listed to admins |
 | `--bluetooth-adapter <address>` | a Bluetooth adapter the computer has, once for each, in place of those the kernel says (for tests) |
 | `--guard none` | without the program that keeps each seat from the [other screens' pictures](/hyprseat/help/security/) |

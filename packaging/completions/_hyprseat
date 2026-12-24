@@ -16,7 +16,7 @@ _hyprseat() {
         'devices:USB devices, hubs and ports'
         'outputs:the screens'
         'identify:press a key or move a mouse: it names that device'
-        'notices:what you were told in the last ten minutes'
+        'notices:what you were told lately'
         'show:the name of its seat on a screen'
         'lend:take a screen off your desktop, for the seats'
         'reclaim:put a screen back on your desktop'

@@ -49,8 +49,9 @@ the kernel when it starts (daemon/src/guard.rs), on two kinds of hook:
   through that lease kills the program: there is no place to refuse it at, and reading the request
   beforehand would leave a moment to change it. The daemon hears of it, once for each desktop: it
   ends the desktop at that seat, also one that is only starting or waits for a screen, says so in its
-  log and to the admin whose seat it is, with the notices to the seats off too. An admin who is away
-  hears of it when their interface starts, within a day.
+  log and to the admin whose seat it is, with the notices to the seats off too. If it happens while no
+  daemon runs, the next one hears of it. An admin who is away does when their interface starts, within
+  a day: the notice is kept in `memory.json`, whatever restarts meanwhile.
 
 It acts on the leases the daemon names, and on no other: a headset on the main desktop has one too,
 and needs with NVIDIA's driver what a seat is refused. The daemon names a lease before the seat's
@@ -60,8 +61,9 @@ kernel, whoever holds a copy of its descriptor and since when: a program left be
 out is refused as before. For that the guard outlives the daemon in systemd's store (`guard.*`,
 restart.md): across a restart, and at a stop while a program left behind still has a lease. The next
 one goes on with its names, and gives one to the leases of the running seats that have none, those
-of a Hyprseat before it. If it cannot start (another kernel's limits, a bug), the one before stays in
-the store and goes on with the leases it knows.
+of a Hyprseat before it: a moment after the service has started, for they are looked for among all
+that the seat's programs have open, which can be millions of descriptors. If it cannot start (another
+kernel's limits, a bug), the one before stays in the store and goes on with the leases it knows.
 
 It needs a kernel with BPF's security module on (`bpf` in `/sys/kernel/security/lsm`; Arch's kernels
 have it, on another add it to `lsm=` on the command line) and its type information (BTF). Without
@@ -73,9 +75,17 @@ the System page say so. What it does not do:
   leaves a picture on when the framebuffer outlives the lease). A second more when a program left
   behind still has the lease, and longer while the last picture it asked for is still being drawn:
   waiting for that would stop the main desktop. The program that put it there cannot read it;
-- a Hyprseat whose names mean something else than those of the one before (`KEPT` in guard.rs)
-  starts without them: the running seats' leases get theirs again, and a program left behind by a
-  desktop that had ended is not kept from anything any more;
+- AMD's driver waits, before it turns a screen on or off, for the next picture of every other one of
+  the card, up to ten seconds each (from reading it, Linux 6.18): a seat whose picture takes that long
+  to be drawn holds up the main desktop at such a change. For what a lease leaves on its screens the
+  main desktop asks first whether one is pending there, and does not wait;
+- a program left behind by a desktop that had ended before the service last started is ended like any
+  other, and the log says it; no admin gets a notice, for nobody knows any more whose seat it was;
+- a Hyprseat whose names mean something else than those of the one before (`KEPT` in guard.rs), and
+  the first one with a guard, start without any: the running seats' leases get theirs, and a program
+  left behind by a desktop that had ended is kept from nothing. If it is restarted before it has
+  looked through all that a seat's programs have open, a lease it had not come to may stay without a
+  name until that seat starts again;
 - a desktop with Hyprland's `render:async_commit` on (it is off unless its user turns it on) can be
   ended for a picture of its own: the compositor may name a framebuffer that it has just given back,
   which is nobody's by then;
@@ -85,10 +95,16 @@ the System page say so. What it does not do:
   would not pass by the second hook: reading would be refused, showing would not be seen;
 - NVIDIA's part is from reading its driver (620.85), not tried on a card.
 
-The kernel is the place for this: a lease should reach its own framebuffers alone. tests/e2e tries it
-all with real seats: `test_a_desktop_that_goes_for_another_screens_picture_ends` and the four after
-it in test_daemon.py, which fail rather than skip where the kernel could run the guard, and
-test_lease.py for what a lease leaves on its screens.
+The kernel is the place for this: a lease should reach its own framebuffers alone.
+
+tests/e2e tries it with real seats, and fails rather than skips where the kernel could run the guard.
+In test_daemon.py, from `test_a_desktop_that_goes_for_another_screens_picture_ends` to
+`test_the_guard_goes_when_the_service_stops`: asking for a framebuffer by each request there is, and
+by those of a 32-bit program; showing one by `SETCRTC`, a page flip, a plane and an atomic commit; a
+lease that is no seat's; daemons that come and go, one without a guard, with one that does not start,
+or with a map that is not its own. In test_lease.py what a lease leaves on its screens. No test there
+is for NVIDIA's driver (its two requests are tried with a guard that takes the test card's driver for
+it), `render:async_commit` and a kernel built with link-time optimisation.
 
 **Polkit's rule.** `/etc/polkit-1/rules.d/50-hyprseat.rules` (daemon/src/polkit.rs), written from
 the policy when the daemon starts and whenever the policy changes; polkit reads it by itself. For

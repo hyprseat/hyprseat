@@ -121,11 +121,11 @@ Unità, e `hyprseat media`, dicono perché:
 | | |
 |---|---|
 | **Sola lettura** | Non è stata espulsa dove è stata usata l'ultima volta (anche se è stata staccata da una postazione), oppure contiene errori. I suoi file si aprono, ma non ci si scrive niente. Per scriverci di nuovo [controllala](#controllare-una-chiavetta): espellerla adesso non cambia nulla. |
-| **Forse ha bisogno di una riparazione** | Contiene errori che la tengono chiusa. [Controllarla](#controllare-una-chiavetta) può salvare quello che contiene. |
+| **Forse va riparata** | Contiene errori che la tengono chiusa. [Controllarla](#controllare-una-chiavetta) può salvare quello che contiene. |
 | **Un programma la tiene ancora aperta** | Da prima che venisse espulsa comunque, o che cambiasse posto. Si apre appena quel programma chiude i suoi file, oppure quando la scolleghi e la ricolleghi. |
 | **Non ci sono tutti i suoi dischi** | Il suo filesystem sta su più dischi (btrfs). Si apre quando sono tutti collegati alla postazione. |
 | **Protetta da scrittura** | Non si apre senza prima scriverci qualcosa. Sposta il suo interruttore di blocco, poi ricollegala. |
-| **Riavvia il computer** | La chiavetta non ha niente: il sistema del computer è stato aggiornato, e finché non viene riavviato non può aprire un tipo di unità in più. |
+| **Riavvia il computer** | La chiavetta è a posto: il sistema del computer è stato aggiornato, e finché non viene riavviato non può aprire un tipo di unità in più. |
 | **Un altro tipo di unità** | È fatta per qualcosa che Hyprseat non apre: il disco di un Mac (APFS, HFS+), uno con BitLocker, un disco di un RAID o di LVM. I suoi file possono essere a posto: collegala a un computer che la apre. |
 | **Non ci si riconosce niente** | Può essere nuova, cifrata in un modo che Hyprseat non conosce (VeraCrypt), o danneggiata. |
 
@@ -204,6 +204,10 @@ casse sue, o usa un monitor diverso.
 
 Una postazione senza audio proprio sente solo ciò che le viene dato o condiviso; lo stesso per un
 microfono.
+
+Dove una postazione ha più uscite suonano per prime le cuffie o le casse collegate lì, poi il suo
+schermo, ciò che le è stato mandato, ciò che è condiviso con lei. Il suo utente può sceglierne
+un'altra nel pannello, e ognuna tiene il suo volume.
 
 Su un portatile, uno schermo sulle porte della grafica integrata (spesso quelle USB-C) ha l'audio
 nella stessa scheda audio degli altoparlanti e del microfono. Quella scheda resta tua: Hyprseat fa

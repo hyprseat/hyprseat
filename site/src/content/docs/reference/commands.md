@@ -26,7 +26,7 @@ a USB 3 hub: both of its halves), or `<port>` for whatever is plugged in there (
 | `devices` | USB devices, hubs and ports, and the Bluetooth keyboards and mice connected now (`bt:<address>`): what each is (keyboard, pointer, touchpad, controller, audio, webcam, storage, hub) and who holds it. A seat's unplugged device is listed with the name it had. So is, to admins, a paired Bluetooth keyboard or mouse that is `off`: it can go to a seat before you turn it on. A seat's that is not paired any more is `unpaired`. The last field is what the kernel tells of it: battery and charging, speed and power, what else it offers. Serial numbers are not shown. |
 | `outputs` | the graphics cards' connectors: whether a monitor is plugged in, which, and the seat it belongs to |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | waits for a key, a button or a movement on a device a seat could take and nobody holds, and names it; a Bluetooth one that is off can be turned on meanwhile. What you press is not read. `--held` also listens to the devices of seats and shares, and says whose it is. |
-| `notices` | what you were told in the last ten minutes |
+| `notices` | what you were told in the last ten minutes; an admin also, for a day, of a program at one of their seats that showed [another screen's picture](/hyprseat/help/security/) |
 | `show <output> [--seconds <n>]` | the name of the seat holding that screen, on it, for a few seconds (5 by default); a free screen is lit for that long with its own name (admins) |
 | `watch` | a line each time something the other commands report changes, until interrupted |
 

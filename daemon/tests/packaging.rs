@@ -73,6 +73,13 @@ fn the_keyrings_open_with_the_login() {
 }
 
 #[test]
+fn what_a_panel_does_with_its_last_moments_holds_up_no_seat() {
+    // by systemd's default the next daemon waits for all that was in the cgroup of the one before
+    let unit = read("packaging/systemd/hyprseatd.service");
+    assert!(unit.lines().any(|l| l == "KillMode=mixed"), "{unit}");
+}
+
+#[test]
 fn the_packages_never_install_the_same_program() {
     // the hyprseat package's programs: scripts/package-files.sh lays them out
     let files = read("scripts/package-files.sh");

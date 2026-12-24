@@ -43,7 +43,7 @@ disposizioni.
 | `--audio-config <dir>`, `--audio-run-dir <dir>`, `--audio-user-runtime <dir>` | `/opt/hyprseat/share/hyprseat/audio`, la sua configurazione; `/run/hyprseat-audio`, la sua directory di runtime; `/run/user`, dove stanno quelle degli utenti |
 | `--audio-output <uscita>=<nodo>`, `--audio-device <porta>=<nodo>[,<nodo>]`, `--audio-no-cards` | per i test: il nodo che suona l'audio di un'uscita, o quelli di un dispositivo condiviso, al posto di quelli che trova da sé; le schede audio degli schermi lasciate stare |
 | `--setups <percorso>\|none` | `/var/lib/hyprseat/setups.json` |
-| `--memory <percorso>\|none` | `/var/lib/hyprseat/memory.json`: dispositivi visti, le due metà degli hub USB 3, numeri e colori delle postazioni, le impostazioni del computer |
+| `--memory <percorso>\|none` | `/var/lib/hyprseat/memory.json`: dispositivi visti, le due metà degli hub USB 3, numeri e colori delle postazioni, le impostazioni del computer, ciò di cui un admin va avvisato entro un giorno |
 | `--bluetooth-dir <dir>\|none` | `/var/lib/bluetooth`, di BlueZ: le tastiere e i mouse associati che sono spenti vengono elencati agli admin |
 | `--bluetooth-adapter <indirizzo>` | un adattatore Bluetooth che il computer ha, uno per volta, al posto di quelli che dice il kernel (per i test) |
 | `--guard none` | senza il programma che tiene ogni postazione lontana dall'[immagine degli altri schermi](/hyprseat/it/help/security/) |

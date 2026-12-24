@@ -75,9 +75,12 @@ printf -- '-----BEGIN PGP SIGNATURE-----\\n\\ntest\\n-----END PGP SIGNATURE-----
             ),
             (
                 "gh",
+                // CI is run 7 and E2E run 8 of whatever commit; RED is the one that failed before
                 "if fails \"gh-$1-$2\"; then exit 1; fi
 case \"$1 $2 $*\" in
-'run list '*databaseId*) echo 7 ;;
+'run list '*' CI '*databaseId*) echo 7 ;;
+'run list '*' E2E '*databaseId*) echo 8 ;;
+'run list '*\" ${RED:-none} \"*) echo completed failure ;;
 'run list '*) echo completed success ;;
 'release view '*) [ -e \"$STUBS/released\" ] ;;
 'release create '*) echo \"$3 $5 $7\" >>\"$STUBS/released\" ;;
@@ -198,18 +201,23 @@ esac",
         String::from_utf8(o.stdout).unwrap()
     }
 
-    /// The release, with one call of one stub failing (`<stub>:<n>`), and more arguments.
-    fn release(&self, fail: &str, today: &str, more: &[&str]) -> Output {
-        self.command("bash")
-            .arg(self.dir.join("dev/scripts/release.sh"))
+    fn command_to_release(&self, today: &str, more: &[&str]) -> Command {
+        let mut c = self.command("bash");
+        c.arg(self.dir.join("dev/scripts/release.sh"))
             .args([VERSION, "--summary", "A release.", "--aur"])
             .arg("--public")
             .arg(self.dir.join("public"))
             .arg("--aur-dir")
             .arg(self.dir.join("aur"))
             .args(more)
+            .env("TODAY", today);
+        c
+    }
+
+    /// The release, with one call of one stub failing (`<stub>:<n>`), and more arguments.
+    fn release(&self, fail: &str, today: &str, more: &[&str]) -> Output {
+        self.command_to_release(today, more)
             .env("FAIL", fail)
-            .env("TODAY", today)
             .output()
             .unwrap()
     }
@@ -328,6 +336,15 @@ fn a_release_that_stopped_goes_on_from_there() {
     let w = World::new(&files);
     let o = w.release("", "2021-05-01", &[]);
     assert!(o.status.success(), "{}", text(&o));
+    // the end-to-end tests are waited for as the CI is
+    for run in [
+        "the CI of ",
+        "actions/runs/7\n",
+        "the E2E of ",
+        "actions/runs/8\n",
+    ] {
+        assert!(text(&o).contains(run), "{run}: {}", text(&o));
+    }
     let whole = w.published();
     // two commits on each main, the tag on both, one release, both packages
     for what in [
@@ -346,10 +363,10 @@ fn a_release_that_stopped_goes_on_from_there() {
     assert!(!public.contains("ROADMAP"), "{public}");
 
     // (HYPRSEAT_TEST_RELEASE=all: every call of every stub, rather than one of each kind)
-    let every = "gpg:1 push:1 rsync:1 gpg:2 push:2 gh-run-watch:1 gpg:3 push:3 gpg:4 push:4 \
-                 gh-release-create:1 curl:1 gpg:5 push:5 rsync:2 gpg:6 push:6 makepkg:1 push:7 \
-                 makepkg:2 push:8";
-    let some = "gpg:1 rsync:1 gpg:2 gh-run-watch:1 gpg:4 curl:1 push:6 makepkg:2";
+    let every = "gpg:1 push:1 rsync:1 gpg:2 push:2 gh-run-watch:1 gh-run-watch:2 gpg:3 push:3 \
+                 gpg:4 push:4 gh-release-create:1 curl:1 gpg:5 push:5 rsync:2 gpg:6 push:6 makepkg:1 \
+                 push:7 makepkg:2 push:8";
+    let some = "gpg:1 rsync:1 gpg:2 gh-run-watch:2 gpg:4 curl:1 push:6 makepkg:2";
     let all = std::env::var("HYPRSEAT_TEST_RELEASE").is_ok_and(|v| v == "all");
     for fail in if all { every } else { some }.split_whitespace() {
         let w = World::new(&files);
@@ -401,6 +418,23 @@ fn a_release_that_stopped_goes_on_from_there() {
         assert!(o.status.success(), "{fail}: {}", text(&o));
         let subject = git(&["log", "-1", "--format=%s", "v999.0.0"]);
         assert_eq!(subject.trim(), tagged, "{fail}");
+    }
+
+    // neither the CI nor the end-to-end tests may have failed on what is public already
+    for red in ["CI", "E2E"] {
+        let w = World::new(&files);
+        let before = w.published();
+        let o = w
+            .command_to_release("2021-05-01", &[])
+            .env("RED", red)
+            .output();
+        let said = text(&o.unwrap());
+        let why = format!("the public {red} of ");
+        assert!(
+            said.contains(&why) && said.contains("completed failure"),
+            "{said}"
+        );
+        assert_eq!(w.published(), before);
     }
 
     // a tag of this name that is not this release's stops it before anything changes

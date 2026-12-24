@@ -1878,7 +1878,12 @@ mod tests {
             st.look_at_cards();
             assert_eq!(polls(), "0");
             if closed {
+                let gone = End::of(&on_it).unwrap();
                 fs::remove_dir_all(&on_it).unwrap();
+                // (what another test starts has it open too, until it is another program)
+                while !gone.came() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
             f.write("dev/sda", "");
             st.look_at_cards();

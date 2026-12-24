@@ -2,6 +2,7 @@
 supervisor protocol (docs/protocol/aq-supervisor-v1.md) and the lease agent channel."""
 
 import array
+import contextlib
 import ctypes
 import errno
 import json
@@ -86,26 +87,58 @@ def start_as_user(user, f):
     return result
 
 
-def guards():
-    """How many guards (daemon/src/guard.bpf.c) are loaded in the kernel now; for root."""
-    bpf = ctypes.CDLL(None, use_errno=True).syscall
-    NEXT_ID, FD_BY_ID, INFO = 11, 13, 15  # of programs
-    n, last = 0, 0
+def _bpf(command, *numbers, at=()):
+    """bpf(2), with one or two numbers and then the addresses of `at`: what it says, and the numbers as
+    it left them."""
+    attr = (ctypes.c_uint32 * 32)(*numbers)
+    for i, a in enumerate(at):
+        ctypes.c_uint64.from_buffer(attr, 8 + 8 * i).value = ctypes.addressof(a)
+    return ctypes.CDLL(None, use_errno=True).syscall(321, command, attr, ctypes.sizeof(attr)), attr
+
+
+def _in_kernel(maps=False):
+    """BPF's programs, or its maps, that are in the kernel now, by name, each with a descriptor that is
+    open while it is looked at; for root."""
+    NEXT_ID, FD_BY_ID, NAME = (12, 14, 24) if maps else (11, 13, 64)
+    INFO = 15
+    last = 0
     while True:
-        attr = (ctypes.c_uint32 * 32)(last)
-        if bpf(321, NEXT_ID, attr, ctypes.sizeof(attr)) != 0:  # the last one
-            return n
+        said, attr = _bpf(NEXT_ID, last)
+        if said != 0:  # that was the last one
+            return
         last = attr[1]
-        attr = (ctypes.c_uint32 * 32)(last)
-        fd = bpf(321, FD_BY_ID, attr, ctypes.sizeof(attr))
+        fd = _bpf(FD_BY_ID, last)[0]
         if fd < 0:
             continue
         info = ctypes.create_string_buffer(232)
-        attr = (ctypes.c_uint32 * 32)(fd, len(info))
-        ctypes.c_uint64.from_buffer(attr, 8).value = ctypes.addressof(info)
-        if bpf(321, INFO, attr, ctypes.sizeof(attr)) == 0:
-            n += info.raw[64:80].split(b"\0")[0] == b"guard_use"
+        if _bpf(INFO, fd, len(info), at=[info])[0] == 0:
+            yield info.raw[NAME:NAME + 16].split(b"\0")[0].decode(), fd
         os.close(fd)
+
+
+def guards():
+    """How many guards (daemon/src/guard.bpf.c) are loaded in the kernel now; for root."""
+    return sum(name == "guard_use" for name, _ in _in_kernel())
+
+
+@contextlib.contextmanager
+def guard_full():
+    """The guard has no room for one more lease's name while this lasts; for root. What fills it are
+    small numbers, which are the address of no lease."""
+    UPDATE, DELETE = 2, 3
+    leases = next(os.dup(fd) for name, fd in _in_kernel(maps=True) if name == "leases")
+    filled = []
+    try:
+        while True:
+            number = ctypes.c_uint64(len(filled))
+            if _bpf(UPDATE, leases, at=[number, ctypes.c_uint64(0)])[0] != 0:
+                break
+            filled.append(number)
+        yield
+    finally:
+        for number in filled:
+            _bpf(DELETE, leases, at=[number])
+        os.close(leases)
 
 
 def _recv_with_fd(sock, size, timeout):

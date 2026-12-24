@@ -129,10 +129,10 @@ and mouse, its login screen. `journalctl -u hyprseatd` says "taken over from the
 for each. The same holds if the service crashes: systemd starts it again, and it takes the seats
 over. What starts again instead:
 
-- the seat panels, a moment later;
-- the sound of the outputs and of the shared devices, after a short gap;
+- the seat panels, a moment later; a program opened from a panel may close with it;
+- the screens' sound, after a short gap; what was sent to another seat still goes there;
 - the sticks of the seats: unmounted and mounted again (a file open on one stays readable);
-- the devices shared between seats: shared no more, they go back to whoever shared them.
+- the devices shared between seats: shared no more, they go back to whoever shared them, sound and all.
 
 A seat its owner had asked to stop, with a countdown running, stops. `sudo systemctl stop
 hyprseatd` (and an uninstall, and turning the computer off) still ends every seat first.

@@ -110,6 +110,63 @@ fn a_program_that_never_accepts_is_not_waited_for() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Whoever it is connects only to see that somebody listens: what they send would have to be closed.
+#[test]
+fn who_is_only_knocked_at_can_send_nothing_back() {
+    let dir = std::env::temp_dir().join(format!("hyprseat-unix-knock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s");
+    let kind = |r: std::io::Result<_>| r.map(drop).unwrap_err().kind();
+    let second = Duration::from_secs(1);
+    assert_eq!(kind(knock(&path, second)), std::io::ErrorKind::NotFound);
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let ours = knock(&path, second).unwrap();
+    let (mut theirs, _) = l.accept().unwrap();
+    let sent = theirs.write(b"hello").unwrap_err();
+    assert_eq!(sent.kind(), std::io::ErrorKind::BrokenPipe);
+    drop(ours);
+    // it ended, and its socket is still there (a program another test is starting has a copy of `l`
+    // until it runs)
+    drop(l);
+    let since = std::time::Instant::now();
+    while knock(&path, second).is_ok() && since.elapsed() < second {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        kind(knock(&path, second)),
+        std::io::ErrorKind::ConnectionRefused
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn what_is_started_hears_that_it_must_end() {
+    // as the daemon's threads are
+    // SAFETY: this test's own thread, which ends with it.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+    }
+    let blocked = |hears: bool| {
+        let mut c = std::process::Command::new("grep");
+        c.args(["SigBlk", "/proc/self/status"]);
+        if hears {
+            hears_signals(&mut c);
+        }
+        let out = c.output().unwrap().stdout;
+        let mask = String::from_utf8(out).unwrap();
+        u64::from_str_radix(mask.trim_start_matches("SigBlk:").trim(), 16).unwrap()
+    };
+    assert_eq!(blocked(true), 0);
+    assert_ne!(
+        blocked(false),
+        0,
+        "nothing to see to: not what this test thinks"
+    );
+}
+
 fn tempfile() -> OwnedFd {
     let fd = unsafe { libc_memfd(c"t".as_ptr(), 0) };
     assert!(fd >= 0);

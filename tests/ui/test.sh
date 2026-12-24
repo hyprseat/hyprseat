@@ -33,12 +33,28 @@ session() {
     env SHOT_CARD="$1" "${with[@]}" "$here/shot.sh" "$out/$2" -- \
         python3 "$here/../e2e/run.py" "${tests_of_it[@]}" >"$out/$2/log" 2>&1 && echo ok >"$out/$2/result" || echo failed >"$out/$2/result"
 }
-# the next file goes to whichever card is free
+# the next file goes to whichever card is free: to the one that makes its directory in $taken
 names=("${!tests[@]}")
-exec {next}<> <(:)
-printf '%s\n' "${names[@]}" >&"$next"
-worker() { local name; while read -r -t 0.1 -u "$next" name; do session "$1" "$name"; done; }
+taken=$(mktemp -d)
+worker() {
+    local name
+    for name in "${names[@]}"; do
+        if mkdir "$taken/$name" 2>/dev/null; then session "$1" "$name"; fi
+    done
+}
+# interrupted: no other file starts, and this ends once the cards are free
+stop() {
+    local name
+    for name in "${names[@]}"; do mkdir "$taken/$name" 2>/dev/null || true; done
+    echo "interrupted: the tests that are running end first" >&2
+    wait
+    rm -r "$taken"
+    exit 130
+}
+trap stop INT TERM
 worker 1 & worker 2 & wait
+trap - INT TERM
+rm -r "$taken"
 
 status=0
 for name in "${names[@]}"; do

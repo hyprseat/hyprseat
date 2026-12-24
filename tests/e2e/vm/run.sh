@@ -45,6 +45,8 @@ die() { printf 'run.sh: %s\n' "$*" >&2; exit 1; }
 
 packages="" keep="" tests=() ui=()
 while (( $# )); do
+    # (joined with the others it would be no name at all, and that is test_lease alone)
+    [[ ${1#ui/} == *[![:space:]]* ]] || { echo "run.sh: an empty test name" >&2; exit 2; }
     case $1 in
         --packages) packages=$(realpath "${2:?--packages DIR}"); shift 2 ;;
         --keep) keep=1; shift ;;
@@ -60,36 +62,55 @@ if (( ! ${#tests[@]} && ! ${#ui[@]} )); then
 fi
 
 [[ $EUID -ne 0 ]] || die "run it as yourself, not root"
-for t in git ssh ssh-keygen scp curl gpg python3; do command -v "$t" >/dev/null || die "no $t"; done
+# nothing asks anything: a program that read the terminal from the background would stop there, and
+# this with it, at the first key somebody presses
+exec </dev/null
+for t in git ssh ssh-keygen scp curl gpg python3 setpriv flock; do command -v "$t" >/dev/null || die "no $t"; done
 QEMU=$(command -v qemu-system-x86_64) || die "no qemu-system-x86_64"
 # the qemu-img that came with it: an Android SDK puts an old one first in PATH
 QEMU_IMG=$(dirname "$QEMU")/qemu-img
 [[ -x $QEMU_IMG ]] || die "no $QEMU_IMG"
 [[ -r /dev/kvm && -w /dev/kvm ]] || die "$(id -un) may not open /dev/kvm"
 if [[ -n $packages ]]; then
-    compgen -G "$packages/hyprseat-compositor*.pkg.tar.zst" >/dev/null || die "no hyprseat-compositor package in $packages"
+    # (from inside: a [ in its name would be part of the pattern)
+    (cd "$packages" && compgen -G "hyprseat-compositor*.pkg.tar.zst") >/dev/null ||
+        die "no hyprseat-compositor package in $packages"
 fi
 
 # --- this run --------------------------------------------------------------------------------------
 # All it makes is under $run, and what is kept for the next runs is moved from there once it is
 # whole and right: runs at the same time do not meet.
 mkdir -p "$VM_DIR/runs"
+# all of a run but its logs; its lock last, which says that there may be something left
+clean() { find "$1" -mindepth 1 -maxdepth 1 ! -name logs ! -name lock -exec rm -r {} + && rm -f "$1/lock"; }
+# what was killed could not: nobody holds its lock any more
+for left in "$VM_DIR"/runs/*/lock; do
+    [[ ! -e $left ]] || (flock -n 9 || exit 0; clean "${left%/lock}") 9<"$left" || true
+done
 run=$(mktemp -d "$VM_DIR/runs/$(date +%Y%m%d-%H%M%S)-XXX")
+# held for as long as this lives, and what it started: the lock has its name once it is
+exec {held}>"$run/lock.new"
+flock "$held"
+mv "$run/lock.new" "$run/lock"
 logs=$run/logs
 mkdir "$logs"
 say "logs in $logs"
 qemu="" doing="getting the image"
 finish() {
+    trap '' INT TERM HUP # a second Ctrl-C would leave it half done
     set +e
     [[ -z $qemu ]] || { kill "$qemu" && wait "$qemu"; } 2>/dev/null
     [[ -e $logs/summary.md ]] || echo "The tests did not run: it ended while $doing." >"$logs/summary.md"
-    find "$run" -mindepth 1 -maxdepth 1 ! -path "$logs" -exec rm -r {} +
+    clean "$run"
 }
 trap finish EXIT
 
 # --- the image, downloaded when there is a newer one: its checksum, and its signature -------------
 image=$VM_DIR/image/${IMAGE_URL##*/}
-fetch() { curl -fL --retry 5 --retry-connrefused --connect-timeout 20 --speed-time 30 "${@:3}" -o "$2" "$1"; }
+fetch() { # <url> <file> <curl's options>; it ends with this script, however this ends
+    setpriv --pdeathsig TERM \
+        curl -fL --retry 5 --retry-connrefused --connect-timeout 20 --speed-time 30 "${@:3}" -o "$2" "$1"
+}
 fetch "$IMAGE_URL.SHA256" "$run/image.SHA256" -sS
 sum=$(cut -d' ' -f1 "$run/image.SHA256")
 intact() { [[ -f $1 && $(sha256sum <"$1") == "$sum "* ]]; }
@@ -113,6 +134,8 @@ fi
 
 # --- the VM ----------------------------------------------------------------------------------------
 ssh-keygen -q -t ed25519 -N "" -C hyprseat-e2e -f "$run/key"
+# the VM's own key is made here too: whatever else answers on its port is not the VM
+ssh-keygen -q -t ed25519 -N "" -C hyprseat-e2e-vm -f "$run/host"
 mkdir "$run/seed"
 cat >"$run/seed/meta-data" <<META
 instance-id: hyprseat-e2e-${run##*/}
@@ -129,6 +152,10 @@ users:
     ssh_authorized_keys:
       - $(cat "$run/key.pub")
 ssh_pwauth: false
+ssh_keys:
+  ed25519_private: |
+$(sed 's/^/    /' "$run/host")
+  ed25519_public: $(cat "$run/host.pub")
 bootcmd:
   # the clock is this computer's: half a minute waiting for a time server, at each boot
   - [systemctl, mask, --now, systemd-time-wait-sync.service]
@@ -138,13 +165,16 @@ write_files:
 DATA
 "$QEMU_IMG" create -q -f qcow2 -F qcow2 -b "$image" "$run/disk.qcow2" 40G
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+echo "[127.0.0.1]:$port $(cat "$run/host.pub")" >"$run/known_hosts"
 
-SSH=(-F /dev/null -i "$run/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
-     -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="\"$run/known_hosts\"" -o LogLevel=ERROR
+# (a path as ssh reads it in an option: in quotes, and a % twice)
+in_run() { printf '"%s/%s"' "${run//%/%%}" "$1"; }
+SSH=(-F /dev/null -o IdentityFile="$(in_run key)" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
+     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$(in_run known_hosts)" -o LogLevel=ERROR
      -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=20)
 vm() { ssh "${SSH[@]}" -p "$port" "$VM_USER@127.0.0.1" "$@"; }
 # to ask whether it is up: a reboot can leave a connection waiting for an answer for five minutes
-now() { timeout 15 ssh "${SSH[@]}" -p "$port" "$VM_USER@127.0.0.1" "$@"; }
+now() { timeout -k 5 15 ssh "${SSH[@]}" -p "$port" "$VM_USER@127.0.0.1" "$@"; }
 to_vm() { scp -q "${SSH[@]}" -P "$port" "$1" "$VM_USER@127.0.0.1:$2"; }
 from_vm() { scp -q "${SSH[@]}" -P "$port" "$VM_USER@127.0.0.1:$1" "$2"; }
 
@@ -206,8 +236,10 @@ if [[ -n $packages ]]; then
     for p in "$packages"/hyprseat-compositor*.pkg.tar.zst; do [[ $p == *-debug-* ]] || to_vm "$p" packages/; done
     step provision.log "installing the compositor of $packages" "$provision compositor packages packages"
 else
-    # the compositor of these patches and pinned releases (the build script names them)
-    key=$(cat "$REPO"/patches/{aquamarine,hyprland}/*.patch "$REPO/scripts/build-compositor.sh" | sha256sum | cut -c1-16)
+    # the compositor of these patches and pinned releases (the build script names them): those that are
+    # in the VM, the tree may have changed since
+    key=$(vm 'LC_ALL=C; cd hyprseat && cat patches/{aquamarine,hyprland}/*.patch scripts/build-compositor.sh | sha256sum' |
+        cut -c1-16)
     kept=$VM_DIR/compositor/$key.tar.zst
     if [[ -f $kept ]] && to_vm "$kept" compositor.tar.zst &&
         vm "$provision compositor tarball compositor.tar.zst" >>"$logs/provision.log" 2>&1; then
@@ -236,7 +268,10 @@ fi
 if (( ${#ui[@]} )); then
     doing="running tests/ui/test.sh"
     files=() # none: every one
-    for t in "${ui[@]}"; do [[ $t == ui ]] || files+=("${t#ui/}"); done
+    for t in "${ui[@]}"; do
+        if [[ $t == ui ]]; then files=(); break; fi
+        files+=("${t#ui/}")
+    done
     say "tests/ui/test.sh ${files[*]}"
     code=0
     vm "cd hyprseat && HYPRSEAT_UI_OUT=ui timeout -k 1m 20m tests/ui/test.sh ${files[*]} 2>&1" |

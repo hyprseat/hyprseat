@@ -89,15 +89,16 @@ scripts/release.sh 1.0.0-beta.1 --summary "<the release in a sentence or two>" -
 scripts/release.sh 1.0.0-beta.1 --summary "<the same>" --aur
 ```
 
-The dry run makes the checks (clean trees on `main`, the public CI green) and prints every step,
-the files' changes as a diff. The release writes the version where it is written (Cargo, the man
-pages, the metainfo, the PKGBUILDs), makes `## Unreleased` the version's section, commits signed,
-syncs the public repository (`scripts/release-sync.sh`) and waits for its CI, tags both
-repositories signed, publishes the GitHub release with the section's notes (a pre-release for
-`-alpha`, `-beta`, `-rc`), puts the tag tarball's checksum in the stable PKGBUILD and syncs again,
-then updates the two AUR packages. If it stops (the CI, the network, the signing agent), run the same
-command again: it goes on from there, and prints with `=` what was done already. After it, build both
-packages in a clean Arch container, install them together and remove them.
+The dry run makes the checks (clean trees on `main`, the public repository's CI and end-to-end tests
+green) and prints every step, the files' changes as a diff. The release writes the version where it is
+written (Cargo, the man pages, the metainfo, the PKGBUILDs), makes `## Unreleased` the version's
+section, commits signed, syncs the public repository (`scripts/release-sync.sh`), waits for its CI and
+its end-to-end tests (up to half an hour, when they build the compositor), tags both repositories
+signed, publishes the GitHub release with the section's notes (a pre-release for `-alpha`, `-beta`,
+`-rc`), puts the tag tarball's checksum in the stable PKGBUILD and syncs again, then updates the two
+AUR packages. If it stops (a test, the network, the signing agent), run the same command again: it
+goes on from there, and prints with `=` what was done already. After it, build both packages in a clean
+Arch container, install them together and remove them.
 
 ## License
 

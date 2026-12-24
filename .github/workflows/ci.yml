@@ -11,6 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container: archlinux:latest
+    timeout-minutes: 30
     steps:
       - name: Dependencies
         run: >-
@@ -26,13 +27,14 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Unit tests
         # As anyone but root: the scripts that build and release Hyprseat refuse root. A test that
-        # misses something skips itself, and says so; here nothing is to be missing.
+        # misses something skips itself, and says so; here nothing is to be missing. One that hangs is
+        # stopped while there is time to say which.
         run: |
           useradd --create-home tester
           chown -R tester: . "$HOME/.cargo"
           setpriv --reuid tester --regid tester --init-groups \
             env HOME=/home/tester CARGO_HOME="$HOME/.cargo" \
-            cargo test --locked -- --show-output > /tmp/tests.log 2>&1 || { cat /tmp/tests.log; exit 1; }
+            timeout 20m cargo test --locked -- --show-output > /tmp/tests.log 2>&1 || { cat /tmp/tests.log; exit 1; }
           grep "^test " /tmp/tests.log
           if grep "^skipped: " /tmp/tests.log | grep -v "this is the public tree"; then exit 1; fi
       - name: Crates

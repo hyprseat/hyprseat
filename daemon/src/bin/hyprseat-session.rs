@@ -76,8 +76,9 @@ eval "$_hyprseat_print"
 "#;
 
 /// Prints something if there is a Hyprland configuration where Hyprland looks for its user's (a link
-/// that leads nowhere is theirs too).
+/// that leads nowhere is theirs too), or they say where it is.
 const OWN_CONFIG: &str = r#"
+[ -z "$HYPRLAND_CONFIG" ] || echo theirs
 for d in "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/.config"; do
     f=$d/hypr/hyprland.lua
     if [ -e "$f" ] || [ -L "$f" ]; then echo theirs; fi
@@ -719,8 +720,9 @@ mod tests {
         env.get(OsStr::new(k)).map_or("", |v| v.to_str().unwrap())
     }
 
-    /// What a session of `shell` starts with in the home `d`, on a computer whose language is C.
-    fn session(d: &Path, shell: &str, fd: i32) -> (Environment, Leaves) {
+    /// What a session of `shell` starts with in the home `d`, on a computer whose language is C, if
+    /// its profile ends within `secs`.
+    fn session(d: &Path, shell: &str, fd: i32, secs: u64) -> (Environment, Leaves) {
         let ours = env(&[
             ("PATH", "/usr/bin"),
             ("LANG", "C.UTF-8"),
@@ -733,7 +735,7 @@ mod tests {
         let sh = Shell {
             journal: None,
             signals: &signals,
-            within: Duration::from_secs(2),
+            within: Duration::from_secs(secs),
         };
         environment(
             &me(d, shell),
@@ -762,6 +764,17 @@ umask 027; ulimit -n 512
         let csh =
             "echo 'Welcome back!'\nsetenv GREETING \"due\\\nrighe\"\nsetenv PATH $HOME/bin:$PATH\n\
             if (! $?LANG) setenv LANG it_IT.UTF-8\numask 027; limit descriptors 512\n";
+        // what the computer sets for everybody, wherever home is (Arch adds to PATH)
+        let mut everybody = Command::new("/bin/sh");
+        everybody
+            .args(["-c", ". /etc/profile >&2; printf %s \"$PATH\""])
+            .env_clear()
+            .envs([("PATH", "/usr/bin"), ("HOME", "/nonexistent")])
+            .stderr(Stdio::null());
+        let everybody = String::from_utf8(everybody.output().unwrap().stdout).unwrap();
+        let everybody = everybody
+            .split(':')
+            .filter(|d| !d.starts_with("/nonexistent"));
         let mut tried = 0;
         for (shell, files) in [
             ("/bin/bash", [(".bash_profile", sh), (".x", "")]),
@@ -788,10 +801,16 @@ umask 027; ulimit -n 512
             let (env, leaves) = in_a_dir("profile", |d| {
                 write(d, &[(".config/locale.conf", "LANG=it_IT.UTF-8\n")]);
                 write(d, &files);
-                session(d, shell, 3)
+                // (csh reads the whole of /usr/bin at every change of PATH: slow on some computers)
+                session(d, shell, 3, 60)
             });
             assert_eq!(get(&env, "GREETING"), "due\nrighe", "{shell}");
             assert!(get(&env, "PATH").contains("/bin:"), "{shell}: {env:?}");
+            // (csh has a file of its own for it)
+            for dir in everybody.clone().filter(|_| !shell.ends_with("csh")) {
+                let mut path = get(&env, "PATH").split(':');
+                assert!(path.any(|d| d == dir), "{shell}: no {dir}: {env:?}");
+            }
             assert_eq!(get(&env, "XDG_SESSION_ID"), "42", "{shell}");
             // theirs, whole: not with the computer's sheets of paper
             assert_eq!(get(&env, "LANG"), "it_IT.UTF-8", "{shell}");
@@ -812,7 +831,7 @@ umask 027; ulimit -n 512
             in_a_dir("gone-wrong", |d| {
                 write(d, &[(rc, profile)]);
                 let since = Instant::now();
-                let (env, _) = session(d, shell, 3);
+                let (env, _) = session(d, shell, 3, 2);
                 (since.elapsed(), env)
             })
         };
@@ -844,7 +863,7 @@ umask 027; ulimit -n 512
                 d,
                 &[(".profile", "/usr/bin/ls -l /proc/self/fd > ~/held\n")],
             );
-            session(d, "/bin/sh", fd);
+            session(d, "/bin/sh", fd, 60);
             std::fs::read_to_string(d.join("held")).unwrap()
         });
         let channel = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
@@ -880,7 +899,7 @@ umask 027; ulimit -n 512
 
     #[test]
     fn whose_configuration_runs_is_what_hyprland_would_find() {
-        let own = |files: &[(&str, &str)], link: Option<&str>, elsewhere: bool| {
+        let own = |files: &[(&str, &str)], link: Option<&str>, said: Option<(&str, &str)>| {
             in_a_dir("config", |d| {
                 write(d, files);
                 if let Some(l) = link {
@@ -889,23 +908,37 @@ umask 027; ulimit -n 512
                     std::os::unix::fs::symlink("/nowhere", l).unwrap();
                 }
                 let mut env = env(&[("PATH", "/usr/bin"), ("HOME", d.to_str().unwrap())]);
-                if elsewhere {
-                    env.insert("XDG_CONFIG_HOME".into(), d.join("etc").into());
+                if let Some((name, at)) = said {
+                    env.insert(name.into(), d.join(at).into());
                 }
                 let (signals, _never) = unix::seqpacket_pair().unwrap();
                 has_own_config(&me(d, "/bin/sh"), &env, &signals)
             })
         };
-        assert!(!own(&[], None, false));
-        assert!(!own(&[(".config/hypr/hyprpaper.conf", "")], None, true));
-        assert!(!own(&[("etc/hypr/hyprland.lua", "")], None, false));
+        let elsewhere = Some(("XDG_CONFIG_HOME", "etc"));
+        assert!(!own(&[], None, None));
+        assert!(!own(
+            &[(".config/hypr/hyprpaper.conf", "")],
+            None,
+            elsewhere
+        ));
+        assert!(!own(&[("etc/hypr/hyprland.lua", "")], None, None));
         // one that Hyprland no longer reads
-        assert!(!own(&[(".config/hypr/hyprland.conf", "")], None, false));
-        assert!(own(&[(".config/hypr/hyprland.lua", "")], None, false));
-        assert!(own(&[(".config/hypr/hyprland.lua", "")], None, true));
-        assert!(own(&[("etc/hypr/hyprland.lua", "")], None, true));
+        assert!(!own(&[(".config/hypr/hyprland.conf", "")], None, None));
+        assert!(own(&[(".config/hypr/hyprland.lua", "")], None, None));
+        assert!(own(&[(".config/hypr/hyprland.lua", "")], None, elsewhere));
+        assert!(own(&[("etc/hypr/hyprland.lua", "")], None, elsewhere));
         // a link of theirs is theirs, wherever it leads
-        assert!(own(&[], Some(".config/hypr/hyprland.lua"), false));
+        assert!(own(&[], Some(".config/hypr/hyprland.lua"), None));
+        // and the one their profile names comes before any other
+        assert!(own(&[], None, Some(("HYPRLAND_CONFIG", "dots/desk.lua"))));
+        // what cannot be told is theirs: nobody can be who this is
+        let (signals, _never) = unix::seqpacket_pair().unwrap();
+        let nobody = User {
+            uid: u32::MAX,
+            ..me(Path::new("/"), "/bin/sh")
+        };
+        assert!(has_own_config(&nobody, &env(&[]), &signals));
     }
 
     #[test]
@@ -935,9 +968,12 @@ umask 027; ulimit -n 512
             let mut info = [0u8; 128];
             assert_eq!(File::from(asks).read(&mut info).unwrap(), 128);
             assert_eq!(info[0], libc::SIGTERM as u8);
-            // one that comes while it opens is not lost
+            // one that comes while it opens is not lost. To this thread: the helper has no other, and
+            // one of the tests' could take it too late
+            // SAFETY: a plain query.
+            let us = unsafe { libc::gettid() };
             mask(libc::SIG_UNBLOCK).unwrap();
-            let e = open(&mut begin("kill -TERM $PPID")).unwrap_err();
+            let e = open(&mut begin(&format!("kill -TERM {us}"))).unwrap_err();
             assert!(e.contains("asked to end"), "{e}");
         });
     }

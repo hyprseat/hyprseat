@@ -1,9 +1,10 @@
 # Seats that outlive the daemon
 
 Until 0.3, stopping hyprseatd ended every seat, and an upgrade asked for a restart "when no seat
-runs". Now a restart of the service, or a crash, leaves the seats running: their users notice
-nothing, and the next daemon supervises them again. A stop (`systemctl stop`, an uninstall, a
-shutdown) still ends them first, as it always did.
+runs". Now a restart of the service, or a crash, leaves the seats running: their users keep their
+desktops and what is open there, and the next daemon supervises them again. What they do notice is
+in "What does not carry over", below. A stop (`systemctl stop`, an uninstall, a shutdown) still ends
+them first, as it always did.
 
 ## What keeps a seat alive
 
@@ -11,12 +12,16 @@ A seat is three processes and the channels between them (`hyprseatd.md`): B, sta
 session helper in a logind session of its own; the lease agent in A's session; the daemon. Two
 things end a seat when the daemon goes:
 
-- **systemd's kill.** `KillMode=control-group` (the default) kills what is left in the service's
-  cgroup. B is not in it: the session helper opens its PAM session, and `pam_systemd` moves the
-  helper (and so B, which it starts next) into the session's scope (`session-N.scope`). KillMode
-  stays as it is: what stays in the cgroup is the daemon's own (the audio broker, the seat panels,
-  the splash), which the next daemon starts again. `KillMode=process` would leave a second broker
-  beside the new one. The E2E checks that B's cgroup is a session scope.
+- **systemd's kill.** What is left in the service's cgroup is killed. B is not in it: the session
+  helper opens its PAM session, and `pam_systemd` moves the helper (and so B, which it starts next)
+  into the session's scope (`session-N.scope`; the E2E checks it). What is there is the daemon's own:
+  the audio broker, the splash, the seat panels, and what was opened from those. With
+  `KillMode=mixed` only the daemon is asked to end. It ends the broker itself, which gives the sound
+  cards back; the rest is killed once it is gone, and the next daemon starts its own. By the default,
+  `control-group`, all are asked, and the next daemon starts when the last has ended, or after 90 s
+  (`TimeoutStopSec`), with every seat silent. In 1.0.0-beta.1 it was the 90 s whenever the daemon had
+  started a panel: they had its own signal mask, which holds SIGTERM back (`unix::hears_signals`
+  clears it now). `KillMode=process` would leave a second broker beside the new one.
 - **Closed channels.** B ends its session when its supervisor channel closes ("nobody is left to
   revoke our input or move the display"), and the agent ends the lease when its channel closes.
   Both must stay open across the restart, which only a process that outlives the daemon can do:
@@ -36,7 +41,8 @@ events it handles (`Seat::handover`, `Daemon::keep`), and only for what changed:
   the helper's pid, who is signed in, whether the login screen shows, the lease, the cards by slot,
   the input given (protocol ids, claims, node identities, whether it is held), the nodes B declined.
 
-When a seat ends, its names leave the store (`FDSTOREREMOVE=1`) and its record leaves the file.
+The file also says where the outputs' sound was sent (`routes`, m4.md). When a seat ends, its names
+leave the store (`FDSTOREREMOVE=1`), and its record and the sound sent to it leave the file.
 Kept as it changes, not only at a stop, the store survives a crash: `FileDescriptorStorePreserve=yes`
 keeps it until the unit is unloaded.
 
@@ -68,7 +74,7 @@ At start, before any thread or child exists, the daemon takes the descriptors sy
   its store what hangs up or fails: an agent that ended (the seat asks for its output again), a
   login screen's connection that went away (it connects again), an unplugged device. B's copy of
   that is dead too, but B still has a device under that name, and refuses the same one plugged in
-  again, which gets the name it had: B is told to drop it (`INPUT_REMOVE`) before anything else;
+  again, which gets the name it had: `reconcile` tells B to drop it first (`INPUT_REMOVE`);
 - the seat's input is still isolated (its udev rule never went), its lease still its own.
 
 The seat then runs as one started now, with one difference: B is not our child. A pidfd watches
@@ -77,19 +83,29 @@ pidfd says the group's leader is still alive, then what is left of its session, 
 looked up as the seat was taken over. `reconcile` gives B what was plugged in while nobody watched and
 takes back what was unplugged.
 
+That is done in the seat's own thread, for it waits ten seconds for a B that does not answer. The start
+of the service has a minute and a half for all the seats, or systemd ends it, and them: it waits for no
+B, nor for the search for leases that have no name yet (`guard::name_held`), which one seat's programs
+can make as long as they like.
+
 Somebody signing in as the service stops hears that it failed, and types their password again: the
 helper that was asking PAM belongs to the daemon that goes.
 
 A seat that cannot be taken over (B ended, a descriptor or the record is missing, the file is a
 newer layout) ends as one whose daemon died: its descriptors close here, B and the agent end by
-themselves, and `recover` releases its input. Names no record claims leave the store.
+themselves, and `recover` releases its input. Names no record claims leave the store. If B ended
+because the guard ended it, the admin hears of it all the same: the record says whose it was.
 
 ## What does not carry over
 
-- The seat panels (in the service's cgroup) start again with the next daemon (`sync_panels`).
-- The audio broker starts again; the outputs' and shared devices' sound has a short gap.
+- The seat panels, and what was opened from them, are in the service's cgroup: they end. The next
+  daemon starts the panels again (`sync_panels`).
+- The audio broker starts again: the outputs' sound stops for a few seconds, then is where it was,
+  what was sent to another seat too.
 - Sticks are unmounted at the stop (lazily: an open file stays readable) and mounted again.
-- Shares end at the stop: the devices go back to whoever shared them.
+- Shares end at the stop, their sound with them: the devices go back to whoever shared them.
+- Notices are the daemon's own, but for what an admin must hear within a day (security.md): those are
+  in `memory.json`, and the next daemon goes on with them as they were.
 - A seat stopping with grace (a countdown runs) stops.
 - Without systemd (or without a store) a stop ends every seat as before: there is nowhere to
   keep the channels.
@@ -116,7 +132,15 @@ telling a restart from a stop. `test_daemon` runs hyprseatd as a transient servi
   once no key of it is down;
 - a login screen outlives a restart and signs its user in through the connection it had; that
   user's desktop outlives the next restart, and signing out brings the login screen back;
+- with a panel open, and another output's sound sent to the seat, both outputs' sound is back a few
+  seconds after a restart, and after a crash, the one sent there still so; once the seat has ended,
+  the file says nothing of it;
 - `systemctl stop` still ends the seats cleanly;
 - a seat started without the guard has it from the next daemon on, and keeps it across a restart and
   a SIGKILL, with one try after another meanwhile; so does a program left behind by another desktop,
-  which keeps the guard there also when the service stops. All that with a unit from before the guard.
+  which keeps the guard there also when the service stops. All that with a unit from before the guard;
+- the guard before goes on when the next one does not start, and a new one names the seats' leases when
+  what systemd kept is not what it left;
+- a B that the guard ended while no daemon ran: the admin hears whose it was;
+- the start takes no longer for a B that does not answer, nor for a seat whose programs have millions
+  of descriptors open.

@@ -1,8 +1,8 @@
 //! Notices for people at the seats: a drive they can unplug, an admin who wants to eject one of
 //! theirs, their seat about to stop, a device that arrives or leaves, a drive shared with them; and
 //! for an admin, a program at one of their seats that went for another screen's picture (`PEEKED`).
-//! Kept a little while, per user; each user reads only theirs (`notices`), and the interface
-//! shows them as desktop notifications.
+//! Kept a little while, per user, the last kind also across restarts (`memory`); each user reads only
+//! theirs (`notices`), and the interface shows them as desktop notifications.
 
 use crate::api::Notice;
 use std::collections::VecDeque;
@@ -44,6 +44,25 @@ pub fn now() -> u64 {
 }
 
 impl Notices {
+    /// With what the daemon before this one kept (`to_keep`): the next go on from its numbers.
+    pub fn with(kept: Vec<(u32, Notice)>) -> Self {
+        let next = kept.iter().map(|(_, n)| n.id).max().unwrap_or(0);
+        let list = kept.into();
+        Notices {
+            inner: Mutex::new(Inner { next, list }),
+        }
+    }
+
+    /// What the next daemon must know (`memory`): what an admin must hear, for as long as it is kept.
+    pub fn to_keep(&self) -> Vec<(u32, Notice)> {
+        let now = now();
+        let inner = self.inner.lock().unwrap();
+        let kept = inner.list.iter();
+        kept.filter(|(_, n)| n.kind == PEEKED && is_kept(n, now))
+            .cloned()
+            .collect()
+    }
+
     /// Adds `n` for `uid`, with its id and time set; returns the id.
     pub fn add(&self, uid: u32, mut n: Notice) -> u64 {
         let mut inner = self.inner.lock().unwrap();
@@ -147,6 +166,28 @@ mod tests {
         let mine = ns.of(1000);
         assert_eq!(mine.len(), PER_USER + 2);
         assert_eq!((mine[0].id, mine[1].id), (last - 1, last));
+    }
+
+    #[test]
+    fn what_an_admin_must_hear_outlives_the_daemon() {
+        let ns = Notices::default();
+        ns.add(1001, n("unplug"));
+        let id = ns.add(1000, n(PEEKED));
+        ns.add(1000, n("device-added"));
+        let kept = ns.to_keep();
+        assert_eq!(kept, [(1000, ns.of(1000)[0].clone())]);
+        // as it was, for whom it was, and no other gets its number
+        let next = Notices::with(kept.clone());
+        assert_eq!(next.of(1000), [kept[0].1.clone()]);
+        assert!(next.of(1001).is_empty());
+        assert_eq!(next.last(), id);
+        assert_eq!(next.add(1000, n("unplug")), id + 1);
+        assert_eq!(next.to_keep(), kept);
+        // past its day it is not kept on disk either
+        let mut old = kept;
+        old[0].1.at -= KEEP_PEEKED + 1;
+        assert!(Notices::with(old).to_keep().is_empty());
+        assert_eq!(Notices::with(Vec::new()).last(), 0);
     }
 
     #[test]

@@ -14,7 +14,8 @@
   they are not kept apart. New: libbpf, and clang to build.
 - When a seat ends, what it left on its screens goes with it: another's picture could stay there, live.
 - Your desktop no longer crashes when the kernel refuses a seat its screen, as it does while you are on
-  a text console, nor when a program asks for a VR headset, which now gets it.
+  a text console, nor when screens are lent and taken back while you are there, nor when a program asks
+  for a VR headset, which now gets it.
 - A screen you plug in while a seat's monitor is off no longer takes that seat's place on the graphics
   card. A seat that ends while you are on a text console gives its screens back when you return.
 - A screen that your configuration takes back from a seat comes back also when its monitor was switched
@@ -73,8 +74,12 @@
   not open at all: the page called it not formatted, next to the button that erases it, and the log
   got a line every two seconds.
 - A stick that needs a repair, or of a kind Hyprseat does not open (a Mac's, BitLocker, a disk of a
-  RAID), says so on the Drives page, in the panel at a seat and in `hyprseat media`. A
-  write-protected one says it is read only.
+  RAID), says so on the Drives page, in the panel at a seat and in `hyprseat media`: also when the
+  computer's system was upgraded and has to be restarted first, when another of its disks is missing,
+  and when nothing on it is recognised. A write-protected one says it is read only, and opens although
+  it was not ejected.
+- An encrypted stick says why when the passphrase is right and what is inside does not open, and
+  `hyprseat unlock` then fails.
 - A stick that does not open, or is locked, shows in the panel of the seat it is given to or shared with
   at once. It could take until something else changed.
 - An ext4 stick can no longer ask the kernel to stop when it finds an error in it.
@@ -83,6 +88,9 @@
 - Its last keyboard stays with it in three more cases: two keyboards moved together, one moved while
   a seat that has the other starts, and the one on a hub or a device that is shared (shared devices
   type for nobody). The keys of a gaming mouse no longer count as a keyboard.
+- A hub with a half on a port inside the computer is refused, whoever asks. Before, moving or sharing
+  it took that port too. With `allow-port` in `policy.conf`, one of the two ports of a USB 3 connector
+  is enough, and a device there can be given while its hub is off.
 - A seat asked for all the screens of your desktop is refused before any goes. Before, all but the
   last went off, for nobody.
 - After one refusal (your only screen, asked for a seat) the service no longer forgets your desktop:
@@ -91,8 +99,11 @@
 **Seats**
 - A restart of the service leaves the seats' screens on. Before, they went off for some seconds, until
   the desktop that lends them was back at it.
-- A restart of the service leaves the seats their sound: before, whoever was at one heard nothing until
-  they signed out and in again.
+- A restart of the service, or a crash, leaves the seats their sound, what you sent to another seat too:
+  it is back in a few seconds. Before, whoever was at one heard nothing until they signed out and in
+  again; and while the service had a seat's panel open, it took a minute and a half to come back.
+- A restart of the service does not wait for a desktop that hangs. Before, each one at a seat held it up
+  ten seconds, and after a minute and a half systemd ended the service, and every seat with it.
 - Reloading your desktop's configuration no longer takes back the screens you lent: before, the seats
   on them went dark, and stayed so.
 - Signing out of a seat with its screen off, or with nobody signed in at your desktop, no longer ends
@@ -104,10 +115,16 @@
   when one of the two goes off, or the whole hub was off when the seat started: before, its keyboard
   and mouse could go to your desktop. When someone signs out both are plugged again: a webcam on the
   hub no longer stays open to who left.
-- After a suspend the seats ask for their screens until they have them: before, those of a seat
-  could stay black when somebody else's session was in front on the computer's own screens.
-- A screen lent, or a TV switched on, while somebody else's session is in front there goes to its seat
-  once your desktop is back. Before, the seat could wait for it until you signed out.
+- A seat whose screen cannot be lent for now asks for it until it has it, and at once when a screen
+  comes on: somebody else's session or a text console is in front, as it can be after a suspend, its
+  TV is off, or your desktop has no other screen on. Before, it could stay dark until you signed out.
+- A TV switched off and on while a text console or another session is in front lights up again at its
+  seat. Before, it stayed dark.
+- A seat's login screen that ends by itself is started again, up to three times in a minute: before,
+  the seat ended. A desktop that crashes just as its screen goes, or as the computer wakes, leaves its
+  seat at the login screen too.
+- When someone signs out, the sticks on the seat's hub are closed before the hub is plugged again:
+  before, what was written to them last could be lost.
 - Who gives a device to a seat that is ending hears so at once, and whoever asks something of a seat
   that is stuck hears so within a minute or two: before, the request waited for as long as it took.
 - Should the service end in the middle of moving a device to a seat, the device works at your desktop
@@ -121,8 +138,15 @@
 - Sound at a seat has the priority it has on your desktop: it no longer breaks up when the computer
   is busy. When its user's PipeWire starts over, the sound comes back; before, the seat stayed silent
   until they signed out.
-- A setup that gives a seat a device now shared ends the share first. Before, its seat did not start,
-  the first time.
+- What is plugged in at a seat plays first, then the seat's own screen, then what is sent to it or
+  shared with it, until its user picks another. Before, which of the last three played could change at
+  each sign-in.
+- Each output at a seat keeps its own volume. Before, they all had the one set last: headphones could
+  come back as loud as the TV. After this upgrade each starts once at full volume: set them again.
+- One user's sound holds up nobody else's. Before, a program of theirs could keep every seat's sound,
+  and signing in and out, waiting.
+- A setup you apply that gives a seat a device now shared ends the share first. Before, its seat did
+  not start, the first time.
 - A setup that starts by itself waits up to two minutes for a screen still off, then tells you which
   seat did not start, and why. A seat starts although the hub with its keyboard is not on yet. Before,
   that seat stayed off, and only the log said so.
@@ -138,12 +162,20 @@
   users do not see the devices that are off and no seat has; `hyprseat report` leaves them out.
 
 **Signing in at a seat**
-- A session at a seat has what one at the computer's own login screen has: the computer's language
-  (programs and dates were in English at every seat), what your shell sets at login (`PATH`,
-  flatpak's applications), your home as the folder terminals open in.
-- When a login is refused, the login screen says why: too many wrong passwords, and for how long;
-  an account that has expired, or whose password must be changed.
-- The keyring of GNOME and KDE opens with the login.
+- A session at a seat has what one at the computer's own login screen has: your language, or the
+  computer's (programs and dates were in English at every seat), what your shell sets at login
+  (`PATH`, flatpak's applications, `umask` and limits), your home as the folder terminals open in.
+- When a login is refused, the service's log says why, and so does the login screen if its theme
+  shows messages (Plasma's Breeze does not): too many wrong passwords, and for how long; an account
+  that has expired, whose password must be changed, or that has none.
+- GNOME's keyring opens with the login, and so does KDE's wallet in Hyprseat's desktop. With a
+  Hyprland configuration of your own, KDE's needs one more line in it: the guide on seats has it.
+- A login has two minutes, for a finger on a reader or a second factor, and the seat goes on
+  meanwhile. Before, the seat did nothing else until it ended, and after 30 seconds it refused even
+  the right password, without a word.
+- Whoever has a Hyprland configuration of their own gets it at a seat, also when their home opens
+  with the login, or when `XDG_CONFIG_HOME` or `HYPRLAND_CONFIG` says where it is. An old
+  `hyprland.conf`, which Hyprland no longer reads, no longer keeps Hyprseat's desktop from them.
 - Who is already using another seat is told so after their password, not to anyone who types their
   name.
 - A desktop that hangs is ended in a few seconds when its seat stops, with whatever its user had
@@ -179,10 +211,10 @@
 - A seat's user could have the service open any file of the computer to the account the seats' sound
   runs as, the policy too: the service would then not start again. Now it opens to it that user's
   own PipeWire, and nothing a link leads to.
-- No account can keep the others from the service. Before, one with a thousand connections open left
-  it deaf, to admins too, and with every seat's stick closed under who was using it; and a program at
-  a seat that never answered, or wrote a line without an end, could stop part of it or fill the
-  computer's memory.
+- No account can keep the others from the service, and who has too many connections open is told so.
+  Before, one with a thousand of them left it deaf, to admins too, and with every seat's stick closed
+  under who was using it; and a home or a program at a seat that never answered, or a line without an
+  end, could stop part of it or fill the computer's memory.
 - An encrypted stick can no longer keep the computer busy for hours, with all its memory: how much
   work its passphrase takes to try is written on it. Now that has a minute and a half and 1 GB, one
   passphrase at a time for each person.
@@ -225,7 +257,8 @@
 - `tests/e2e/vm/run.sh` runs the end-to-end tests and the interface's in a clean Arch Linux virtual
   machine: no test accounts or kernel modules on your computer. GitHub runs them so at each push to
   `main`.
-- For maintainers: `scripts/release.sh` goes on from where it stopped.
+- For maintainers: `scripts/release.sh` goes on from where it stopped, and wants the end-to-end tests
+  green as well as the CI: it waits for both before it tags.
 
 **Documentation**
 - The site and the README show the interface, in English and in Italian. The quick start follows the

@@ -483,7 +483,7 @@ impl Daemon {
     }
 
     fn remembering(
-        memory: crate::memory::Memory,
+        mut memory: crate::memory::Memory,
         mut cfg: Config,
         policy: Policy,
         policy_path: Option<PathBuf>,
@@ -492,6 +492,7 @@ impl Daemon {
         // root's by hand: a change needs a restart
         cfg.host.allow_ports = policy.allow_ports.clone();
         cfg.host.halves = input::Halves::new(&memory.halves);
+        let notices = crate::notices::Notices::with(std::mem::take(&mut memory.notices));
         let d = Arc::new(Daemon {
             cfg,
             policy: RwLock::new(policy),
@@ -520,7 +521,7 @@ impl Daemon {
             following: Mutex::new(BTreeMap::new()),
             memory: Mutex::new(memory),
             pairings,
-            notices: crate::notices::Notices::default(),
+            notices,
             stopping: Mutex::new(BTreeMap::new()),
             ejecting: Mutex::new(BTreeSet::new()),
             unresponsive: Mutex::new(BTreeSet::new()),
@@ -815,9 +816,7 @@ impl Daemon {
                 }
             }
             for (uid, eps) in &per_user {
-                if let Err(e) = broker.bridge(&format!("share-{uid}"), *uid, eps) {
-                    log(format!("shared audio of {uid}: {e}"));
-                }
+                broker.bridge(&format!("share-{uid}"), *uid, broker::SHARED, eps);
             }
             broker.unbridge_others(|k| {
                 k.strip_prefix("share-")
@@ -1295,9 +1294,7 @@ impl Daemon {
         let sinks = broker.admin_sinks(&holders);
         let users = self.providers.users();
         for uid in &users {
-            if let Err(e) = broker.bridge(&format!("admin-{uid}"), *uid, &sinks) {
-                log(format!("audio of {uid}: {e}"));
-            }
+            broker.bridge(&format!("admin-{uid}"), *uid, broker::ADMINS, &sinks);
         }
         broker.unbridge_others(|key| {
             key.strip_prefix("admin-")
@@ -1355,28 +1352,32 @@ impl Daemon {
     /// A program at a seat went for a picture that is not its own. The guard killed it, and its seat
     /// ends the desktop it was part of; the admin whose seat it is hears of it.
     fn peeked(&self, p: guard::Peek) {
-        let who = User::name_of(p.uid).unwrap_or_else(|| p.uid.to_string());
-        let seat = p.seat.as_ref().map_or("a seat that ended", |(s, _)| s);
+        let user = p.whose.as_ref().and_then(|w| w.user.clone());
+        let who = User::name_of(p.uid).or(user);
+        let who = who.unwrap_or_else(|| p.uid.to_string());
+        let seat = p.whose.as_ref().map_or("a seat", |w| &w.seat);
         log(format!(
             "{seat}: a program of {who}'s (pid {}) went for another screen's picture: it was killed, {}",
             p.pid,
-            if p.ends {
-                "and the desktop there ends"
-            } else {
-                "left behind there by a desktop that ended"
+            match (p.ends, &p.whose) {
+                (true, _) => "and the desktop there ends",
+                (false, Some(_)) => "and the desktop it was part of is over",
+                (false, None) => "left behind there by a desktop that ended before this service started",
             }
         ));
-        let Some((seat, owner)) = p.seat else { return };
+        let Some(whose) = p.whose else { return };
         // whatever the settings say of the seats' notices
         self.notices.add(
-            owner,
+            whose.owner,
             api::Notice {
                 kind: crate::notices::PEEKED.into(),
-                seat: Some(seat.trim_start_matches("seat-hyprseat-").to_string()),
+                seat: Some(whose.seat.trim_start_matches("seat-hyprseat-").to_string()),
                 by: Some(who),
                 ..Default::default()
             },
         );
+        // also for the next daemon: an admin who is away may be back only then
+        self.remember(|_| ((), true));
     }
 
     /// Tells the seats of `uid` waiting for their output that a provider is there.
@@ -1605,6 +1606,7 @@ impl Daemon {
                 peer.uid
             ));
             broker.route(output, to);
+            self.keep_routes();
             self.sync_audio();
         }
         Ok(self.audio_now())
@@ -3918,6 +3920,7 @@ impl Daemon {
         let (out, changed) = f(&mut m);
         if changed {
             if let Some(path) = &self.cfg.memory {
+                m.notices = self.notices.to_keep();
                 if let Err(e) = crate::memory::save(path, &m) {
                     log(format!("memory: {}: {e}", path.display()));
                 }
@@ -4447,8 +4450,8 @@ impl Daemon {
                 seat.stop(&d.cfg);
             }
             d.seats.lock().unwrap().remove(&id);
-            if let Some(b) = &d.cfg.audio {
-                b.unroute_seat(&id);
+            if !stays && d.cfg.audio.as_ref().is_some_and(|b| b.unroute_seat(&id)) {
+                d.keep_routes();
             }
             d.gone.notify_all();
             if !stays {
@@ -4518,10 +4521,22 @@ impl Daemon {
         }
     }
 
+    /// Where the outputs' audio was sent changed: the next daemon is to know.
+    fn keep_routes(&self) {
+        if self.keeping {
+            self.save_kept(&self.kept.lock().unwrap());
+        }
+    }
+
     fn save_kept(&self, kept: &BTreeMap<String, Kept>) {
         let path = self.cfg.run_dir.join(handover::FILE);
         let h = Handover {
             seats: kept.values().map(|k| k.record.clone()).collect(),
+            routes: self
+                .cfg
+                .audio
+                .as_ref()
+                .map_or_else(BTreeMap::new, |b| b.routes()),
         };
         if let Err(e) = handover::save(&path, &h) {
             log(format!("{}: {e}", path.display()));
@@ -4534,13 +4549,18 @@ impl Daemon {
     /// and its lease agent end by themselves, and its input is released (`recover`).
     pub fn take_over(self: &Arc<Self>, mut passed: BTreeMap<String, OwnedFd>) {
         let path = self.cfg.run_dir.join(handover::FILE);
-        let handed = match handover::take(&path) {
-            Ok(h) => h.seats,
-            Err(e) => {
-                log(format!("{e}: the seats it names end"));
-                Vec::new()
-            }
-        };
+        let Handover {
+            seats: handed,
+            mut routes,
+        } = handover::take(&path).unwrap_or_else(|e| {
+            log(format!("{e}: the seats it names end"));
+            Handover::default()
+        });
+        // before the seats: their users' sound is right from the first bridge on
+        if let Some(broker) = &self.cfg.audio {
+            routes.retain(|_, to| to == "seat0" || handed.iter().any(|r| r.id == *to));
+            broker.restore_routes(routes);
+        }
         let mut adopted = Vec::new();
         for rec in &handed {
             let prefix = format!("{}.", rec.id);
@@ -4558,6 +4578,7 @@ impl Daemon {
                 Err(why) => {
                     log(format!("{}: not taken over: {why}; it ends", rec.id));
                     if let Some(broker) = &self.cfg.audio {
+                        broker.unroute_seat(&rec.id);
                         broker.seat_user(&rec.id, &rec.outputs, None);
                     }
                     for n in &names {
@@ -4565,6 +4586,10 @@ impl Daemon {
                     }
                 }
             }
+        }
+        // (a seat's thread keeps them with its record; there may be none)
+        if (self.cfg.audio.as_ref()).is_some_and(|b| !b.routes().is_empty()) {
+            self.keep_routes();
         }
         // what no record names: out of the store, and closed here
         for name in passed.keys() {
@@ -5608,7 +5633,10 @@ mod tests {
                 ..self.config()
             };
             let d = Daemon::new(config, Policy::default(), policy);
+            // (none of the service's own rounds is halfway, and closes what the seat has)
+            let one = d.assigning.lock().unwrap();
             seat_of(&d, "desk", User::name_of(me().uid), claims);
+            drop(one);
             d
         }
 
@@ -6417,8 +6445,14 @@ mod tests {
             open.push(take(user(n), CLIENTS));
         }
         refused(user(2), mine);
-        // one who has none is not to blame
+        // one who has none is not to blame: the log says it of everybody, and once
         refused(user(1000), too_many);
+        let said = {
+            let clients = d.clients.lock().unwrap();
+            let of = clients.of.iter().filter(|(_, (_, said))| *said);
+            (clients.full, of.map(|(uid, _)| *uid).collect())
+        };
+        assert_eq!(said, (true, vec![user(2)]));
         // whoever may change things is served, and is not counted among them
         for uid in [0, user(0), user(1)] {
             open.push(take(uid, CLIENTS_OF_AN_ADMIN));
@@ -6579,15 +6613,15 @@ mod tests {
 
     #[test]
     fn who_follows_a_desktop_leaves_it_to_the_next() {
-        let f = Drives::new("follow");
+        let f = Drives::new("next");
         let d = f.daemon(&[]);
-        let runtime = f.root.join("runtime");
-        std::fs::create_dir_all(runtime.join("hypr/one")).unwrap();
-        let socket = runtime.join("hypr/one/.socket2.sock");
+        // (a socket's path has 107 characters at most, and TMPDIR may be long)
+        std::fs::create_dir_all(f.root.join("hypr/1")).unwrap();
+        let socket = f.root.join("hypr/1/.socket2.sock");
         let socket = unix::listen_stream(&socket, 0o600).unwrap();
         // SAFETY: a plain query.
         let uid = unsafe { libc::getuid() };
-        let desk = crate::layout::Instance::new(&runtime, "one", uid).unwrap();
+        let desk = crate::layout::Instance::new(&f.root, "1", uid).unwrap();
         let next = String::from("the next one's");
         d.following.lock().unwrap().insert("desk".into(), next);
         let (told, end) = mpsc::channel();
@@ -6910,6 +6944,31 @@ mod tests {
                 .len()
         };
         assert_eq!((has(), d.shares.lock().unwrap().len()), (1, 0));
+        // it gives it back, and another seat starts with it before it is shared
+        let (desk, tv) = ("seat-hyprseat-desk", "seat-hyprseat-tv");
+        let d2 = Arc::clone(&d);
+        let answers = thread::spawn(move || loop {
+            let asked = live.requests.lock().unwrap().waiting.pop();
+            if let Some((_, reply)) = asked {
+                let mut seats = d2.seats.lock().unwrap();
+                let spec = seats[desk].spec.clone();
+                let state = State::Starting;
+                seats.insert(tv.into(), Entry { spec, state });
+                return reply.send(Ok(())).unwrap();
+            }
+            thread::sleep(Duration::from_millis(1));
+        });
+        let e = d
+            .share(ROOT, webcam, &["seat0".into()], false)
+            .unwrap_err()
+            .1;
+        assert_eq!(e, format!("{webcam} belongs to another seat now"));
+        answers.join().unwrap();
+        assert_eq!((has(), d.shares.lock().unwrap().len()), (0, 0));
+        let mut seats = d.seats.lock().unwrap();
+        let spec = seats.remove(tv).unwrap().spec;
+        seats.get_mut(desk).unwrap().spec = spec;
+        drop(seats);
         // the seat answers now
         f.takes(&d, &[]);
         assert_eq!(d.share(ROOT, webcam, &["seat0".into()], false), Ok(()));

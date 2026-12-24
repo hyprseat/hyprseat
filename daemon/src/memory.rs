@@ -1,7 +1,7 @@
 //! What the daemon remembers between runs, beyond the policy and the setups: the devices it has
 //! seen (to name a claimed device while it is unplugged), the seats' numbers and colours (the same
-//! for everyone who looks), and the settings that hold for the whole computer. One root-owned
-//! JSON file, written whole. See docs/design/m7-coverage.md.
+//! for everyone who looks), the settings that hold for the whole computer, and what an admin who is
+//! away must hear still. One root-owned JSON file, written whole. See docs/design/m7-coverage.md.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -37,6 +37,9 @@ pub struct Memory {
     /// By seat name: its keyboard layout, where Hyprseat wrote the configuration.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keyboards: BTreeMap<String, crate::api::SeatKeyboard>,
+    /// What an admin must hear within a day, by uid (`notices::Notices::to_keep`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<(u32, crate::api::Notice)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,6 +309,13 @@ mod tests {
         for other in ["05e3:0620", "05e3:0626"] {
             m.halves.push(("05e3:0610".into(), other.into()));
         }
+        let peeked = crate::api::Notice {
+            id: 7,
+            kind: "peeked".into(),
+            seat: Some("tv".into()),
+            ..Default::default()
+        };
+        m.notices.push((1000, peeked));
         save(&path, &m).unwrap();
         // load checks that root owns it, and the tests may not run as root: read it by hand
         let text = fs::read(&path).unwrap();

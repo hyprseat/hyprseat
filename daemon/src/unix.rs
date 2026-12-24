@@ -2,10 +2,13 @@
 
 use std::io::{self, Write};
 use std::mem;
+use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 /// Most descriptors one datagram may carry; more is a protocol error.
@@ -148,6 +151,21 @@ pub fn accept(listener: &impl AsRawFd) -> io::Result<OwnedFd> {
 /// A program's stream socket, connected within `timeout`; every read and write waits as long. What
 /// listens there may be anybody's, and never accept: a plain connect waits for ever then.
 pub fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    connect_as(path, timeout, |_| Ok(()))
+}
+
+/// As `connect_within`, to see whether anybody listens there. They can send nothing back: we would
+/// have to close it, and what a program sends may take as long to close as its user likes
+/// (`recv_plain`).
+pub fn knock(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    connect_as(path, timeout, |s| s.shutdown(Shutdown::Read))
+}
+
+fn connect_as(
+    path: &Path,
+    timeout: Duration,
+    first: impl FnOnce(&UnixStream) -> io::Result<()>,
+) -> io::Result<UnixStream> {
     let addr = address(path)?;
     // SAFETY: a plain call.
     let fd =
@@ -157,6 +175,7 @@ pub fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> 
     s.set_read_timeout(Some(timeout))?;
     // connect waits as long as a write
     s.set_write_timeout(Some(timeout))?;
+    first(&s)?;
     // SAFETY: addr is a valid sockaddr_un.
     check(unsafe {
         libc::connect(
@@ -175,10 +194,25 @@ pub fn journal(name: &str, level: u8) -> io::Result<OwnedFd> {
         Path::new("/run/systemd/journal/stdout"),
         Duration::from_secs(1),
     )?;
-    s.shutdown(std::net::Shutdown::Read)?;
+    s.shutdown(Shutdown::Read)?;
     // no unit; no level at the start of each line; not to syslog, kmsg, the console
     s.write_all(format!("{name}\n\n{level}\n0\n0\n0\n0\n").as_bytes())?;
     Ok(s.into())
+}
+
+/// Makes `c` start with no signal blocked. The daemon blocks those it reads from a descriptor
+/// (SIGTERM), and what it starts begins as it is: a program that does not see to it itself would
+/// not hear that it must end, and a service that ends waits for it.
+pub fn hears_signals(c: &mut Command) {
+    // SAFETY: only async-signal-safe calls, on the child's own mask.
+    unsafe {
+        c.pre_exec(|| {
+            let mut set: libc::sigset_t = mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+            Ok(())
+        });
+    }
 }
 
 /// How many descriptors this process, and what it starts, may have open: `most`, or what it is

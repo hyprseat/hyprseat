@@ -114,6 +114,7 @@
 use hyprseatd::api::{self, Op, ProviderRequest, Request, Response};
 use hyprseatd::desktop;
 use hyprseatd::greeter::SddmConfig;
+use hyprseatd::guard;
 use hyprseatd::input::{self, Claim};
 use hyprseatd::policy::{self, Policy};
 use hyprseatd::seat::{self, User};
@@ -1005,7 +1006,7 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
                     "the seats are kept from the other screens' pictures",
                 ),
                 why => {
-                    let why = why.unwrap_or("the service is an older one").to_string();
+                    let why = why.unwrap_or(guard::OLDER).to_string();
                     let text = format!(
                         "a program at a seat could read the other screens' pictures: {why}"
                     );
@@ -1294,7 +1295,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("devices", "devices", "USB devices, hubs and ports, Bluetooth keyboards and mice, and who holds them"),
     ("outputs", "outputs", "the screens, and the seat holding each"),
     ("identify", "identify [--seconds N] [--exclude <claim>]... [--held]", "press a key or move a mouse: it names that device (--held: also those of seats, and whose)"),
-    ("notices", "notices", "what you were told in the last ten minutes: drives to unplug, your seat stopping..."),
+    ("notices", "notices", "what you were told in the last ten minutes: drives to unplug, your seat stopping...; an admin also, for a day, of a program at one of their seats that showed another screen's picture"),
     ("show", "show <output> [--seconds N]", "the name of its seat on that screen, for a few seconds"),
     ("lend", "lend <output>", "take a screen off your desktop, for the seats"),
     ("reclaim", "reclaim <output>", "put a screen back on your desktop, where it was"),
@@ -1758,11 +1759,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
             )?
             .media
             .unwrap_or_default();
-            for d in media
-                .iter()
-                .flat_map(|m| m.doors.iter().map(|d| (&m.dev, d)))
-            {
-                println!("{}\t{}", d.0, d.1.path);
+            for m in &media {
+                for d in &m.doors {
+                    println!("{}\t{}", m.dev, d.path);
+                }
             }
             // the passphrase is right: what is wrong is in it
             if let Some(p) =

@@ -23,7 +23,8 @@
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
 //! (/var/lib/hyprseat/setups.json); what it remembers between runs (devices seen, seats' numbers and
-//! colours, settings for the whole computer) in `--memory` (/var/lib/hyprseat/memory.json).
+//! colours, settings for the whole computer, what an admin must hear within a day) in `--memory`
+//! (/var/lib/hyprseat/memory.json).
 //! `--bluetooth-dir` is BlueZ's (/var/lib/bluetooth; `none`: not read): the keyboards and mice
 //! paired there, through an adapter the computer has, that are off are listed to admins; of each
 //! the name and the kind are taken, never the keys. `--bluetooth-adapter` names the adapters there
@@ -244,7 +245,7 @@ fn run() -> Result<(), String> {
     // before any seat gets a lease
     let guard = match guard {
         true => hyprseatd::guard::start(&mut passed).map_err(|e| e.to_string()),
-        false => Err("turned off (--guard none)".into()),
+        false => Err(hyprseatd::guard::TURNED_OFF.into()),
     };
     // the seats a previous daemon handed over, then what no seat holds any more
     daemon.take_over(passed);

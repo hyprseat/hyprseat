@@ -5,6 +5,7 @@
 //! itself, once, and looked at; the ACL and the broker's connection go through that descriptor
 //! (`/proc/self/fd`), which leads there and nowhere else. The broker needs no way into the directory.
 
+use crate::unix;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
@@ -12,6 +13,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[derive(Debug)]
 pub struct UserPipeWire(File);
@@ -33,6 +35,14 @@ impl UserPipeWire {
             )));
         }
         Ok(UserPipeWire(f))
+    }
+
+    /// Whether it runs: one that ended may have left its socket behind. (One that systemd starts when
+    /// somebody comes starts now.)
+    pub fn answers(&self) -> io::Result<()> {
+        unix::knock(Path::new(&self.path()), Duration::from_secs(1))
+            .map(drop)
+            .map_err(|e| io::Error::new(e.kind(), format!("their PipeWire does not answer: {e}")))
     }
 
     /// Whether the account `broker` may connect to it.
@@ -120,6 +130,8 @@ mod tests {
             it.admit(Path::new("/usr/bin/setfacl"), 65534, false)
                 .unwrap();
             assert!(!has(&theirs.join("moved")));
+        } else {
+            eprintln!("skipped: setfacl is not installed");
         }
         let mode = fs::metadata(others.join("policy"))
             .unwrap()

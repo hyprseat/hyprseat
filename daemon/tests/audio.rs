@@ -36,6 +36,12 @@ struct Fixture {
     root: PathBuf,
 }
 
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
 impl Fixture {
     fn new(name: &str) -> Self {
         let root =
@@ -185,9 +191,10 @@ fn a_usb_devices_sound_cards() {
 
 #[test]
 fn a_bridge_brings_sinks_and_sources() {
-    use hyprseatd::broker::{bridge_config, Endpoint};
+    use hyprseatd::broker::{bridge_config, Endpoint, ADMINS, SCREENS, SHARED};
     let c = bridge_config(
         Path::new("/run/hyprseat-audio/pulse/native"),
+        SHARED,
         &[
             Endpoint::sink("alsa_output.usb-Yeti.pro-output-0", "Yeti X (shared)"),
             Endpoint {
@@ -204,6 +211,17 @@ fn a_bridge_brings_sinks_and_sources() {
     assert!(c[source..].contains("target.object = \"alsa_input.usb-Yeti.pro-input-0\""));
     // a description cannot break out of its string
     assert!(c.contains("node.description = \"Yeti X mic\""));
+    // each has a volume of its own: WirePlumber keeps it by this name, and the module's is "pulse"
+    for (rest, node) in [(&c[..source], "output"), (&c[source..], "input")] {
+        let own = format!("media.name = \"hyprseat.alsa_{node}.usb-Yeti.pro-{node}-0\"");
+        assert_eq!(rest.matches(&own).count(), 1, "{own}: {rest}");
+    }
+    // which one plays is not left to chance: never two of one priority
+    assert!(c[..source].contains("priority.session = 800"));
+    assert!(c[source..].contains("priority.session = 799"));
+    // after a card of the user's own (1000), a seat's screens, what is shared with it; an admin's
+    // desktop has cards of less (its HDMI: 744 less 16 for each PCM before it)
+    const { assert!(1000 > SCREENS && SCREENS - 99 > SHARED && 536 > ADMINS) };
 }
 
 #[test]

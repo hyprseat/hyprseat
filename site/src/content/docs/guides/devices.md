@@ -196,6 +196,10 @@ use a different monitor.
 
 A seat without its own sound hears only what is given or shared with it; a microphone likewise.
 
+Where a seat has several outputs, headphones or speakers plugged in there play first, then its
+screen, what was sent to it, what is shared with it. Its user can pick another in the panel, and each
+keeps its own volume.
+
 On a laptop, a screen on the integrated graphics' ports (often the USB-C ones) has its sound in
 the same sound card as the speakers and the microphone. That card stays yours: Hyprseat plays the
 seat's sound on that screen's output alone, and only while a seat's user hears it. Meanwhile the

@@ -872,10 +872,9 @@ fn only_root_reads_a_seats_rules() {
 
 #[test]
 fn rules_pass_udevadm_verify() {
-    let Ok(out) = Command::new("udevadm").arg("--version").output() else {
-        return;
-    };
-    if !out.status.success() {
+    let there = Command::new("udevadm").arg("--version").output();
+    if !there.is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: udevadm is not installed");
         return;
     }
     let f = Fixture::new("verify");
@@ -1519,6 +1518,22 @@ fn a_port_the_policy_names_is_allowed_while_its_hub_is_off() {
     assert_eq!(judged(&h), [true, false, false]);
     h.allow_ports = vec!["5-1".into()];
     assert_eq!(judged(&h), [true, true, false]);
+    // a USB 3 connector is two ports, and a hub in it two halves: either port is for both
+    f.connector("unknown", "unknown");
+    f.device("usb3", "3-7", "2109", "2815", "unknown", "09", (189, 402));
+    f.device("usb4", "4-5", "2109", "0815", "unknown", "09", (189, 403));
+    let all = [
+        id("3-7", "2109", "2815"),
+        id("4-5", "2109", "0815"),
+        port("3-7"),
+        port("4-5"),
+    ];
+    for (named, allowed) in [("3-7", true), ("4-5", true), ("5-1", false)] {
+        h.allow_ports = vec![named.into()];
+        for c in &all {
+            assert_eq!(resolve_claim(&h, c).is_ok(), allowed, "{c}, {named} named");
+        }
+    }
 }
 
 #[test]

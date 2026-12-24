@@ -27,7 +27,7 @@ collegato; un hub USB 3: entrambe le sue metà), o `<porta>` per qualunque cosa 
 | `devices` | dispositivi USB, hub e porte, e le tastiere e i mouse Bluetooth connessi ora (`bt:<indirizzo>`): cos'è ognuno (tastiera, puntatore, touchpad, controller, audio, webcam, archiviazione, hub) e chi lo tiene. Un dispositivo di una postazione staccato compare col nome che aveva. Agli admin compare anche una tastiera o un mouse Bluetooth associato che è spento (`off`): può andare a una postazione prima che tu lo accenda. Uno di una postazione che non è più associato è `unpaired`. L'ultimo campo è ciò che dice il kernel: batteria e carica, velocità ed energia, cos'altro offre. I numeri di serie non vengono mostrati. |
 | `outputs` | i connettori delle schede video: se c'è un monitor, quale, e la postazione a cui appartiene |
 | `identify [--seconds <n>] [--exclude <claim>]... [--held]` | aspetta un tasto, un clic o un movimento su un dispositivo che una postazione potrebbe prendere e che nessuno tiene, e lo nomina; uno Bluetooth spento si può accendere intanto. Non legge cosa premi. `--held` ascolta anche i dispositivi di postazioni e condivisioni, e dice di chi sono. |
-| `notices` | cosa ti è stato detto negli ultimi dieci minuti |
+| `notices` | cosa ti è stato detto negli ultimi dieci minuti; a un admin anche, per un giorno, di un programma a una delle sue postazioni che ha mostrato [l'immagine di un altro schermo](/hyprseat/it/help/security/) |
 | `show <output> [--seconds <n>]` | il nome della postazione che tiene quello schermo, su di esso, per qualche secondo (5 di default); uno schermo libero si accende per quel tempo con il suo nome (admin) |
 | `watch` | una riga ogni volta che cambia qualcosa che gli altri comandi riportano, finché non lo interrompi |
 

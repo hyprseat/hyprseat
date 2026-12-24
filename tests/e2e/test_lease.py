@@ -500,6 +500,32 @@ class LeasableOutput(Lent):
         os.close(self.granted(agent))
         self.assertTrue(a.alive())
 
+    def test_a_screen_whose_picture_is_gone_does_not_end_a(self):
+        """On another VT the kernel refuses A everything: a screen it lends stays lit, and its buffers are
+        gone. A frame refused on the other screen is tried again with that one's state too, which says
+        how large its picture is (Aquamarine 0017)."""
+        # both screens draw all the time, whether something changed or not
+        a = self.spawn(self.compositor("A", "hl.config({ debug = { vfr = false, damage_tracking = 0 } })\n"))
+        fd = os.dup(self.master.fd)
+        self.assertEqual(a.give_drm(fd), 0)
+        os.close(fd)
+        a.wait_ready()
+        self.assert_shows(a, self.v2, "Virtual-2")
+        self.master.away()
+        time.sleep(0.2)  # a frame of each is refused
+        for lent in (True, False, True):
+            a.eval(f'hl.monitor({{ output = "Virtual-2", inherit = true, leasable = {str(lent).lower()} }})')
+            wait_for(lambda: a.monitors().get("Virtual-2") is not lent, 10, f"Virtual-2 {'lent' if lent else 'taken back'}")
+        # frames go through again on the other one, and then no more
+        self.master.back()
+        before = self.master.scanout(self.v1)
+        wait_for(lambda: self.master.scanout(self.v1) != before, 10, "A to draw on Virtual-1")
+        self.master.away()
+        time.sleep(0.5)
+        self.assertTrue(a.alive(), f"A died:\n{a.tail()}")
+        self.back(a)
+        self.dark("as A comes back")
+
     def test_a_lease_that_ends_while_a_is_away_ends_as_it_comes_back(self):
         """On another VT A is told nothing of its lessees, and may not revoke a lease."""
         a = self.start_a()

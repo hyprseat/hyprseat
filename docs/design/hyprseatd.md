@@ -44,8 +44,9 @@ anything in between dies.
   `/run/hyprseat-audio`), gives it the HDMI cards of discrete GPUs (`72-hyprseat-audio.rules`), and
   while a user is on a seat runs a bridge that brings the seat's output audio into the user's own
   PipeWire. Without the `hyprseat-audio` account there is no broker (`--audio none` too). What its
-  programs say is in the journal: `hyprseat-audio-pipewire`, `-wireplumber`, `-pipewire-pulse`, and
-  `hyprseat-audio-bridge-seat-hyprseat-<name>` for a seat's bridge.
+  programs say is in the journal: `hyprseat-audio-pipewire`, `-pipewire-pulse`, and
+  `hyprseat-audio-bridge-seat-hyprseat-<name>` for a seat's bridge. WirePlumber writes there itself,
+  as the users' own do: `journalctl -u hyprseatd -t wireplumber` is the broker's.
 - **Storage.** `hyprseatd::storage` (M4, `m4.md`): filesystems of seats and shares are mounted once
   in `/run/hyprseat/media` (root's) and shown to each user who may use them through an idmapped
   door in `/run/media/<user>` (`--user-media` elsewhere, for tests). Shared devices live in the
@@ -187,7 +188,7 @@ credentials, the policy.
 | `format` | an admin, root, a seat's user on the seat's own stick | `{device, disk?, fs?, label?}`: erases that disk of the drive (`disk`, the `seq` seen in `devices`: refused if it is another one now) and makes one filesystem (`exfat`, else `vfat` or `ext4`); refused while something is open there (`m4.md`) |
 | `audio` | an admin, or root | `{output?, to?}`: where each output's sound goes; with `output`, first sends it to a seat the caller started (root: any) or to the admins (`seat0`), or without `to` lets it follow its monitor again (`m4.md`) |
 | `identify` | an admin, or root | `{exclude?, seconds?, held?}`: the free device used next, one that connects while it waits too, and its kind; with `held`, devices of seats and shares too, and whose (what a seat's sends stays its compositor's alone) |
-| `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving (`present: false`: off or unplugged, it arrives later) or leaving, a share; for an admin, a seat of a setup that did not start by itself, and of the last day a program at one of their seats that showed another screen's picture (`peeked`); these two are sent also with the notices to the seats off |
+| `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving (`present: false`: off or unplugged, it arrives later) or leaving, a share; for an admin, a seat of a setup that did not start by itself, and of the last day a program at one of their seats that showed another screen's picture (`peeked`, kept in `memory.json`); these two are sent also with the notices to the seats off |
 | `setups` | an admin, or root; the others none, `visible: false` | the saved setups, and the one that runs now (`current`): they say who sits where (`m5.md`) |
 | `setup-save` | an admin | `{name, seats, shares?, audio?, starts}`: what runs now (the seats, shares and outputs' sound named), saved, to be started for the caller; `starts`: `manual`, `login` or `outputs` |
 | `setup-apply` | an admin | `{name, grace?, plan?}`: makes what runs what the setup says; whoever is signed in at a seat that stops has `grace` seconds first (60 if absent); with `plan` it does nothing, and answers with the seats that would stop. It answers with what could not be done too (`problems`) |
@@ -258,13 +259,14 @@ screens are.
 ## A desktop for someone without their own
 
 A seat's compositor is Hyprland with the user's own configuration. Without one
-(`hypr/hyprland.lua` in `$XDG_CONFIG_HOME` or `~/.config`; an older `hyprland.conf` is none:
-Hyprland no longer reads it), Hyprland would write its example in their home, which starts kitty, dolphin and hyprlauncher whether installed
-or not. Instead the daemon writes Hyprseat's desktop (`apps::desktop_config`, root's, 0644,
-`<seat>.desktop.lua` in its runtime directory) for every session, and the helper starts Hyprland with
-`--config` on it if they have none of their own. It looks as the user, with their session's
-environment: root does not go into homes, which may not even be there before the login. If they have
-one, or it cannot tell, it removes the file: so the daemon knows whose configuration runs.
+(what `$HYPRLAND_CONFIG` names, else `hypr/hyprland.lua` in `$XDG_CONFIG_HOME` or `~/.config`; an
+older `hyprland.conf` is none: Hyprland no longer reads it), Hyprland would write its example in their
+home, which starts kitty, dolphin and hyprlauncher whether installed or not. Instead the daemon writes
+Hyprseat's desktop (`apps::desktop_config`, root's, 0644, `<seat>.desktop.lua` in its runtime
+directory) for every session, and the helper starts Hyprland with `--config` on it if they have none
+of their own. It looks as the user, with their session's environment: root does not go into homes,
+which may not even be there before the login. If they have one, or it cannot tell, it removes the
+file: so the daemon knows whose configuration runs.
 
 It has the keyboard of the computer (localectl: `/etc/vconsole.conf`, else Xorg's
 `00-keyboard.conf`), the usual window and workspace keys, what KDE's wallet needs to open with the

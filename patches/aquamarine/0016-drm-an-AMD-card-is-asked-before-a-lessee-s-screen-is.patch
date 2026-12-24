@@ -1,0 +1,78 @@
+From 9b373c6331cd5721002a719824685ea72a7914c7 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:27:18 +0100
+Subject: [PATCH] drm: an AMD card is asked before a lessee's screen is turned
+ off
+
+What a lease leaves on its screens is turned off without waiting for the last picture of its lessee,
+which can take as long as they like to be drawn. amdgpu waits all the same: whatever changes a mode has
+its atomic_check wait up to ten seconds for the last commit of each CRTC, with every lock of the card
+(do_aquire_global_lock), before the kernel gets to say that one is pending. The main desktop stood still
+at each of the thirty tries.
+
+Now a commit that changes nothing goes first there: it changes no mode, so it fails at once while a flip
+is pending. That we gave up after the last try is in the log too.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ include/aquamarine/backend/DRM.hpp |  1 +
+ src/backend/drm/DRM.cpp            | 22 ++++++++++++++++++++--
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/include/aquamarine/backend/DRM.hpp b/include/aquamarine/backend/DRM.hpp
+index 39633e8..00de17c 100644
+--- a/include/aquamarine/backend/DRM.hpp
++++ b/include/aquamarine/backend/DRM.hpp
+@@ -525,6 +525,7 @@ namespace Aquamarine {
+         void     turnOffUnused();
+         void     turnOffUnusedLater();
+         bool     turnOff(const std::vector<Hyprutils::Memory::CSharedPointer<SDRMConnector>>&, const std::vector<Hyprutils::Memory::CSharedPointer<SDRMCRTC>>&, bool wait);
++        bool     flipPending(const std::vector<Hyprutils::Memory::CSharedPointer<SDRMCRTC>>& on);
+         void     recheckOutputs();
+         void     recheckCRTCs();
+         void     markRedundantTiles();
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 6e3e334..6a9eed5 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -631,6 +631,17 @@ static uint64_t currentValue(int fd, uint32_t obj, uint32_t type, uint32_t prop)
+     return value;
+ }
+ 
++// Whether a flip is pending on one of these CRTCs: a commit that changes nothing fails at once then.
++bool Aquamarine::CDRMBackend::flipPending(const std::vector<SP<SDRMCRTC>>& on) {
++    CDRMAtomicRequest request(self);
++    for (auto const& crtc : on) {
++        const uint32_t ACTIVE = crtc->props.values.active;
++        request.add(crtc->id, ACTIVE, currentValue(gpu->fd, crtc->id, DRM_MODE_OBJECT_CRTC, ACTIVE));
++    }
++
++    return !request.commit(DRM_MODE_ATOMIC_NONBLOCK);
++}
++
+ // Unbinds the connectors and turns the CRTCs off, with the planes on them, in one commit. Without
+ // `wait` it fails while a flip is pending there: it is a lessee's, and lasts for as long as its picture
+ // takes to be drawn.
+@@ -708,9 +719,16 @@ void Aquamarine::CDRMBackend::turnOffUnused() {
+ 
+     // no waiting for a lessee's flip; what is pending there after so long is ours, and soon over
+     const bool LAST = leftoversTries == 30;
+-    if (turnOff(detach, off, LAST) || LAST)
++    // amdgpu waits for what is pending before it turns a CRTC off, also when told not to, in the kernel
++    // and with every lock of the card: so whether something is comes first, by a commit whose own frame
++    // is then all there is to wait for
++    const bool ASK = !LAST && driver == AQ_BACKEND_GPU_DRIVER_AMD;
++    if ((!ASK || !flipPending(off)) && turnOff(detach, off, LAST || ASK))
+         leftoversTries = 0;
+-    else {
++    else if (LAST) {
++        leftoversTries = 0;
++        backend->log(AQ_LOG_ERROR, "drm: turning them off failed");
++    } else {
+         leftoversTries++;
+         turnOffUnusedLater();
+     }
+-- 
+2.98.0
+

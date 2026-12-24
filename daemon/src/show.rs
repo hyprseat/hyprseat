@@ -17,6 +17,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::channels::{Agent, AgentEvent};
+use crate::unix;
 
 /// The Wayland session of a seat's compositor.
 #[derive(Debug, PartialEq, Eq)]
@@ -212,6 +213,8 @@ pub fn start_panel(app: &Path, s: &Session, seat: &str) -> io::Result<()> {
             format!("unix:path={}", bus.display()),
         );
     }
+    // (what the user opens from the panel starts as the panel does)
+    unix::hears_signals(&mut c);
     // SAFETY: async-signal-safe calls. A session of its own, away from the daemon's signals; and what
     // is opened from the panel may open the files it can anywhere else, not the daemon's many.
     unsafe {
@@ -339,6 +342,7 @@ pub fn free_card(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    unix::hears_signals(&mut c);
     // SAFETY: only dup2 between fork and exec.
     unsafe {
         c.pre_exec(move || {
@@ -467,6 +471,7 @@ fn spawn(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    unix::hears_signals(&mut c);
     let mut child = c.spawn()?;
     let limit = Duration::from_secs(seconds as u64 + 10);
     std::thread::spawn(move || {
@@ -642,6 +647,13 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        // (until it is that program its environment is this one's, or empty)
+        let since = Instant::now();
+        let its = format!("/proc/{}/environ", desktop.id());
+        while !fs::read_to_string(&its).is_ok_and(|e| e.contains("nowhere.so")) {
+            assert!(since.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
         // SAFETY: plain queries.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let s = Session {
@@ -664,7 +676,6 @@ mod tests {
             false,
         )
         .unwrap();
-        let since = Instant::now();
         let env = loop {
             if let Ok(env) = fs::read_to_string(t.join("env")) {
                 break env;
@@ -775,6 +786,88 @@ mod tests {
         fs::write(t.join("elsewhere"), "102\nwayland-2\n").unwrap();
         symlink(t.join("elsewhere"), hypr.join("b").join("hyprland.lock")).unwrap();
         assert_eq!(session_of(&p, &run, 100), None);
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// What the daemon starts at a seat, from a thread that hears no signals, as all of its are: one
+    /// that would not end when asked would hold up the end of the service, and the next one's start.
+    #[test]
+    fn all_that_runs_at_a_seat_can_be_asked_to_end() {
+        let t = std::env::temp_dir().join(format!("hyprseat-asked-{}", std::process::id()));
+        fs::create_dir_all(&t).unwrap();
+        // it says what it does not hear, under its first argument. Another program writes it: open
+        // for writing here, it could not start while some other test starts something
+        let program = t.join("program");
+        let what = format!(
+            "#!/bin/sh\ngrep SigBlk /proc/self/status >'{0}/now'$1 && mv '{0}/now'$1 '{0}/said'$1\n",
+            t.display()
+        );
+        let written = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$1\" >\"$0\" && chmod +x \"$0\""])
+            .args([program.as_os_str(), OsStr::new(&what)])
+            .status();
+        assert!(written.unwrap().success());
+
+        // the desktop lends a screen at once, and has it back
+        let (ours, theirs) = unix::seqpacket_pair().unwrap();
+        let lease = fs::File::open("/dev/null").unwrap();
+        for (kind, with) in [
+            (Agent::GRANTED, &[lease.as_raw_fd()][..]),
+            (Agent::FINISHED, &[]),
+        ] {
+            let mut m = [0u8; 16];
+            m[0..4].copy_from_slice(&Agent::MAGIC.to_ne_bytes());
+            m[4..8].copy_from_slice(&kind.to_ne_bytes());
+            unix::send(&theirs, &m, with).unwrap();
+        }
+        // SAFETY: plain queries.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let s = Session {
+            uid,
+            gid,
+            runtime: t.clone(),
+            display: "wayland-7".into(),
+            instance: "b".into(),
+            pid: std::process::id(),
+        };
+        let deaf = std::thread::spawn(move || {
+            // SAFETY: this thread's own mask, on a set of its own.
+            unsafe {
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigfillset(&mut set);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            }
+            start_panel(&program, &s, "seat-hyprseat-x").unwrap();
+            card(&program, &s, "x", None, &[], 1).unwrap();
+            let user = crate::seat::User {
+                name: String::new(),
+                uid,
+                gid,
+                home: "/".into(),
+                shell: "/bin/sh".into(),
+            };
+            let screen = Free {
+                output: "HDMI-A-1".into(),
+                model: String::new(),
+                seconds: 1,
+            };
+            let stop = AtomicBool::new(false);
+            free_card(&program, &Agent::new(ours), &user, &screen, &stop, |r| {
+                r.unwrap()
+            })
+        });
+        deaf.join().unwrap().unwrap();
+        for what in ["--panel", "--title", "--drm-fd"] {
+            let since = Instant::now();
+            let said = loop {
+                match fs::read_to_string(t.join(format!("said{what}"))) {
+                    Ok(s) => break s,
+                    Err(e) => assert!(since.elapsed() < Duration::from_secs(10), "{what}: {e}"),
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(said, "SigBlk:\t0000000000000000\n", "{what}");
+        }
         fs::remove_dir_all(&t).unwrap();
     }
 }

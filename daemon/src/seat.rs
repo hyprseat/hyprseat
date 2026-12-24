@@ -277,6 +277,9 @@ struct Compositor {
     next_input: u32,
     /// Nodes it ignored (libinput declined them): not offered again.
     declined: Vec<NodeIdentity>,
+    /// Inputs unplugged while no daemon ran (`Seat::adopt`), by id: its copy is dead too, but until it
+    /// lets go of it, it refuses the same device plugged in again, which has the same name.
+    gone: Vec<u32>,
     /// What it understands beyond the base protocol (its HELLO).
     features: u32,
     /// The configuration Hyprseat wrote for it: gone by the time it says hello if its user has one of
@@ -615,8 +618,14 @@ impl Seat {
     /// long as that takes: someone may sign out of a seat whose screen is off, or with nobody there
     /// to lend it (`agent_event`).
     fn bring_up(&mut self, c: Compositor) -> Result<()> {
-        let channel = c.supervisor.channel();
-        guard::desktop(c.pid, &self.spec.name, self.spec.owner, channel);
+        let user = self.live.user.lock().unwrap().clone();
+        let greeter = self.greeter.as_ref().map(|g| g.account.name.clone());
+        let whose = guard::Whose {
+            seat: self.spec.name.clone(),
+            owner: self.spec.owner,
+            user: user.or(greeter),
+        };
+        guard::desktop(c.pid, whose, c.supervisor.channel());
         let c = self.compositor.insert(c);
         c.features = c
             .supervisor
@@ -902,6 +911,9 @@ impl Seat {
         let Some(c) = self.compositor.as_mut().filter(|c| c.has_run()) else {
             return;
         };
+        for id in std::mem::take(&mut c.gone) {
+            let _ = c.supervisor.request(Supervisor::INPUT_REMOVE, None, id);
+        }
         let (keep, gone): (Vec<_>, Vec<_>) = c.inputs.drain(..).partition(|g| {
             now.iter()
                 .any(|(claim, n)| *claim == g.device && n.id == g.node)
@@ -1151,6 +1163,10 @@ impl Seat {
         control: &OwnedFd,
         daemon: &dyn Daemon,
     ) -> String {
+        // one taken over (`adopt`): what was plugged or unplugged while nobody watched. Not before, for
+        // the service's start waits for no compositor: one that does not answer takes ten seconds
+        daemon.keep(self);
+        self.reconcile(cfg);
         // when the login screen ended by itself, or did not start
         let mut falls: Vec<Instant> = Vec::new();
         let why = 'seat: loop {
@@ -1737,15 +1753,18 @@ impl Seat {
         // systemd drops from its store what hangs up or fails (an agent that ended, a login screen
         // that went away, an unplugged device): only the compositor's own must be back
         let mut maybe = |what: &str| fds.remove(&handover::fd_name(&rec.id, what));
-        let pidfd = maybe("pidfd").ok_or("its pidfd did not come back")?;
+        let pidfd = maybe("pidfd");
+        let supervisor = maybe("supervisor").map(Supervisor::taken_over);
+        // also one that is over: the guard may have ended it, and the admin is told whose it was
+        let channel = supervisor.as_ref().map(Supervisor::channel);
+        guard::desktop(rec.pid, rec.whose(), channel.unwrap_or_default());
+        let pidfd = pidfd.ok_or("its pidfd did not come back")?;
         if pidfd_pid(&pidfd) != Some(rec.pid) {
             return Err("its compositor ended while no daemon watched it".into());
         }
         // still its: it has not ended since
         let scope = opened_by(rec.pid).filter(|_| pidfd_pid(&pidfd) == Some(rec.pid));
-        let supervisor = maybe("supervisor").ok_or("its supervisor channel did not come back")?;
-        let mut supervisor = Supervisor::taken_over(supervisor);
-        guard::desktop(rec.pid, &rec.id, rec.owner, supervisor.channel());
+        let supervisor = supervisor.ok_or("its supervisor channel did not come back")?;
         // without it, the seat asks for its output again (`find_output`)
         let agent = maybe("agent").filter(|_| rec.agent).map(Agent::new);
         let claim = |c: &str| Claim::parse(c).ok_or(format!("bad claim {c:?}"));
@@ -1771,11 +1790,6 @@ impl Seat {
         let given = inputs.iter().map(|g| g.node).collect();
         let keeper = Keeper::start(&cfg.host, &rec.id, given)
             .map_err(|e| format!("holding its input: {e}"))?;
-        // unplugged while no daemon ran: the compositor's copy is dead too, but until it lets go of it,
-        // it refuses the same device plugged in again, which has the same name
-        for id in gone {
-            let _ = supervisor.request(Supervisor::INPUT_REMOVE, None, id);
-        }
         let greeter = match &rec.greeter {
             Some(account) => Some(Greeter {
                 account: User::by_name(account).ok_or(format!("no account {account}"))?,
@@ -1791,13 +1805,8 @@ impl Seat {
             Some(n) => Some(User::by_name(n).ok_or(format!("no user {n}"))?),
             None => None,
         };
-        // the daemon before may have had no guard
-        if guard::name_held(rec.pid) == 0 && rec.cards.iter().any(|(_, leased)| *leased) {
-            eprintln!(
-                "hyprseatd: {}: its screens' lease has no guard until the seat starts again",
-                rec.id
-            );
-        }
+        let leased = rec.cards.iter().any(|(_, leased)| *leased);
+        guard::name_held(&rec.id, rec.pid, leased);
         let spec = Spec {
             name: rec.id.clone(),
             user,
@@ -1826,6 +1835,7 @@ impl Seat {
                 inputs,
                 next_input: rec.next_input,
                 declined: rec.declined.iter().map(node).collect(),
+                gone,
                 features: rec.features,
                 config: None,
                 ours: rec.ours,
@@ -1848,8 +1858,6 @@ impl Seat {
             phases: Phases::default(),
         };
         seat.hold_given(cfg, true);
-        // what was plugged or unplugged while nobody watched
-        seat.reconcile(cfg);
         // the broker of the daemon before ended with it: this one's hears who is there from here
         if let Some(uid) = seat.user_uid() {
             seat.audio_follows_user(cfg, Some(uid));
@@ -2248,6 +2256,7 @@ fn spawn_with_login(
         inputs: Vec::new(),
         next_input: 0,
         declined: Vec::new(),
+        gone: Vec::new(),
         features: 0,
         config,
         ours: false,
@@ -2369,6 +2378,7 @@ mod tests {
                 inputs: Vec::new(),
                 next_input: 0,
                 declined: Vec::new(),
+                gone: Vec::new(),
                 features: 0,
                 config: None,
                 ours: false,
@@ -2490,7 +2500,7 @@ mod tests {
     /// What a compositor says first (`Supervisor::hello`), from a script: `HELLO`, without features.
     const HELLO: &str = r"
         printf 'AQSV\1\0\200\0\0\0\0\0\0\0\0\0\0\0\0\0' >&$AQ_SUPERVISOR_FD
-        exec sleep 60";
+        exec sleep ${up:-60}";
 
     /// What a service that ended in the middle of a move left is put right by the seat itself.
     #[test]
@@ -2746,6 +2756,12 @@ mod tests {
             assert_eq!(hears(&screen), told("Place your finger"));
             // whoever types meanwhile waits for how it ends
             types(&screen, "anna", "another");
+            // (it has been read by the time what comes after it is answered)
+            (&screen).write_all(&2u32.to_be_bytes()).unwrap();
+            assert_eq!(
+                hears(&screen),
+                told("A secondary seat cannot power the computer off")
+            );
         });
         // the seat is asked to stop: they hear it, and nothing stays behind
         assert_eq!(why, "stop requested");
@@ -2933,19 +2949,23 @@ mod tests {
     #[test]
     fn a_login_screen_that_ends_starts_again() {
         let (mut seat, theirs) = seat();
-        // the first one that comes up does not stay
-        let once = format!("[ -e \"$(dirname \"$0\")/fell\" ] || {{ : > \"$(dirname \"$0\")/fell\"; exit 1; }}{HELLO}");
-        let (cfg, dir) = with_login_screen(&mut seat, "again", &once);
+        // the first does not come up; the second does, and ends a moment later
+        let script = format!(
+            r#"starts=$(dirname "$0")/starts; echo >> "$starts"
+            case $(wc -l < "$starts") in 1) exit 1;; 2) up=0.3;; esac{HELLO}"#
+        );
+        let (cfg, dir) = with_login_screen(&mut seat, "again", &script);
         seat.live.user.lock().unwrap().replace("me".into());
         drop(theirs); // the user signs out
         let live = Arc::clone(&seat.live);
         let (wake, _w) = pipe().unwrap();
         let (why, shows) = run_with(&mut seat, &cfg, &Alone::default(), wake, || {
-            within(Duration::from_secs(10), || {
-                live.greeter.load(Ordering::SeqCst)
+            within(Duration::from_secs(20), || {
+                let starts = fs::read(dir.join("starts")).unwrap_or_default();
+                starts.len() == 3 && live.greeter.load(Ordering::SeqCst)
             })
         });
-        assert!(shows && dir.join("fell").exists());
+        assert!(shows, "{why}");
         assert_eq!(why, "stop requested");
         seat.retire();
         fs::remove_dir_all(dir).unwrap();

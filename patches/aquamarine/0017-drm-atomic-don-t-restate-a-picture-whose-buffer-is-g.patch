@@ -1,0 +1,38 @@
+From cbd936c20badabbbe0d2275ab28f94d871799545 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:49:39 +0100
+Subject: [PATCH] drm/atomic: don't restate a picture whose buffer is gone
+
+A refused modeset is tried again with the state of every other lit head. While the kernel refuses
+everything, as when another session is in front, a head that is turned off, or whose modes are tried
+again, stays lit, but its output has let go of its buffers: the framebuffer it shows is dead, and
+reading its buffer's size ended the compositor. The state its plane has carries over then, as for a
+head that has not scanned out yet.
+
+Seen with a screen lent, taken back and lent again from another VT, as the first frame of the other
+screen was refused.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/backend/drm/impl/Atomic.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/backend/drm/impl/Atomic.cpp b/src/backend/drm/impl/Atomic.cpp
+index e21507d..fe7c87d 100644
+--- a/src/backend/drm/impl/Atomic.cpp
++++ b/src/backend/drm/impl/Atomic.cpp
+@@ -82,7 +82,9 @@ bool Aquamarine::CDRMAtomicRequest::restateConnectors(SP<SDRMConnector> self) {
+ 
+         // A head that has not scanned out yet has no buffer to restate; its
+         // existing plane state carries over untouched, which is what we want.
+-        if (c->crtc->primary && c->crtc->primary->front) {
++        // Nor has one whose buffer is gone, as when all that was to take its
++        // place was refused.
++        if (c->crtc->primary && c->crtc->primary->front && !c->crtc->primary->front->dead) {
+             // planeProps reads per-connector state off `conn`, so point it at the
+             // head we are restating rather than ours.
+             const auto saved = conn;
+-- 
+2.98.0
+

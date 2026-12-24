@@ -156,20 +156,23 @@ class Token:
         (g / "strings/0x409").mkdir()
         (g / "strings/0x409/product").write_text("Hyprseat test key")
         (g / "strings/0x409/manufacturer").write_text("hyprseat")
-        hid = g / "functions/hid.usb0"
-        hid.mkdir(parents=True)
-        (hid / "protocol").write_text("0")
-        (hid / "subclass").write_text("0")
-        (hid / "report_length").write_text("64")
-        (hid / "report_desc").write_bytes(self.REPORT)
         (g / "configs/c.1/strings/0x409").mkdir(parents=True)
         (g / "configs/c.1/strings/0x409/configuration").write_text("test")
-        (g / "configs/c.1/hid.usb0").symlink_to(hid)
+        self.add_key()
         (g / "UDC").write_text(self.udc)
         wait_for(lambda: self.find(), 10, "the key to show up")
         self.port = self.find()
         wait_for(lambda: self.nodes(), 10, "the key's hidraw")
         subprocess.run(["udevadm", "settle", "--timeout=10"], check=False)
+
+    def add_key(self):
+        hid = self.dir / "functions/hid.usb0"
+        hid.mkdir(parents=True)
+        (hid / "protocol").write_text("0")
+        (hid / "subclass").write_text("0")
+        (hid / "report_length").write_text("64")
+        (hid / "report_desc").write_bytes(self.REPORT)
+        (self.dir / "configs/c.1/hid.usb0").symlink_to(hid)
 
     def find(self):
         for d in Path("/sys/bus/usb/devices").iterdir():
@@ -209,19 +212,22 @@ class Token:
 class Stick(Token):
     """A USB stick (mass storage, a FAT filesystem labelled HSTEST in an image file) on the last
     test controller, in place of the mouse there; or a card reader (kind "card"), with a card in it.
-    Parked, and hidden from udisks, until a seat takes it: the desktop's session never mounts it."""
+    Parked, and hidden from udisks, until a seat takes it: the desktop's session never mounts it.
+    With `key` it is a security key too: as a hub with both on it, it is plugged again when its user
+    leaves."""
 
     VID, PID = "1209", "5ef2"
     LABEL = "HSTEST"
     # a synthetic passphrase of the test's own encrypted stick (kind "luks"), nobody's real one
     PASSPHRASE = "e2e-synthetic-passphrase"
 
-    def __init__(self, mouse_gadget, image, kind="vfat", protected=False):
+    def __init__(self, mouse_gadget, image, kind="vfat", protected=False, key=False):
         super().__init__(mouse_gadget)
         self.dir = GADGETS / "hyprseat-stick"
         self.image = image
         self.kind = kind
         self.protected = protected
+        self.key = key
 
     def make_luks(self, fill=None):
         """LUKS2 (a quick key derivation, for the test) with a FAT filesystem labelled HSTEST in it, or
@@ -295,9 +301,12 @@ class Stick(Token):
             f.seek(8 << 20)
             f.write(Path(part.name).read_bytes())
 
+    def make_ext4(self):
+        subprocess.run(["mkfs.ext4", "-q", "-F", "-L", self.LABEL, str(self.image)], check=True, capture_output=True)
+
     def make_journal(self):
         """ext4 pulled out while it was written on: its journal is to be replayed first. With a file."""
-        subprocess.run(["mkfs.ext4", "-q", "-F", "-L", self.LABEL, str(self.image)], check=True, capture_output=True)
+        self.make_ext4()
         with tempfile.NamedTemporaryFile("w") as f:
             f.write("written on Linux\n")
             f.flush()
@@ -352,6 +361,8 @@ class Stick(Token):
         (g / "configs/c.1/strings/0x409").mkdir(parents=True)
         (g / "configs/c.1/strings/0x409/configuration").write_text("test")
         (g / "configs/c.1/mass_storage.usb0").symlink_to(ms)
+        if self.key:
+            self.add_key()
         (g / "UDC").write_text(self.udc)
         wait_for(lambda: self.find(), 10, "the stick to show up")
         self.port = self.find()
@@ -389,6 +400,10 @@ class Stick(Token):
                 out.append(f[4].replace("\\040", " "))
         return out
 
+    def written(self, name):
+        """What of a file is on the stick itself (ext4): what is left of it when it is pulled out now."""
+        return subprocess.run(["debugfs", "-R", f"cat {name}", str(self.image)], capture_output=True, text=True).stdout
+
     def down(self):
         g = self.dir
         if g.exists():
@@ -396,8 +411,10 @@ class Stick(Token):
                 (g / "UDC").write_text("\n")
             except OSError:
                 pass  # unbound already: a test unplugged it
-            (g / "configs/c.1/mass_storage.usb0").unlink(missing_ok=True)
-            for d in ("configs/c.1/strings/0x409", "configs/c.1", "functions/mass_storage.usb0", "strings/0x409", ""):
+            for f in ("mass_storage.usb0", "hid.usb0")[:1 + self.key]:
+                (g / "configs/c.1" / f).unlink(missing_ok=True)
+                (g / "functions" / f).rmdir()
+            for d in ("configs/c.1/strings/0x409", "configs/c.1", "strings/0x409", ""):
                 (g / d).rmdir()
         self.give_back_controller()
         self.PARK.unlink(missing_ok=True)
@@ -636,6 +653,9 @@ class Daemon(Process):
                       "--login-screen-manager", str(Path(workdir) / "display-manager.service")]
         self.socket = socket
 
+    def main_pid(self):
+        return self.proc.pid
+
     def start(self):
         # a killed daemon leaves its socket behind: wait for the new one, not the old one
         self.socket.unlink(missing_ok=True)
@@ -721,6 +741,38 @@ class Provider(Process):
 def ids(name):
     pw = pwd.getpwnam(name)
     return pw.pw_uid, pw.pw_gid
+
+
+# A compositor with code of its user's in it (a plugin): it does what the supervisor asks, and `got` as soon
+# as it has its nth lease.
+STAND_IN = '''
+import json, os, resource, socket, struct, time
+import drm
+root = os.path.dirname(__file__)
+said = open(root + "/said", "a")
+def say(*what):
+    print(*what, file=said, flush=True)
+def show(lease):  # the main desktop's picture (`tell_stand_in`)
+    pipe, theirs = json.load(open(root + "/told"))
+    drm.show(lease, drm.Pipe(*pipe), theirs)
+    say("and nobody ended it")
+def got(lease, n):
+    GOT
+daemon = socket.socket(fileno=int(os.environ["AQ_SUPERVISOR_FD"]))
+def tell(kind, seq=0, device=0):
+    daemon.send(struct.pack("<IHHIIi", 0x56535141, 1, kind, seq, device, 0))
+tell(0x80, device=1)  # HELLO, with FEATURE_DRM_SLOTS
+n = 0
+while True:
+    message, fds, _, _ = socket.recv_fds(daemon, 64, 1)
+    if not message:
+        break
+    kind, seq = struct.unpack("<IHHIIi", message)[2:4]
+    if kind == 1:  # DRM_DEVICE
+        n += 1
+        got(fds[0], n)
+    tell(0x81, seq)  # ACK
+'''
 
 
 @unittest.skipIf(SKIP, SKIP or "")
@@ -1175,6 +1227,9 @@ class DaemonSeat(unittest.TestCase):
         at = Path(pwd.getpwnam(user).pw_dir) / path
         before = at.read_text() if at.exists() else None
         self.addCleanup(lambda: at.unlink() if before is None else at.write_text(before))
+        if not at.parent.exists():
+            at.parent.mkdir()
+            os.chown(at.parent, *ids(user))
         at.write_text(text)
         os.chown(at, *ids(user))
 
@@ -3084,9 +3139,14 @@ class DaemonSeat(unittest.TestCase):
         return [l.split()[0] for l in out.splitlines() if len(l.split()) > 2 and l.split()[2] in users]
 
     @staticmethod
-    def panel_of(user):
-        out = subprocess.run(["pgrep", "-u", user, "-x", "hyprseat-app"], capture_output=True, text=True).stdout
+    def interface_of(user, *which):
+        """The processes of Hyprseat's interface that `user` has: hyprseat-app, and Quickshell in its place."""
+        out = subprocess.run(["pgrep", "-u", user, *which, "-x", "hyprseat-app|qs"], capture_output=True, text=True).stdout
         return out.split()
+
+    def panel_of(self, user):
+        """The one the daemon started: a launcher and a bridge have the same names."""
+        return self.interface_of(user, "-P", str(self.daemon.main_pid()))
 
     def test_a_login_screen_logs_users_in_and_out(self):
         panel = APP.exists()
@@ -3138,11 +3198,12 @@ class DaemonSeat(unittest.TestCase):
         self.assertRegex(self.cli("status").stdout, r"e2e\s+running\s+Virtual-2\s+user mslab15")
         if panel:
             # the seat panel comes with the user's desktop, as the user; the login screen had none
-            self.assertEqual(self.panel_of(GREETER), [])
-            # (its own program for a moment, then Quickshell in the same process, which starts another)
-            panel_b = wait_for(lambda: self.panel_of("mslab15"), 15, "mslab15's seat panel")[0]
-            # with what their session has: the programs opened from it have it too
-            env, theirs = self.environ(panel_b), self.environ(self.b_proc("mslab15"))
+            self.assertEqual(self.interface_of(GREETER), [])
+            it = wait_for(lambda: self.panel_of("mslab15"), 15, "mslab15's seat panel")[0]
+            # with what their session has: the programs opened from it have it too (it says nothing for a
+            # moment, as Quickshell takes its place)
+            env = wait_for(lambda: self.environ(it), 5, "the panel's environment")
+            theirs = self.environ(self.b_proc("mslab15"))
             for name in ("LANG", "SHELL", "XDG_SESSION_ID"):
                 self.assertTrue(theirs.get(name), name)
                 self.assertEqual(env.get(name), theirs[name])
@@ -3150,7 +3211,7 @@ class DaemonSeat(unittest.TestCase):
             # (after Hyprseat's own programs)
             self.assertTrue(env["PATH"].endswith(":" + theirs["PATH"]), env["PATH"])
             self.assertIn("/usr/local/sbin", theirs["PATH"].split(":"))
-            self.assertEqual(self.files_allowed(panel_b), 1024)
+            self.assertEqual(self.files_allowed(it), 1024)
         # what runs with the computer's own desktop (the user services) is not for a seat
         self.assertEqual(self.as_seat_user("mslab15", "on-main-seat", check=False).returncode, 1)
         # signing out (the seat panel's Sign out, as the user): back to the login screen, on the same
@@ -3162,8 +3223,8 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
         self.assertIsNone(self.b_proc("mslab15"))
         if panel:
-            wait_for(lambda: not self.panel_of("mslab15"), 15, "the seat panel to end with the desktop")
-            self.assertEqual(self.panel_of(GREETER), [])
+            wait_for(lambda: not self.interface_of("mslab15"), 15, "the seat panel to end with the desktop")
+            self.assertEqual(self.interface_of(GREETER), [])
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
         self.assertIsNone(self.b_proc(GREETER))
@@ -3263,10 +3324,13 @@ class DaemonSeat(unittest.TestCase):
         else:
             print("no it_IT.utf8 here (locale -a): PAM's own words not tried", file=sys.stderr)
 
-        # a module that waits for them (a finger on a reader): the seat goes on, and ends when it must
-        service.write_text("auth required pam_exec.so /usr/bin/sleep 611\n")
+        # a module that waits for them (a finger on a reader): what is said meanwhile comes at once, in
+        # their language if the service has it; the seat goes on, and ends when it must
+        service.write_text("auth optional pam_echo.so A secondary seat cannot power the computer off\n"
+                           "auth required pam_exec.so /usr/bin/sleep 611\n")
         waits = lambda: subprocess.run(["pgrep", "-fx", "/usr/bin/sleep 611"], capture_output=True).returncode == 0
         g.login("mslab14", LAB_PASSWORD)
+        self.assertEqual(g.until("InformationMessage"), [power])
         wait_for(waits, 10, "PAM to wait")
         g.power_off()
         self.assertEqual(g.until("InformationMessage"), [power])
@@ -3397,10 +3461,10 @@ class DaemonSeat(unittest.TestCase):
 
     # storage: a stick on a seat, shared, ejected
 
-    def stick(self, kind="vfat", protected=False):
+    def stick(self, kind="vfat", protected=False, key=False):
         if len(self.mice) < 3:
             self.skipTest("needs the third test controller")
-        st = Stick(GADGETS / "hyprseat-test3", self.root / "stick.img", kind, protected)
+        st = Stick(GADGETS / "hyprseat-test3", self.root / "stick.img", kind, protected, key)
         self.addCleanup(st.down)
         st.up()
         return st
@@ -3478,6 +3542,39 @@ class DaemonSeat(unittest.TestCase):
         self.seats.remove("e2e")
         wait_for(lambda: self.udev_seat(st.fs_dev()) == "seat-hyprseat-park", 15, "the stick to leave the seat")
         self.assertEqual(st.mounted(), [])
+
+    def test_a_stick_is_closed_before_it_is_plugged_again_as_its_user_leaves(self):
+        """Signing out plugs again what its user could have open, with all that is on the same hub: a
+        stick there is closed first, with what they wrote last on it."""
+        st = self.stick("ext4", key=True)
+        self.greeter_daemon()
+        self.set_password("mslab15")
+        self.start_a()
+        r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id, "--device", st.port)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        g = Greeter(self.greeter_socket())
+        g.connect()
+        g.login("mslab15", LAB_PASSWORD)
+        self.assertEqual(g.until("LoginFailed", "LoginSucceeded")[-1][0], "LoginSucceeded")
+        g.close()
+        door = self.door("mslab15")
+        wait_for(lambda: os.path.ismount(door), 20, "mslab15's door to the stick")
+        uid = ids("mslab15")[0]
+        wait_for(lambda: [os.stat(n).st_uid for n in st.nodes()] == [uid], 10, "the key to be mslab15's")
+        held = os.open(st.nodes()[0], os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(self._close_quiet, held)
+
+        w = self.as_user("mslab15", "sh", "-c", f"echo the last thing > '{door}/note'")
+        self.assertEqual(w.returncode, 0, w.stderr)
+        self.assertEqual(st.written("note"), "", "on the stick at once: this test shows nothing")
+        os.kill(self.b_proc("mslab15"), signal.SIGTERM)
+        wait_for(lambda: self.read_errno(held) in (errno.EIO, errno.ENODEV), 20, "it to be plugged again")
+        self.assertEqual(st.written("note"), "the last thing\n", self.daemon.tail(20))
+        # and it is as after an eject: nothing to put right on the next computer
+        out = subprocess.run(["debugfs", "-R", "features", str(st.image)], capture_output=True, text=True).stdout
+        self.assertIn("has_journal", out)
+        self.assertNotIn("needs_recovery", out)
 
     def test_a_stick_not_ejected_elsewhere_opens_to_be_read(self):
         if not shutil.which("ntfscp") or not shutil.which("mkfs.ntfs"):
@@ -3963,12 +4060,12 @@ class DaemonSeat(unittest.TestCase):
         out = subprocess.run(["udevadm", "info", "--query=property", str(node)], capture_output=True, text=True).stdout
         return next((l.split("=", 1)[1] for l in out.splitlines() if l.startswith("ID_SEAT=")), None)
 
-    def audio_daemon(self, node="hyprseat-e2e-hdmi", devices=(), service=False):
+    def audio_daemon(self, node="hyprseat-e2e-hdmi", devices=(), service=False, panel=False):
         """A daemon with an audio broker whose "HDMI" are two null sinks, Virtual-1's the second and
         Virtual-2's `node`; a "Yeti" too, a null sink and a null source, for the ports in `devices`
         (`PORT=NODE,NODE`). The real sound cards stay where they are, and the broker reaches the
         lab accounts' PipeWire only, never the desktop's. Returns the broker's runtime directory.
-        `service`: as restart_daemon's."""
+        `service`, `panel`: as restart_daemon's."""
         try:
             pwd.getpwnam(BROKER)
         except KeyError:
@@ -3995,7 +4092,7 @@ class DaemonSeat(unittest.TestCase):
                                    "--audio-no-cards", "--audio-user-runtime", runtime,
                                    "--audio-output", "Virtual-1=hyprseat-e2e-other",
                                    "--audio-output", f"Virtual-2={node}"]
-                            + [a for d in devices for a in ("--audio-device", d)], service=service)
+                            + [a for d in devices for a in ("--audio-device", d)], service=service, panel=panel)
         wait_for(lambda: (run / "pulse/native").exists(), 15, "the broker's pulse server")
         return run
 
@@ -4010,6 +4107,21 @@ class DaemonSeat(unittest.TestCase):
         env = {"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(Path(remote).parent), "PIPEWIRE_REMOTE": str(remote)}
         return subprocess.run(list(args), capture_output=True, text=True, timeout=20, env=env, user=uid, group=gid,
                               extra_groups=[]).stdout
+
+    def bridged(self, user):
+        """What the broker has brought into `user`'s own PipeWire: the properties of each node there, by
+        its name in the broker."""
+        try:
+            objects = json.loads(self.pw(user, Path(f"/run/user/{ids(user)[0]}/pipewire-0"), "pw-dump") or "[]")
+        except ValueError:
+            return {}
+        nodes = [{"id": o["id"], **((o.get("info") or {}).get("props") or {})} for o in objects]
+        return {n["node.name"].removeprefix("hyprseat."): n for n in nodes
+                if str(n.get("node.name")).startswith("hyprseat.")}
+
+    def played_on(self, run):
+        """The outputs of the broker (`run`: its runtime directory) that a bridge plays on."""
+        return set(re.findall(r"(\S+):playback_FL\n\s+\|<-", self.pw(BROKER, run / "pipewire-0", "pw-link", "-l")))
 
     def test_a_seats_output_audio_reaches_its_user_and_nothing_else(self):
         run = self.audio_daemon()
@@ -4035,7 +4147,7 @@ class DaemonSeat(unittest.TestCase):
 
         # their PipeWire starts over (its usual cure): their sound is back, and they did nothing
         subprocess.run(["systemctl", "--user", "--machine=mslab14@.host", "restart", "pipewire.service"], check=True)
-        wait_for(lambda: "their PipeWire started over" in self.daemon.tail(), 20, "the bridge to be missed")
+        wait_for(lambda: "their PipeWire ended" in self.daemon.tail(), 20, "the bridge to be missed")
         wait_for(lambda: bridged in self.pw("mslab14", theirs, "pw-cli", "ls", "Node") and "|<-" in links(), 20,
                  lambda: f"the seat's audio again\n{self.audio_log()}")
 
@@ -4043,28 +4155,83 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.seats.remove("e2e")
         wait_for(lambda: "hyprseat-e2e-hdmi:playback_FL\n  |<-" not in links(), 10, "the bridge to go")
-        self.assertNotIn(BROKER, acl(theirs))
+        wait_for(lambda: BROKER not in acl(theirs), 5, "the broker's way in to be closed")
 
     def test_a_seats_sound_comes_back_after_a_restart_of_the_daemon(self):
-        run = self.audio_daemon(service=True)
+        """Within seconds, though systemd waits for all that is in the cgroup of a service it restarts,
+        and the seat's panel is: open as long as somebody is signed in there. And what was sent to the
+        seat from another screen still is. So it is after a crash."""
+        if not APP.exists():
+            self.skipTest("hyprseat-app is not built")
+        run = self.audio_daemon(service=True, panel=True)
         self.start_a()
         b = self.start_seat(user="mslab14")
-        theirs = Path(f"/run/user/{ids('mslab14')[0]}/pipewire-0")
+        hdmi, other = "hyprseat-e2e-hdmi", "hyprseat-e2e-other"
 
         def heard():
-            return ("hyprseat.hyprseat-e2e-hdmi" in self.pw("mslab14", theirs, "pw-cli", "ls", "Node")
-                    and re.search(r"hyprseat-e2e-hdmi:playback_FL\n\s+\|<-",
-                                  self.pw(BROKER, run / "pipewire-0", "pw-link", "-l")))
+            return self.played_on(run) & self.bridged("mslab14").keys()
 
-        wait_for(heard, 20, lambda: f"the seat's sound\n{self.audio_log()}")
-        self.daemon.restart()
-        wait_for(lambda: "taken over from the daemon before" in self.daemon.tail(60), 10, "the seat to be taken over")
-        self.assertEqual(self.b_proc("mslab14"), b, "B's session started again")
-        wait_for(heard, 20, lambda: f"the seat's sound again\n{self.daemon.tail(20)}\n{self.audio_log()}")
-        # and it goes with the seat
+        wait_for(lambda: heard() == {hdmi}, 20, lambda: f"the seat's sound\n{self.audio_log()}")
+        self.assertEqual(self.cli("audio", "Virtual-1", "e2e").returncode, 0)
+        wait_for(lambda: heard() == {hdmi, other}, 20, "Virtual-1's sound at the seat")
+        for times, again in enumerate((self.daemon.restart, self.daemon.kill), 1):
+            wait_for(lambda: self.panel_of("mslab14"), 20, lambda: f"the seat's panel\n{self.daemon.tail(20)}")
+            since = time.monotonic()
+            again()
+            wait_for(lambda: self.daemon.tail(200).count("taken over from the daemon before") == times, 30,
+                     lambda: f"the seat to be taken over\n{self.daemon.tail(20)}")
+            took = time.monotonic() - since
+            self.assertEqual(self.b_proc("mslab14"), b, "B's session started again")
+            wait_for(lambda: heard() == {hdmi, other}, 20,
+                     lambda: f"the seat's sound again\n{self.daemon.tail(20)}\n{self.audio_log()}")
+            silent = time.monotonic() - since
+            self.assertLess(silent, 15, f"the next daemon had the seat after {took:.1f} s\n{self.daemon.tail(30)}")
+            self.assertRegex(self.cli("audio").stdout, r"Virtual-1\te2e\thyprseat-e2e-other\tdetached")
+        # both go with the seat, and the next daemon hears nothing of what was sent there
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.seats.remove("e2e")
-        wait_for(lambda: not heard(), 10, "the bridge to go")
+        wait_for(lambda: self.played_on(run) == set(), 10, "the bridge to go")
+        self.assertNotIn("detached", self.cli("audio").stdout)
+        wait_for(lambda: json.loads((self.run_dir / "seats.json").read_text())["routes"] == {}, 5,
+                 "what was sent there to be forgotten")
+
+    def test_a_seat_keeps_its_sound_where_it_was(self):
+        """Once its user's PipeWire starts over, as at each sign-in: the seat's own screen plays, not
+        whichever output came first, and each has the volume it had."""
+        dev = self.mice[-1]
+        if len(self.mice) < 2:
+            self.skipTest("needs two test mice")
+        self.audio_daemon(devices=[f"{dev.port}=hyprseat-e2e-yeti,hyprseat-e2e-mic"])
+        self.start_a()
+        self.start_seat(user="mslab14")
+        theirs = Path(f"/run/user/{ids('mslab14')[0]}/pipewire-0")
+        hdmi, yeti = "hyprseat-e2e-hdmi", "hyprseat-e2e-yeti"
+        r = self.cli("share", dev.id, "e2e")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        wait_for(lambda: self.bridged("mslab14").keys() >= {hdmi, yeti}, 20, "both outputs in mslab14's PipeWire")
+
+        def wpctl(*args):
+            return self.pw("mslab14", theirs, "wpctl", *args)
+
+        def plays():
+            m = re.search(r'node\.name = "hyprseat\.([^"]*)"', wpctl("inspect", "@DEFAULT_AUDIO_SINK@"))
+            return m and m[1]
+
+        def volumes():
+            nodes = self.bridged("mslab14")
+            return {n: wpctl("get-volume", str(nodes[n]["id"])).split()[1:2] for n in (hdmi, yeti) if n in nodes}
+
+        wait_for(lambda: plays() == hdmi, 10, lambda: f"the seat's screen to play, not {plays()}")
+        nodes = self.bridged("mslab14")
+        self.assertGreater(nodes[hdmi]["priority.session"], nodes[yeti]["priority.session"])
+        want = {hdmi: ["0.30"], yeti: ["0.70"]}
+        for n in want:
+            wpctl("set-volume", str(nodes[n]["id"]), want[n][0])
+        wait_for(lambda: volumes() == want, 10, lambda: f"the volumes to be set, not {volumes()}")
+        time.sleep(3)  # WirePlumber writes them down a little later
+        subprocess.run(["systemctl", "--user", "--machine=mslab14@.host", "restart", "pipewire.service"], check=True)
+        wait_for(lambda: volumes() == want, 30, lambda: f"each output's volume again, not {volumes()}")
+        wait_for(lambda: plays() == hdmi, 10, lambda: f"the seat's screen to play, not {plays()}")
 
     def test_the_broker_is_let_into_no_file_a_user_points_it_to(self):
         """Their runtime directory is theirs: their PipeWire may turn out to be a link to anything."""
@@ -4086,17 +4253,25 @@ class DaemonSeat(unittest.TestCase):
         self.assertFalse((run / "bridge-seat-hyprseat-e2e.conf").is_symlink())
         self.assertNotIn(BROKER, subprocess.run(["getfacl", "-p", str(self.policy)], capture_output=True, text=True).stdout)
 
+    def pipewire_of(self, user):
+        """The PipeWire of a `user` who is signed in nowhere: of their manager, started for the test."""
+        uid = ids(user)[0]
+        # one left from their last sign-in ends by itself, ten seconds after it: under this test
+        subprocess.run(["loginctl", "terminate-user", user], capture_output=True, check=False)
+        wait_for(lambda: not Path(f"/run/systemd/users/{uid}").exists(), 20, f"what is left of {user} to end")
+        subprocess.run(["systemctl", "start", f"user@{uid}.service"], check=True)
+        self.addCleanup(subprocess.run, ["systemctl", "stop", f"user@{uid}.service"], check=False)
+        theirs = Path(f"/run/user/{uid}/pipewire-0")
+        wait_for(theirs.exists, 10, f"{user}'s PipeWire socket")
+        return theirs
+
     def test_admins_hear_the_outputs_no_seat_holds(self):
         # mslab15, an admin here, with a display provider and a PipeWire of their own (their user
         # manager, for the test); mslab14 has the seat on Virtual-2
         admin = pwd.getpwuid(self.user[0]).pw_name
         self.policy.write_text(f"admin = {admin}\nadmin = mslab15\nuser = mslab14\n"
                                + "".join(f"allow-port = {m.port}\n" for m in self.mice))
-        uid = ids("mslab15")[0]
-        subprocess.run(["systemctl", "start", f"user@{uid}.service"], check=True)
-        self.addCleanup(subprocess.run, ["systemctl", "stop", f"user@{uid}.service"], check=False)
-        theirs = Path(f"/run/user/{uid}/pipewire-0")
-        wait_for(theirs.exists, 10, "mslab15's PipeWire socket")
+        theirs = self.pipewire_of("mslab15")
         self.audio_daemon()
         self.start_a()
         self.start_seat(user="mslab14")
@@ -4131,11 +4306,7 @@ class DaemonSeat(unittest.TestCase):
         admin = pwd.getpwuid(self.user[0]).pw_name
         self.policy.write_text(f"admin = {admin}\nadmin = mslab15\nuser = mslab14\n"
                                + "".join(f"allow-port = {m.port}\n" for m in self.mice))
-        uid = ids("mslab15")[0]
-        subprocess.run(["systemctl", "start", f"user@{uid}.service"], check=True)
-        self.addCleanup(subprocess.run, ["systemctl", "stop", f"user@{uid}.service"], check=False)
-        admins = Path(f"/run/user/{uid}/pipewire-0")
-        wait_for(admins.exists, 10, "mslab15's PipeWire socket")
+        admins = self.pipewire_of("mslab15")
         self.audio_daemon()
         self.start_a()
         self.start_seat(user="mslab14")
@@ -4223,9 +4394,7 @@ class DaemonSeat(unittest.TestCase):
     def test_a_shared_device_is_open_to_its_seats_users_only(self):
         if len(self.mice) < 3 or len(self.users) < 2:
             self.skipTest("needs three test mice and two test accounts")
-        key = Token(GADGETS / "hyprseat-test3")
-        self.addCleanup(key.down)
-        key.up()
+        key = self.stick("ext4", key=True)
         self.start_a(outputs=3)
         self.start_seat("e2e", "mslab14", "Virtual-2", 0)
         self.start_seat("e2e2", "mslab15", "Virtual-3", 1)
@@ -4249,10 +4418,16 @@ class DaemonSeat(unittest.TestCase):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, user=c, group=ids("mslab15")[1], extra_groups=[])
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline().strip(), "open")
+        door = self.door("mslab14")
+        wait_for(lambda: os.path.ismount(door), 15, "mslab14's door to the stick")
+        w = self.as_user("mslab14", "sh", "-c", f"echo the last thing > '{door}/note'")
+        self.assertEqual(w.returncode, 0, w.stderr)
         self.assertEqual(self.cli("share", key.port, "e2e").returncode, 0)
         wait_for(lambda: key.nodes() and acl() == {b}, 15, "the key open to mslab14 only")
         out, _ = holder.communicate("\n", timeout=10)
         self.assertIn(out.strip(), (str(errno.EIO), str(errno.ENODEV)), "mslab15 still reads the key")
+        # it is a stick too, closed before that: what mslab14 wrote last is on it
+        self.assertEqual(key.written("note"), "the last thing\n", self.daemon.tail(20))
         # unshared: back where it was, nobody's
         self.assertEqual(self.cli("unshare", key.port).returncode, 0)
         wait_for(lambda: key.nodes() and self.udev_seat(key.nodes()[0]) == "seat-hyprseat-park", 15,
@@ -4335,26 +4510,42 @@ class DaemonSeat(unittest.TestCase):
         modules = lsm.read_text().strip() if lsm.exists() else "none"
         if "bpf" not in modules.split(",") or not Path("/sys/kernel/btf/vmlinux").exists():
             self.skipTest(f"no BPF LSM in this kernel (its security modules: {modules})")
-        checks = json.loads(self.cli("doctor", "--json").stdout)["checks"]
-        guard = next(c for c in checks if c["id"] == "guard")
+        guard = self.guard_check()
         self.assertEqual(guard["status"], "ok", f"{guard}\n{self.daemon.tail()}")
         wait_for(lambda: harness.guards() == 1, 5, "one guard in the kernel")
 
+    def guard_check(self):
+        """What `hyprseat doctor` says of the guard."""
+        checks = json.loads(self.cli("doctor", "--json").stdout)["checks"]
+        return next(c for c in checks if c["id"] == "guard")
+
+    NVIDIAS = 0x52, 0x53  # requests of its driver's: GRANT_PERMISSIONS and REVOKE_PERMISSIONS
+
     def assert_kept_to_its_screen(self, lease, user="mslab14"):
         """A program of `user`'s with that lease gets no framebuffer, not even its own, by any request
-        that gives one, or a buffer, for its number."""
+        that gives one, or a buffer, for its number; nor a 32-bit program, whose requests go another way."""
         import drm
 
         GETFB, GETFB2, GEM_OPEN = 0xAD, 0xCE, 0x0B
-        NVIDIAS = 0x52, 0x53  # its driver's GRANT_PERMISSIONS and REVOKE_PERMISSIONS: another's to answer
         self.assertEqual(os.fstat(lease).st_rdev, os.stat(self.card).st_rdev, "not a lease of the test card")
         found, asked = harness.as_user(ids(user), lambda: [
-            drm.framebuffers(lease), [drm.asked(lease, r) for r in (GETFB, GETFB2, GEM_OPEN, *NVIDIAS)]])
+            drm.framebuffers(lease), [drm.asked(lease, r) for r in (GETFB, GETFB2, GEM_OPEN, *self.NVIDIAS)]])
         self.assertEqual(found, [])
         self.assertEqual(asked, [errno.EACCES] * 3 + [errno.EINVAL] * 2)
+        asked = harness.as_user(ids(user), lambda: [drm.asked_by_32_bits(lease, r) for r in (GETFB, GETFB2, GEM_OPEN)])
+        if asked != "SIGSEGV":  # a kernel that runs no 32-bit programs
+            self.assertEqual(asked, [errno.EACCES] * 3)
+
+    def assert_named_soon(self, lease, user="mslab14"):
+        """The lease of a seat that ran when the guard began has its name a moment later: nobody waits for
+        it (`guard::name_held`)."""
+        import drm
+
+        wait_for(lambda: harness.as_user(ids(user), lambda: drm.framebuffers(lease)) == [], 10, "the lease to have a name")
+        self.assert_kept_to_its_screen(lease, user)
 
     def assert_told_once(self, seat="e2e", user="mslab14"):
-        """The admin, and the log, of a program that went for another screen's picture."""
+        """The admin, and the log, of a program that went for another screen's picture; the notice."""
         said = f"{seat}: a program of {user}'s"
         wait_for(lambda: said in self.daemon.tail(400), 10, "the daemon to hear of it")
         self.assertRegex(self.daemon.tail(400), rf"{said} \(pid \d+\) went for another screen's picture")
@@ -4363,14 +4554,72 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(len(notices), 1, notices)
         self.assertRegex(notices[0], rf"\b{seat}\b.*{user}")
         self.assertNotIn("peeked", self.cli("notices", user=ids(user)).stdout)
+        return notices[0]
+
+    def stand_in(self, got):
+        """A compositor with code of its user's in it (`STAND_IN`): `got`, which has its `n`th `lease`."""
+        shutil.copy(Path(__file__).with_name("drm.py"), self.root / "drm.py")
+        self.said = self.root / "said"
+        self.said.touch()
+        self.said.chmod(0o666)  # by the seat's user, wherever a compositor's output goes
+        program = self.root / "hyprseat-fake-b.py"
+        program.write_text(STAND_IN.replace("GOT", got))
+        return self.fake_b(f"exec python3 -B {program}")
+
+    def tell_stand_in(self):
+        """Which picture there is for it to show, the main desktop's, and where."""
+        import dataclasses
+
+        v1, v2 = self.pipes[:2]
+        theirs = self.master.scanout(v1)
+        (self.root / "told").write_text(json.dumps([dataclasses.astuple(v2), theirs]))
+        return theirs
+
+    def becomes(self, script):
+        """What the service runs from its next start on, as an upgrade changes it: a script that ends in
+        a hyprseatd with "$@"."""
+        program = self.root / "hyprseatd"
+        program.write_text(f"#!/bin/bash\n{script}\n")
+        program.chmod(0o755)
+        return program
+
+    def upgradable_daemon(self, script, hyprland=B_HYPRLAND, room=528):
+        """Replaces the daemon with a service that runs what `becomes` says."""
+        self.daemon.stop()
+        d = ServiceDaemon(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir, hyprland)
+        d.args[d.args.index(str(DAEMON))] = str(self.becomes(script))
+        d.args[d.args.index("FileDescriptorStoreMax=528")] = f"FileDescriptorStoreMax={room}"
+        self.daemon = self.spawn(d)
+        # (the last thing done: a guard that stays in systemd's store is not left for the next test)
+        self.addCleanup(subprocess.run, ["systemctl", "clean", "--what=fdstore", d.unit], capture_output=True)
+
+    def next_daemon(self, end):
+        """`end` ends the daemon, and another takes its seats over, or says why not."""
+        before, taken = self.daemon.main_pid(), self.daemon.tail(400).count("taken over")
+        end()
+        wait_for(lambda: self.daemon.main_pid() not in (0, before), 30, "the next daemon")
+        wait_for(lambda: self.daemon.tail(400).count("taken over") > taken, 30, "the seat to be taken over")
+        wait_for(lambda: self.cli("status").returncode == 0, 30, "it to answer")
+
+    def another_build(self, was, now):
+        """hyprseatd with something in its guard called otherwise, by a name as long."""
+        built = DAEMON.read_bytes()
+        self.assertTrue(was in built, was)
+        program = self.root / f"hyprseatd-{now.strip(bytes(1)).decode().replace('/', '-')}"
+        program.write_bytes(built.replace(was, now))
+        program.chmod(0o755)
+        return program
 
     def test_a_desktop_that_goes_for_another_screens_picture_ends(self):
         """Whoever has a seat's lease (its compositor, a plugin in it) is a master of the whole card to
-        the kernel: the guard keeps the others' framebuffers from it, and ends who shows one."""
+        the kernel: the guard keeps the others' framebuffers from it, and ends who shows one, by a page
+        flip here (the tests after this do it by other requests)."""
         import drm
 
         a = self.start_a()
         self.assert_guarded()
+        # what the admin must hear is not one of the notices to the seats
+        self.assertEqual(self.cli("settings", "notices", "off").returncode, 0)
         v1, v2 = self.pipes[:2]
         b = self.start_seat()
         wait_for(lambda: self.master.scanout(v2), 10, "B scanning out on Virtual-2")
@@ -4387,7 +4636,10 @@ class DaemonSeat(unittest.TestCase):
 
         self.assert_kept_to_its_screen(lease)
         self.assertEqual(self.b_proc(), b, "nobody ends for asking")
-        self.assertEqual(harness.as_user(ids("mslab14"), lambda: drm.show(lease, v2, theirs)), "SIGKILL")
+        # one in a container has an id of its user's that is no account's (/etc/subuid): it is told as theirs
+        accounts = {a.pw_uid for a in pwd.getpwall()}
+        sub = next(i for i in range(165536, 1 << 31) if i not in accounts)
+        self.assertEqual(harness.as_user((sub, sub), lambda: drm.flip(lease, v2, theirs)), "SIGKILL")
         wait_for(lambda: "no secondary seats" in self.cli("status").stdout, 15, "the desktop there to end")
         # all of it, as at any end
         wait_for(lambda: not theirs_still(), 5, "the programs there to end")
@@ -4403,37 +4655,17 @@ class DaemonSeat(unittest.TestCase):
     def test_a_compositor_that_goes_for_a_picture_as_it_starts(self):
         """The guard knows whose a lease is before the seat has it, and the admin hears of a desktop
         that never was: a stand-in goes for the picture as soon as it has its lease."""
-        import dataclasses
-
-        shutil.copy(Path(__file__).with_name("drm.py"), self.root / "drm.py")
-        told, said = self.root / "told", self.root / "said"
-        said.touch()
-        said.chmod(0o666)  # by the seat's user, wherever a compositor's output goes
-        (self.root / "greedy.py").write_text(f"""
-import json, os, socket, struct
-import drm
-said = open("{said}", "w")
-supervisor = socket.socket(fileno=int(os.environ["AQ_SUPERVISOR_FD"]))
-supervisor.send(struct.pack("<IHHIIi", 0x56535141, 1, 0x80, 0, 1, 0))  # HELLO
-_, (lease, *_), _, _ = socket.recv_fds(supervisor, 64, 1)
-print("it gets", drm.framebuffers(lease), file=said, flush=True)
-pipe, theirs = json.load(open("{told}"))
-drm.show(lease, drm.Pipe(*pipe), theirs)
-print("and nobody ended it", file=said, flush=True)
-""")
-        self.restart_daemon(self.fake_b(f"exec python3 -B {self.root}/greedy.py"))
+        self.restart_daemon(self.stand_in('say("it gets", drm.framebuffers(lease)); show(lease)'))
         self.start_a()
         self.assert_guarded()
-        v1, v2 = self.pipes[:2]
-        theirs = self.master.scanout(v1)
-        told.write_text(json.dumps([dataclasses.astuple(v2), theirs]))
+        theirs = self.tell_stand_in()
         since = time.monotonic()
         self.failed_start("the compositor refused the lease")
         self.assertLess(time.monotonic() - since, 10)
-        self.assertEqual(said.read_text(), "it gets []\n")
+        self.assertEqual(self.said.read_text(), "it gets []\n")
         self.assert_told_once()
         self.assert_nothing_left()
-        wait_for(lambda: self.master.scanout(v2) != theirs, 10, "the picture to leave Virtual-2")
+        wait_for(lambda: self.master.scanout(self.pipes[1]) != theirs, 10, "the picture to leave Virtual-2")
 
     def test_a_login_screen_comes_back_from_a_desktop_that_goes_for_a_picture(self):
         """Such a desktop ends and the seat does not: whoever sits there next signs in."""
@@ -4457,7 +4689,7 @@ print("and nobody ended it", file=said, flush=True)
         lease = drm.held_lease(self.b_proc("mslab15"))
         self.addCleanup(os.close, lease)
         theirs = self.master.scanout(v1)
-        self.assertEqual(harness.as_user(ids("mslab15"), lambda: drm.show(lease, v2, theirs)), "SIGKILL")
+        self.assertEqual(harness.as_user(ids("mslab15"), lambda: drm.commit(lease, v2, theirs)), "SIGKILL")
         wait_for(lambda: re.search(r"e2e\s+greeter\s+Virtual-2\s+user -", self.cli("status").stdout), 20,
                  "the login screen to be back")
         wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen to show Virtual-2")
@@ -4469,6 +4701,31 @@ print("and nobody ended it", file=said, flush=True)
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
 
+    def test_a_login_screen_comes_back_from_one_that_does_as_it_gets_another_lease(self):
+        self.greeter_daemon()
+        self.restart_daemon(self.stand_in('say(os.getuid(), "has", n); n == 2 and show(lease)'), greeter="/usr/bin/true")
+        self.set_password("mslab15")
+        self.start_a()
+        self.assert_guarded()
+        self.tell_stand_in()
+        r = self.cli("start", "e2e", "--output", "Virtual-2", "--device", self.mice[0].id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        g = Greeter(self.greeter_socket())
+        g.connect()
+        g.login("mslab15", LAB_PASSWORD)
+        self.assertEqual(g.until("LoginFailed", "LoginSucceeded")[-1][0], "LoginSucceeded")
+        g.close()
+        theirs, screen = f"{ids('mslab15')[0]} has", f"{ids(GREETER)[0]} has 1"
+        wait_for(lambda: f"{theirs} 1" in self.said.read_text(), 20, "mslab15's desktop to have its lease")
+        # its agent ends: the seat asks for its screen again
+        subprocess.run(["pkill", "-u", str(self.user[0]), "-x", "hyprseat-lease-"], check=True)
+        wait_for(lambda: f"{theirs} 2" in self.said.read_text(), 30, "it to have another")
+        wait_for(lambda: self.said.read_text().count(screen) == 2, 30, "the login screen to be back")
+        wait_for(lambda: re.search(r"e2e\s+greeter\s+Virtual-2\s+user -", self.cli("status").stdout), 10, "it to run")
+        self.assertNotIn("nobody ended it", self.said.read_text())
+        self.assert_told_once(user="mslab15")
+
     def test_a_running_seat_stays_guarded_across_restarts_of_the_daemon(self):
         """The guard outlives its daemon as the seats do, with whose the leases are: also that of a
         program left behind by a desktop that ended. A seat that a daemon without a guard started (an
@@ -4476,27 +4733,7 @@ print("and nobody ended it", file=said, flush=True)
         room of the guard's own."""
         import drm
 
-        # hyprseatd as its unit runs it, with what is in `more` now: an upgrade changes the program
-        more = self.root / "more"
-        more.write_text("--guard none")
-        program = self.root / "hyprseatd"
-        program.write_text(f'#!/bin/sh\nexec {DAEMON} "$@" $(cat {more})\n')
-        program.chmod(0o755)
-        self.daemon.stop()
-        d = ServiceDaemon(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir)
-        d.args[d.args.index(str(DAEMON))] = str(program)
-        d.args[d.args.index("FileDescriptorStoreMax=528")] = "FileDescriptorStoreMax=512"
-        self.daemon = self.spawn(d)
-        # (the last thing done: a guard that stays, as below, is not left for the next test)
-        self.addCleanup(subprocess.run, ["systemctl", "clean", "--what=fdstore", d.unit], capture_output=True)
-
-        def next_daemon(end):
-            before, taken = self.daemon.main_pid(), self.daemon.tail(400).count("taken over")
-            end()
-            wait_for(lambda: self.daemon.main_pid() not in (0, before) and self.socket.exists(), 30, "the next daemon")
-            wait_for(lambda: self.daemon.tail(400).count("taken over") > taken, 10, "the seat to be taken over")
-            self.assert_guarded()
-
+        self.upgradable_daemon(f'exec {DAEMON} "$@" --guard none', room=512)
         self.start_a(outputs=3)
         v1, v2 = self.pipes[:2]
         b = self.start_seat()
@@ -4505,9 +4742,10 @@ print("and nobody ended it", file=said, flush=True)
         self.addCleanup(os.close, lease)
         theirs = self.master.scanout(v1)
         self.assertIn(theirs, harness.as_user(ids("mslab14"), lambda: drm.framebuffers(lease)), "no guard yet")
-        more.write_text("")
-        next_daemon(self.daemon.restart)
-        self.assert_kept_to_its_screen(lease)
+        self.becomes(f'exec {DAEMON} "$@"')
+        self.next_daemon(self.daemon.restart)
+        self.assert_guarded()
+        self.assert_named_soon(lease)
 
         # another desktop ends, but for one program of its (A's provider went with its daemon)
         self.spawn(Provider("provider-again", self.workdir, self.cli_path, self.socket, self.a_env(), self.user))
@@ -4525,7 +4763,8 @@ print("and nobody ended it", file=said, flush=True)
 
         found = harness.start_as_user(ids("mslab14"), tries)
         for end in (self.daemon.restart, self.daemon.kill):
-            next_daemon(end)
+            self.next_daemon(end)
+            self.assert_guarded()
             self.assert_kept_to_its_screen(lease)
             self.assert_kept_to_its_screen(left, "mslab15")
             self.assertEqual(self.b_proc(), b, "B's session started again")
@@ -4535,10 +4774,13 @@ print("and nobody ended it", file=said, flush=True)
         self.assertNotIn("will end the seats", self.daemon.tail(400))
 
         behind = self.left_in_the_session_of(b)
-        self.assertEqual(harness.as_user(ids("mslab14"), lambda: drm.show(lease, v2, theirs)), "SIGKILL")
+        self.assertEqual(harness.as_user(ids("mslab14"), lambda: drm.set_plane(lease, v2, theirs)), "SIGKILL")
         wait_for(lambda: "no secondary seats" in self.cli("status").stdout, 15, "the desktop there to end")
         self.assertIsNotNone(behind.wait(5), "it ends with a session that another daemon started")
-        self.assert_told_once()
+        told = self.assert_told_once()
+        # an admin who is away until then hears of it from the next daemon too, as something of then
+        self.daemon.restart()
+        self.assertEqual(self.assert_told_once(), told)
         # the service stops, the programs left behind keep their copies: the guard stays, in systemd's store
         self.daemon.stop()
         self.assertEqual(harness.guards(), 1)
@@ -4546,6 +4788,155 @@ print("and nobody ended it", file=said, flush=True)
         self.assert_kept_to_its_screen(left, "mslab15")
         subprocess.run(["systemctl", "clean", "--what=fdstore", self.daemon.unit], check=True)
         wait_for(lambda: harness.guards() == 0, 10, "the guard to go with its unit")
+
+    def test_a_guard_that_cannot_start_leaves_the_one_before(self):
+        """The guard of the daemon before goes on when the next one's does not start (another kernel's
+        limits, a bug); one that starts, and cannot go on with what that left, gives the running seats'
+        leases their names again."""
+        import drm
+
+        self.upgradable_daemon(f'exec {DAEMON} "$@"')
+        self.start_a()
+        self.assert_guarded()
+        b = self.start_seat()
+        wait_for(lambda: self.master.scanout(self.pipes[1]), 10, "B scanning out on Virtual-2")
+        lease = drm.held_lease(b)
+        self.addCleanup(os.close, lease)
+
+        # with a hook that no kernel has
+        hook = b"fexit/drm_framebuffer_lookup"
+        self.becomes(f'exec {self.another_build(hook, hook[:-1] + b"_")} "$@"')
+        self.next_daemon(self.daemon.restart)
+        self.assertEqual(self.guard_check()["status"], "warn")
+        self.assertEqual(harness.guards(), 1)
+        self.assert_kept_to_its_screen(lease)
+        self.becomes(f'exec {DAEMON} "$@"')
+        self.next_daemon(self.daemon.restart)
+        self.assert_guarded()
+        self.assert_kept_to_its_screen(lease)
+
+        # what systemd kept by the name of the leases' map is none
+        self.becomes('eval "exec $((3 + LISTEN_FDS))</dev/null"\n'
+                     'export LISTEN_FDS=$((LISTEN_FDS + 1)) LISTEN_FDNAMES="$LISTEN_FDNAMES:guard.leases.1"\n'
+                     f'exec {DAEMON} "$@"')
+        self.next_daemon(self.daemon.restart)
+        self.assertIn("what the daemon before left does not fit", self.daemon.tail(400))
+        self.assert_guarded()
+        self.assert_named_soon(lease)
+        self.assertEqual(self.b_proc(), b, "B's session started again")
+
+    def test_an_admin_hears_of_a_picture_shown_while_no_service_ran(self):
+        """The guard goes on alone when the daemon dies, and ends a compositor that shows the picture:
+        the next daemon finds it dead, and says whose it was all the same."""
+        import drm
+
+        held = self.root / "held"
+        self.upgradable_daemon(f'while [ -e {held} ]; do sleep 0.1; done\nexec {DAEMON} "$@"')
+        self.start_a()
+        self.assert_guarded()
+        v1, v2 = self.pipes[:2]
+        b = self.start_seat()
+        wait_for(lambda: self.master.scanout(v2), 10, "B scanning out on Virtual-2")
+        lease = drm.held_lease(b)
+        self.addCleanup(os.close, lease)
+        theirs = self.master.scanout(v1)
+
+        def meanwhile():
+            held.touch()
+            self.daemon.kill()
+            wait_for(lambda: self.cli("status").returncode != 0, 10, "the daemon to be gone")
+            self.assertEqual(harness.as_user(ids("mslab14"), lambda: drm.show(lease, v2, theirs)), "SIGKILL")
+            os.kill(b, signal.SIGKILL)  # had it been the compositor itself
+            wait_for(lambda: self.b_proc() is None, 10, "it to be gone")
+            held.unlink()
+
+        self.next_daemon(meanwhile)
+        self.assert_told_once()
+        self.assert_nothing_left()
+
+    def test_a_seats_user_holds_up_no_start_of_the_service(self):
+        """systemd ends a service that takes a minute and a half to start, and every seat with it: the
+        start waits neither for a compositor that does not answer, nor to look through what the programs
+        of a seat have open for leases without a name."""
+        self.upgradable_daemon(f'exec {DAEMON} "$@" --guard none', self.stand_in("""
+    if os.fork() == 0:
+        while not os.path.exists(root + "/now"):
+            time.sleep(0.1)
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+        resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
+        for fd in range(64, most):
+            os.dup2(lease, fd)
+        for _ in range(4):
+            if os.fork() == 0:
+                break
+        else:
+            say("programs with", most, "each")
+        time.sleep(600)"""))
+        self.start_a()
+        r = self.cli("start", "e2e", "--user", "mslab14", "--output", "Virtual-2", "--device", self.mice[0].id)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        self.seats.append("e2e")
+        compositor = int(subprocess.run(["pgrep", "-u", "mslab14", "-o", "-f", "hyprseat-fake-b.py"],
+                                        capture_output=True, text=True).stdout)
+
+        def took(end):
+            since = time.monotonic()
+            self.next_daemon(end)
+            self.assertNotIn("not taken over", self.daemon.tail(400))
+            return time.monotonic() - since
+
+        ordinary = took(self.daemon.restart)
+        os.kill(compositor, signal.SIGSTOP)
+        self.addCleanup(subprocess.run, ["kill", "-CONT", str(compositor)], capture_output=True)
+        held = self.root / "held"
+        self.becomes(f'while [ -e {held} ]; do sleep 0.1; done\nexec {DAEMON} "$@" --guard none')
+        held.touch()
+        self.daemon.kill()
+        wait_for(lambda: self.cli("status").returncode != 0, 10, "the daemon to be gone")
+        self.replug(self.mice[0])
+        self.assertLess(took(held.unlink), ordinary + 5, "a compositor that does not answer")
+        os.kill(compositor, signal.SIGCONT)
+
+        (self.root / "now").touch()
+        wait_for(lambda: "programs" in self.said.read_text(), 60, "programs with many descriptors")
+        self.becomes(f'exec {DAEMON} "$@"')
+        self.assertLess(took(self.daemon.restart), ordinary + 5, self.said.read_text())
+        self.assert_guarded()
+
+    def test_a_seat_gets_no_lease_that_the_guard_does_not_take(self):
+        self.start_a()
+        self.assert_guarded()
+        with harness.guard_full():
+            self.failed_start("the lease has no guard")
+            self.assert_nothing_left()
+        self.start_seat()
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2")
+
+    def test_what_a_seat_is_refused_a_headset_gets(self):
+        """A headset on the main desktop has a lease too, of which the guard knows nothing. NVIDIA's
+        driver has requests that it needs and that no seat may make: tried with a guard that takes the test
+        card's driver for NVIDIA's."""
+        import drm
+
+        self.daemon.stop()
+        d = Daemon(self.workdir, self.socket, self.policy, self.run_dir, self.pam_dir)
+        d.args[d.args.index(str(DAEMON))] = str(self.another_build(b"nvidia-drm\0", b"vkms\0\0\0\0\0\0\0"))
+        self.daemon = self.spawn(d)
+        self.start_a(outputs=3)
+        self.assert_guarded()
+        v1, v2, v3 = self.pipes[:3]
+        seats = drm.held_lease(self.start_seat())
+        self.addCleanup(os.close, seats)
+        wait_for(lambda: self.master.scanout(v2), 10, "B scanning out on Virtual-2")
+        headsets, lessee = self.master.lease(v3.objects)
+        self.addCleanup(os.close, headsets)
+        gets = lambda lease: harness.as_user(ids("mslab14"), lambda: [
+            drm.framebuffers(lease), [drm.asked(lease, r) for r in self.NVIDIAS]])
+        self.assertEqual(gets(seats), [[], [errno.EACCES] * 2])
+        found, asked = gets(headsets)
+        self.assertIn(self.master.scanout(v1), found)
+        self.assertEqual(asked, [errno.EINVAL] * 2, "the driver's own answer")
+        self.master.revoke(lessee)
 
     def test_the_guard_goes_when_the_service_stops(self):
         self.restart_daemon(service=True)

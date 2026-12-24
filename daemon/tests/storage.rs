@@ -364,6 +364,20 @@ fn a_btrfs_on_two_disks_opens_when_the_second_comes() {
         // one alone is as any other filesystem
         assert!(!asked().iter().any(|a| a.contains("sdc")));
     }
+    // with a disk of somebody else's it is not opened: that is theirs
+    let f = Sticks::new("pair");
+    f.stick(1, &[Some(&pair)]);
+    f.stick(2, &[Some(&pair)]);
+    let s = f.seat();
+    KERNEL.set(|_| libc::ENOENT);
+    let of = |port: &str, user: &str| {
+        let user = User::by_name(user).unwrap();
+        let readonly = false;
+        (Claim::parse(port).unwrap(), vec![Door { user, readonly }])
+    };
+    s.st.reconcile(&vec![of("3-1", "root"), of("3-2", "nobody")]);
+    let asked = asked();
+    assert!(asked.len() == 2 && !asked.iter().any(|a| a.contains("device=")));
 }
 
 #[test]

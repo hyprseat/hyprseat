@@ -474,6 +474,18 @@ fn doctor() -> Result<Value, String> {
     serde_json::from_slice(&o.stdout).map_err(|e| format!("doctor: {e}"))
 }
 
+/// The doctor's report with what the service says in it, why there is no guard, in the user's
+/// language. The rest are names and numbers, which the interface puts into words itself.
+fn in_words(mut report: Value) -> Value {
+    let checks = report.get_mut("checks").and_then(Value::as_array_mut);
+    for c in checks.into_iter().flatten().filter(|c| c["id"] == "guard") {
+        if let Some(why) = c["detail"].as_str().map(i18n::service) {
+            c["detail"] = json!(why);
+        }
+    }
+    report
+}
+
 /// One request: the bridge's own, or the service's.
 fn handle(req: Value) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
@@ -495,7 +507,7 @@ fn handle(req: Value) -> Value {
                 json!({ "lang": lang, "system": i18n::system(), "languages": languages, "words": words }),
             ))
         }
-        "doctor" => doctor().map(|d| ok(json!({ "doctor": d }))),
+        "doctor" => doctor().map(|d| ok(json!({ "doctor": in_words(d) }))),
         "accounts" => Ok(ok(json!({ "accounts": accounts() }))),
         "recent" => Ok(ok(json!({ "recent": recent::stopped() }))),
         "forget" => arg("seat").map(|s| {
