@@ -27,6 +27,7 @@ mod apple;
 mod bridge;
 mod i18n;
 mod recent;
+mod sessions;
 mod tray;
 
 use std::os::unix::process::CommandExt;

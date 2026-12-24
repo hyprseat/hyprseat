@@ -8,6 +8,8 @@
 - The main seat's row names all its kinds of devices, without cutting the last.
 - A screen reader reads all there is on a page: titles, states, what the rows say. Before, it was
   told the buttons and little else.
+- The panel and the icon cost next to nothing while nobody looks at them. Before, they started a
+  dozen programs every two seconds to ask who was signed in; now the system tells them.
 
 ## 1.0.0-beta.1 — 2026-12-23
 

@@ -201,6 +201,14 @@ Singleton {
             });
     }
 
+    // the screens' power is looked at only while the interface is on show
+    readonly property bool onShow: Nav.windowOpen || Nav.panelAlive
+    onOnShowChanged: root._look()
+    function _look(): void {
+        if (bridge.running)
+            root.ask("look", { on: root.onShow }, () => {});
+    }
+
     // new notices are shown once; those already there when we start are not news
     function _notices(list): void {
         root.notices = list;
@@ -255,6 +263,7 @@ Singleton {
                     bridge.write(JSON.stringify(r) + "\n");
                 T.load();
                 root._tray();
+                root._look();
             } else {
                 // it went away (or the language changed): the answers it owed will not come
                 root.up = false;

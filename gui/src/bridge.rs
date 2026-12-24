@@ -3,16 +3,18 @@
 //! own session QML does not read by itself.
 //!
 //! In, one request per line: an op of the API without `v` (`{"id": 3, "op": "start", "seat": "tv",
-//! ...}`), or one of the bridge's own (`strings`, `doctor`, `sessions`, `accounts`, `recent`,
-//! `forget`, `phones` (see `apple`), `lend`, `reclaim`, `lock`, `sign-out`, and `tray` with `on`: the icon in the bar's
-//! tray, or not). Each is answered, in the order they finish,
+//! ...}`), or one of the bridge's own (`strings`, `doctor`, `accounts`, `recent`, `forget`, `phones`
+//! (see `apple`), `lend`, `reclaim`, `lock`, `sign-out`, `tray` with `on`: the icon in the bar's
+//! tray, or not, and `look` with `on`: the interface is on show, or not). Each is answered, in the
+//! order they finish,
 //! by a line with its `id`: the API's answer (`{"id": 3, "ok": true, ...}`), its refusal's message in the user's
 //! language (`error.message`; as the service said it in `error.raw`).
 //!
 //! Out, besides the answers, `{"event": <kind>, "data": <answer>}` whenever it changes: each kind of
 //! the API's `watch` with the answer of its op (`seats` with `status`'s, ...; `layouts` with none:
 //! the interface asks `layout` of the seat it shows), `sessions` (logind:
-//! who is signed in where, since when, locked or not), `dpms` (each connector: on or off), and
+//! who is signed in where, since when, locked or not), `dpms` (each connector: on or off; while the
+//! interface is on show), and
 //! `service` (`{"up": bool}`: the service went away or came back; on coming back every kind is
 //! sent again), `tray` (`{"do": "panel", "x", "y"}`, `"window"` or `"settings"`: what the icon
 //! was asked), and `phones` (`{"phones": [...]}`, as the op: when usbmuxd says one came, went or
@@ -23,14 +25,14 @@ use std::io::{BufRead, Write};
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use hyprseatd::api::{self, Op, Request, Response};
 use hyprseatd::{desktop, unix};
 use serde_json::{json, Value};
 
-use crate::{apple, i18n, recent, tray};
+use crate::{apple, i18n, recent, sessions, tray};
 
 /// The lines out, for what speaks of itself (the icon).
 static OUT: std::sync::OnceLock<Out> = std::sync::OnceLock::new();
@@ -269,68 +271,6 @@ fn started(pid: u64) -> Option<u64> {
     Some(boot + ticks / 100)
 }
 
-/// `busctl --json=short` with these arguments: its `data`.
-fn busctl(args: &[&str]) -> Option<Value> {
-    let o = Command::new("busctl")
-        .arg("--json=short")
-        .args(args)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    serde_json::from_slice::<Value>(&o.stdout)
-        .ok()?
-        .get("data")
-        .cloned()
-}
-
-/// logind's sessions on a seat: user, seat, class, since when (seconds since the epoch), locked.
-fn sessions() -> Value {
-    if let Some(f) = fixture("sessions") {
-        return f;
-    }
-    let Some(list) = busctl(&[
-        "call",
-        "org.freedesktop.login1",
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-        "ListSessionsEx",
-    ]) else {
-        return json!([]);
-    };
-    let mut out = Vec::new();
-    for s in list.get(0).and_then(Value::as_array).into_iter().flatten() {
-        let f = |i: usize| s.get(i).cloned().unwrap_or(Value::Null);
-        let seat = f(3);
-        if seat.as_str().is_none_or(str::is_empty) {
-            continue;
-        }
-        let path = f(9);
-        let Some(path) = path.as_str() else { continue };
-        let prop = |name: &str| {
-            busctl(&[
-                "get-property",
-                "org.freedesktop.login1",
-                path,
-                "org.freedesktop.login1.Session",
-                name,
-            ])
-        };
-        let since = prop("Timestamp")
-            .and_then(|v| v.as_u64())
-            .map(|us| us / 1_000_000);
-        out.push(json!({
-            "session": f(0),
-            "uid": f(1),
-            "user": f(2),
-            "seat": seat,
-            "class": f(5),
-            "since": since,
-            "locked": prop("LockedHint").and_then(|v| v.as_bool()).unwrap_or(false),
-        }));
-    }
-    Value::Array(out)
-}
-
 /// Each connector's power: `{"HDMI-A-1": "On"}`.
 fn dpms() -> Value {
     if let Some(f) = fixture("dpms") {
@@ -353,20 +293,40 @@ fn dpms() -> Value {
     json!(out)
 }
 
-/// What only polling tells: sessions and screens' power, sent when they change.
-fn poll(out: Out) {
-    let (mut last_s, mut last_d) = (Value::Null, Value::Null);
+/// What is not told when it changes is looked at this often.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// Whether the interface is on show (`look`).
+static ON_SHOW: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Sends `now` as an event, if it is not what was sent last.
+fn news(out: &Out, kind: &str, last: &mut Value, now: Value) {
+    if now != *last {
+        out.line(&json!({"event": kind, "data": now}));
+        *last = now;
+    }
+}
+
+/// The sessions, as logind tells of them.
+fn sessions(out: Out) {
+    let mut last = Value::Null;
+    while let Some(f) = fixture("sessions") {
+        news(&out, "sessions", &mut last, f);
+        std::thread::sleep(LOOK);
+    }
+    let last = std::cell::RefCell::new(last);
+    sessions::follow(move |now| news(&out, "sessions", &mut last.borrow_mut(), now))
+}
+
+/// The screens' power: the kernel does not tell when it changes, so it is looked at, while
+/// something shows it.
+fn power(out: Out) {
+    let (on, changed) = &ON_SHOW;
+    let mut last = Value::Null;
     loop {
-        let (s, d) = (sessions(), dpms());
-        if s != last_s {
-            out.line(&json!({"event": "sessions", "data": s}));
-            last_s = s;
-        }
-        if d != last_d {
-            out.line(&json!({"event": "dpms", "data": d}));
-            last_d = d;
-        }
-        std::thread::sleep(Duration::from_secs(2));
+        drop(changed.wait_while(on.lock().unwrap(), |on| !*on).unwrap());
+        news(&out, "dpms", &mut last, dpms());
+        drop(changed.wait_timeout_while(on.lock().unwrap(), LOOK, |on| *on));
     }
 }
 
@@ -511,7 +471,6 @@ fn handle(req: Value) -> Value {
             ))
         }
         "doctor" => doctor().map(|d| ok(json!({ "doctor": d }))),
-        "sessions" => Ok(ok(json!({ "sessions": sessions() }))),
         "accounts" => Ok(ok(json!({ "accounts": accounts() }))),
         "recent" => Ok(ok(json!({ "recent": recent::stopped() }))),
         "forget" => arg("seat").map(|s| {
@@ -534,6 +493,12 @@ fn handle(req: Value) -> Value {
                     out.line(&json!({"event": "tray", "data": data}));
                 }
             }))
+        }
+        "look" => {
+            let (on, changed) = &ON_SHOW;
+            *on.lock().unwrap() = req.get("on").and_then(Value::as_bool).unwrap_or(true);
+            changed.notify_all();
+            Ok(ok(json!({})))
         }
         "lock" => done(desktop::lock()),
         "sign-out" => done(desktop::sign_out()),
@@ -573,7 +538,11 @@ pub fn run() -> std::process::ExitCode {
     }
     {
         let out = out.clone();
-        std::thread::spawn(move || poll(out));
+        std::thread::spawn(move || sessions(out));
+    }
+    {
+        let out = out.clone();
+        std::thread::spawn(move || power(out));
     }
     {
         // Apple devices: what they tell, again when usbmuxd says one came, went or was trusted

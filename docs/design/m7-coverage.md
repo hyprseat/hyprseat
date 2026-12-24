@@ -258,7 +258,7 @@ finestra, una volta sola. Differenze:
 10. **Fatto.** `setup-edit`: rinomina, quando parte, quali postazioni, condivisioni e audio tenere.
 11. **Fatto.** `settings {transition, notices}`: chiunque legge, gli admin cambiano; con gli avvisi spenti, `stop --grace` aspetta comunque.
 12. **Fatto.** `hyprseat doctor --json`: controlli con `id`, stato e dettaglio; versioni (Hyprseat, Hyprland e Aquamarine con le patch, Quickshell); «nessuna tastiera o mouse libero».
-13. **Fatto.** `hyprseat-app --bridge` (JSON a righe; nell'app, che ha le traduzioni dei messaggi del servizio): op dell'API e proprie (doctor, sessions, accounts, recent, forget, lend, reclaim, lock, sign-out); eventi di `watch` con i dati, `sessions` (logind: bloccata, ora d'ingresso), `dpms`, `service`. Evento `settings` nel daemon.
+13. **Fatto.** `hyprseat-app --bridge` (JSON a righe; nell'app, che ha le traduzioni dei messaggi del servizio): op dell'API e proprie (doctor, accounts, recent, forget, lend, reclaim, lock, sign-out, look); eventi di `watch` con i dati, `sessions` (logind: bloccata, ora d'ingresso), `dpms` (finché l'interfaccia si vede: `look`), `service`. Evento `settings` nel daemon.
 14. **Fatto.** Pezzi a runtime + `hyprseat pieces`. Li mette la shell (`services/Pieces.qml`):
     `hyprctl eval` (Hyprland 0.57 usa sempre il gestore Lua, anche con un `.conf` esplicito) o
     `hyprctl keyword` sugli Hyprland che non hanno `eval`; di nuovo a ogni `configreloaded`; uno
