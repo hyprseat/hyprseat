@@ -299,9 +299,9 @@ finestra, una volta sola. Differenze:
   aperti sono nella pagina Unità e nell'espulsione).
 - Postazioni fermate di recente: «Fermata … da X» solo quando l'ha fermata chi guarda (il bridge
   sa solo le proprie).
-- Unità espulsa: «espulsa da nico», senza l'ora (il daemon non la tiene).
+- Unità espulsa: «espulsa da anna», senza l'ora (il daemon non la tiene).
 - Unità: «Apri» solo dove chi guarda ha la sua porta (`/run/media/<lui>/…`); la chiavetta di
-  giulia non si apre dalla finestra di nico, come invece la tavola mostrava.
+  giulia non si apre dalla finestra di anna, come invece la tavola mostrava.
 - Schermata di passaggio: l'alone del numero è fermo, a metà del suo respiro; farlo respirare
   vorrebbe ridipingere lo schermo intero a ogni passo.
 - Mostra, sugli schermi delle postazioni: il biglietto senza velo sul resto dello schermo (una
