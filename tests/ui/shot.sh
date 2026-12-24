@@ -50,6 +50,12 @@ run=$SHOT_RUN
 pids=()
 cleanup() {
     for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+    # what those started can outlive them (Quickshell's children do): every process of this session
+    local p name
+    for p in $(grep -lzFx "SHOT_RUN=$run" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        name=$(cat "/proc/$p/comm" 2>/dev/null) || continue
+        [[ $p == "$$" || $p == "$PPID" || $name == dbus-daemon ]] || kill "$p" 2>/dev/null || true
+    done
     wait 2>/dev/null || true
     rm -rf "$run"
 }
