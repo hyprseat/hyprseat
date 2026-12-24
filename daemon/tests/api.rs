@@ -74,6 +74,29 @@ fn api_v1_only_grows() {
     // what it is asked is read strictly: an older daemon says what it does not know
     assert!(parse(r#"{"v":1,"op":"status","later":true}"#).is_err());
     assert!(parse(r#"{"v":2,"op":"status"}"#).is_ok_and(|r| r.v == 2));
+    // a paired Bluetooth keyboard that is off came later, with no field it needs: whoever knew
+    // devices that are not plugged in reads it as one, nobody's
+    let off = r#"{"id":"bt:02:00:00:5e:00:03","name":"Test Keyboard","removable":"removable","selectable":true,"hub":false,"seat":null,"shared":[],"kinds":["keyboard"],"present":false}"#;
+    let d: Device = serde_json::from_str(off).unwrap();
+    assert!(!d.present && !d.unpaired && d.selectable && d.seat.is_none());
+    assert_eq!(serde_json::to_string(&d).unwrap(), off);
+    // a seat's that is paired no more says so, in a field only it has
+    let gone = Device {
+        seat: Some("tv".into()),
+        unpaired: true,
+        ..d
+    };
+    assert_eq!(
+        serde_json::to_string(&gone).unwrap(),
+        off.replace("null", "\"tv\"")
+            .replace("false}", "false,\"unpaired\":true}")
+    );
+    // and a device of a daemon from before `present` is plugged in
+    let d: Device = serde_json::from_str(
+        r#"{"id":"3-7:1532:0098","name":"","removable":"removable","selectable":true,"seat":null}"#,
+    )
+    .unwrap();
+    assert!(d.present);
     assert_eq!(VERSION, 1);
 }
 
@@ -118,6 +141,56 @@ fn m7_ops() {
         serde_json::to_string(&n).unwrap(),
         r#"{"id":3,"kind":"stopping","at":100,"seat":"tv","by":"admin","until":160}"#
     );
+    // a device given while it is off: not there yet
+    let n = Notice {
+        id: 4,
+        kind: "device-added".into(),
+        at: 100,
+        seat: Some("tv".into()),
+        name: "Test Keyboard".into(),
+        present: Some(false),
+        ..Notice::default()
+    };
+    assert_eq!(
+        serde_json::to_string(&n).unwrap(),
+        r#"{"id":4,"kind":"device-added","at":100,"seat":"tv","name":"Test Keyboard","present":false}"#
+    );
+}
+
+#[test]
+fn drives_and_the_disk_seen_in_them() {
+    // which stick is meant is optional: scripts name it by its port and model alone
+    let asked = r#"{"v":1,"op":"format","device":"3-2:0951:1666"}"#;
+    let r = parse(asked).unwrap();
+    assert!(matches!(r.op, Op::Format { disk: None, .. }));
+    assert_eq!(serde_json::to_string(&r).unwrap(), asked);
+    let asked = r#"{"v":1,"op":"format","device":"3-2:0951:1666","fs":"vfat","disk":57}"#;
+    let r = parse(asked).unwrap();
+    assert!(matches!(r.op, Op::Format { disk: Some(57), .. }));
+    assert_eq!(serde_json::to_string(&r).unwrap(), asked);
+    // what `devices` says of a drive, and what it says of the rest as before
+    let mouse = r#"{"id":"3-1:1532:0098","name":"Mouse","removable":"removable","selectable":true,"hub":false,"seat":null,"shared":[],"kinds":["pointer"],"present":true}"#;
+    let mouse: Device = serde_json::from_str(mouse).unwrap();
+    assert_eq!((mouse.claim.as_ref(), mouse.disks.len()), (None, 0));
+    let drive = Device {
+        id: "3-2.1:0951:1666".into(),
+        seat: Some("tv".into()),
+        claim: Some("3-2:05e3:0610".into()),
+        disks: vec![Disk {
+            seq: 57,
+            size: 32_000_000_000,
+        }],
+        ..mouse.clone()
+    };
+    let says = serde_json::to_string(&drive).unwrap();
+    assert!(
+        says.ends_with(
+            r#""present":true,"claim":"3-2:05e3:0610","disks":[{"seq":57,"size":32000000000}]}"#
+        ),
+        "{says}"
+    );
+    let says = serde_json::to_string(&mouse).unwrap();
+    assert!(!says.contains("claim") && !says.contains("disks"), "{says}");
 }
 
 #[test]
@@ -196,7 +269,29 @@ fn m5_ops() {
         parse(r#"{"v":1,"op":"setup-save","name":"Evening","seats":["tv"],"starts":"login"}"#)
             .is_ok()
     );
-    assert!(parse(r#"{"v":1,"op":"setup-apply","name":"Evening"}"#).is_ok());
+    // what an older client sends still holds; the grace and the plan are optional
+    for (text, grace, plan) in [
+        (
+            r#"{"v":1,"op":"setup-apply","name":"Evening"}"#,
+            None,
+            false,
+        ),
+        (
+            r#"{"v":1,"op":"setup-apply","name":"Evening","grace":20}"#,
+            Some(20),
+            false,
+        ),
+        (
+            r#"{"v":1,"op":"setup-apply","name":"Evening","plan":true}"#,
+            None,
+            true,
+        ),
+    ] {
+        let r = parse(text).unwrap();
+        let name = "Evening".to_string();
+        assert_eq!(r.op, Op::SetupApply { name, grace, plan }, "{text}");
+        assert_eq!(serde_json::to_string(&r).unwrap(), text);
+    }
     assert!(parse(r#"{"v":1,"op":"setup-apply"}"#).is_err());
     assert_eq!(
         parse(r#"{"v":1,"op":"show","output":"HDMI-A-1"}"#)

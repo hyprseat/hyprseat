@@ -23,8 +23,9 @@ The screens a seat uses are **lent** by your desktop, through a DRM lease: the k
 seat's compositor drive that monitor directly, on the same graphics card, with no copy and no
 streaming.
 
-- `hyprseat lend <output>` takes a screen off your desktop, ready for the seats. The last screen of
-  your desktop is never lent.
+- `hyprseat lend <output>` takes a screen off your desktop, ready for the seats, until you take it
+  back or sign out: reloading Hyprland's configuration leaves it lent. The last screen of your
+  desktop is never lent.
 - `hyprseat provide`, which runs in your session as the user service `hyprseat-provide`, hands the
   leases to the service when a seat needs them.
 - When a seat ends, its screen is **not** put back on your desktop by itself: it stays free for the
@@ -39,14 +40,14 @@ A **claim** is what a seat holds of the USB tree:
 |---|---|
 | `3-7:1532:0098` (`port:vendor:product`) | that device. A hub: with everything plugged into it, now or later. |
 | `3-10` (`port`) | whatever is plugged into that port. |
-| `bt:a4:c1:38:0e:5f:21` (`bt:address`) | that Bluetooth keyboard or mouse, already paired, through any adapter. |
+| `bt:a4:c1:38:0e:5f:21` (`bt:address`) | that Bluetooth keyboard or mouse, already paired, through any adapter; it may be off. |
 
 `hyprseat devices` lists the ports and what is on them. A device can be:
 
 - **assigned** to one seat: only that seat sees it. Unplugged and plugged back on the same port, it
   stays the seat's.
 - **shared** with seats you choose, your desktop too (`seat0`): a headset in each one's sound, a
-  webcam open to each, a USB stick mounted for each (read-only for some).
+  webcam open to each, one at a time, a USB stick mounted for each (read-only for some).
 
 A seat's input never reaches another session: the service sets udev rules and replugs the port in
 software, so that nothing opened before keeps working.
@@ -60,14 +61,21 @@ firmware calls fixed.
 
 | Role | May |
 |---|---|
-| `admin` | make and change seats, lend screens, give devices, edit the policy, suspend and power off the computer |
+| `admin` | make seats and change the ones they started, lend screens, give devices, edit the policy, suspend and power off the computer |
 | `user` | sit at a seat (never root, never an admin) |
 | `greeter` | the system account the seats' login screens run as (`hyprseat-greeter`) |
 | `lender` | an account whose session may lend screens without being an admin (`sddm`, when [the login screen lends screens](/hyprseat/guides/login-screen/)) |
 
 Edit it with `hyprseat policy add|remove <role> <name>`, or the app's **People** page. Ports the
-firmware says nothing about can be allowed by hand, by root: `allow-port = 5-1` (one it calls fixed
-or hardwired stays built in: a hub on it works).
+firmware says nothing about can be allowed by hand, by root: the line `allow-port = 5-1` (one it
+calls fixed or hardwired stays built in: a hub on it works), then `sudo systemctl restart
+hyprseatd`, as the service reads the file when it starts. The seats
+[keep running](/hyprseat/help/troubleshooting/#what-a-restart-of-the-service-keeps).
+
+Every admin sees all the seats, but only the one who started a seat, or root, may stop it, move its
+devices, share with it or send sound to it. A seat a setup started by itself belongs to whoever
+saved the setup. Another admin is told "seat tv belongs to someone else": `sudo hyprseat stop tv`
+stops it all the same, and then they start it as theirs.
 
 Seat users never suspend, power off or reboot the computer. Suspending is the admin's; when the
 computer comes back, every seat comes back working.

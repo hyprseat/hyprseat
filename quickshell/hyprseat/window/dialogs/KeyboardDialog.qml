@@ -100,19 +100,35 @@ Dialog {
 
                 anchors.fill: parent
                 anchors.margins: Theme.px(6)
+                topMargin: Theme.px(4)
+                bottomMargin: Theme.px(4)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 // the computer's first, then XKB's
                 model: (root.q ? [] : [{ computer: true }]).concat(root.shown)
+                // there are hundreds: one stop for Tab, then the arrows, that choose as they go
+                highlightMoveDuration: 0
+                Accessible.role: Accessible.Grouping
+                Accessible.name: root.title
+                Keys.onUpPressed: go(-1)
+                Keys.onDownPressed: go(1)
+
+                function go(by: int): void {
+                    list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + by));
+                    if (list.currentItem)
+                        list.currentItem.toggled();
+                }
 
                 delegate: Check {
                     id: opt
 
                     required property var modelData
+                    required property int index
 
                     width: list.width - Theme.px(20)
                     x: Theme.px(10)
                     height: Math.max(Theme.px(44), implicitHeight + Theme.px(12))
+                    activeFocusOnTab: ListView.isCurrentItem
                     radio: true
                     label: modelData.computer ? T.tr("Like the computer") : modelData.name
                     hint: modelData.computer ? (root.state ? root.label(root.state.computer) : "") : (modelData.layout + (modelData.variant ? " " + modelData.variant : ""))
@@ -124,7 +140,10 @@ Dialog {
                             return c === "";
                         return c !== "" && c.layout === modelData.layout && (c.variant || "") === modelData.variant;
                     }
-                    onToggled: root.chosen = modelData.computer ? "" : { layout: modelData.layout, variant: modelData.variant }
+                    onToggled: {
+                        list.currentIndex = index;
+                        root.chosen = modelData.computer ? "" : { layout: modelData.layout, variant: modelData.variant };
+                    }
                 }
             }
         }

@@ -48,11 +48,20 @@ fn escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+/// Whether the policy for `users` is there, as written here.
+pub fn in_place(path: &Path, users: &[String]) -> bool {
+    fs::read_to_string(path).is_ok_and(|t| t == policy(users))
+}
+
 /// Writes the policy if it changed: a new file beside it, renamed. The bus reads it on `reload`.
+/// The directory is the administrator's, and many computers have none: Arch's dbus brings only
+/// its own, in /usr/share.
 pub fn write(path: &Path, users: &[String]) -> io::Result<bool> {
-    let text = policy(users);
-    if fs::read_to_string(path).is_ok_and(|t| t == text) {
+    if in_place(path, users) {
         return Ok(false);
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("conf.new");
     let _ = fs::remove_file(&tmp);
@@ -61,14 +70,14 @@ pub fn write(path: &Path, users: &[String]) -> io::Result<bool> {
         .create_new(true)
         .mode(0o644)
         .open(&tmp)?;
-    f.write_all(text.as_bytes())?;
+    f.write_all(policy(users).as_bytes())?;
     f.sync_all()?;
     fs::rename(&tmp, path)?;
     Ok(true)
 }
 
-/// Asks the system bus to read its policy again (dbus-broker does not watch its directories), as
-/// its own service's reload does.
+/// Asks the system bus to read its policy again, as its own service's reload does: dbus-broker
+/// watches the directories it has read, not one made since.
 pub fn reload() -> io::Result<()> {
     let out = Command::new("busctl")
         .args([

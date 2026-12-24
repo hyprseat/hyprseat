@@ -5,8 +5,9 @@
 _hyprseat_seat_names() { hyprseat status 2>/dev/null | awk -F'\t' 'NF>1{print $1}' }
 _hyprseat_seats()   { local -a s; s=(${(f)"$(_hyprseat_seat_names)"}); _describe seat s }
 _hyprseat_outputs() { local -a o; o=(${(f)"$(hyprseat outputs 2>/dev/null | awk -F'\t' '{print $1}')"}); _describe screen o }
-_hyprseat_claims()  { local -a d; d=(${(f)"$(hyprseat devices 2>/dev/null | awk -F'\t' '$3=="selectable"{print $1; sub(/:.*/,"",$1); print $1}' | sort -u)"}); _describe device d }
-_hyprseat_setups()  { local -a s; s=(${(f)"$(hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}')"}); _describe setup s }
+# each device, and the port it is on (a Bluetooth one is on none); a colon not escaped would end its name
+_hyprseat_claims()  { local -a d; d=(${(f)"$(hyprseat devices 2>/dev/null | awk -F'\t' '$3=="selectable"{print $1; if (!/^bt:/) {sub(/:.*/,"",$1); print $1}}' | sort -u)"}); d=(${d//:/\\:}); _describe device d }
+_hyprseat_setups()  { local -a s; s=(${(f)"$(hyprseat setups 2>/dev/null | awk -F'\t' '{sub(/^[* ] /,"",$1); print $1}')"}); s=(${s//:/\\:}); _describe setup s }
 
 _hyprseat() {
     local -a commands
@@ -34,7 +35,7 @@ _hyprseat() {
         'format:erase a stick and make a new filesystem'
         "audio:where each screen's sound goes"
         'setups:the saved setups'
-        'setup:save, apply or delete a setup'
+        'setup:save, change, apply or delete a setup'
         'settings:what holds for the whole computer'
         "colour:a seat's colour"
         "layout:where a seat's screens go"
@@ -55,20 +56,25 @@ _hyprseat() {
     fi
     local -a s
     case $words[2] in
-        stop) _hyprseat_seats ;;
-        show|lend|reclaim) _hyprseat_outputs ;;
+        stop) [[ $words[CURRENT-1] == --grace ]] || _alternative 'seats:seat:_hyprseat_seats' 'options:option:(--grace)' ;;
+        show)
+            if (( CURRENT == 3 )); then _hyprseat_outputs
+            elif (( CURRENT == 4 )); then compadd -- --seconds; fi ;;
+        lend|reclaim) _hyprseat_outputs ;;
         unassign|unshare|mount|unlock) _hyprseat_claims ;;
         format)
             case $words[CURRENT-1] in
                 --fs) _values 'filesystem' exfat vfat ext4 ;;
                 --label) ;;
-                *) _alternative 'devices:device:_hyprseat_claims' 'options:option:(--fs --label --yes)' ;;
+                *) _alternative 'devices:device:_hyprseat_claims' 'files:path:_files' 'options:option:(--fs --label --yes)' ;;
             esac ;;
-        eject) _alternative 'devices:device:_hyprseat_claims' 'files:path:_files' ;;
+        eject)
+            if [[ $words[CURRENT-1] == --user ]]; then _users
+            else _alternative 'devices:device:_hyprseat_claims' 'files:path:_files' 'options:option:(--force --user --wait)'; fi ;;
         assign) if (( CURRENT == 3 )); then _hyprseat_claims; else _hyprseat_seats; fi ;;
         share)
             if (( CURRENT == 3 )); then _hyprseat_claims
-            else s=(seat0 ${(f)"$(_hyprseat_seat_names)"}); _describe seat s; fi ;;
+            else s=(seat0 ${(f)"$(_hyprseat_seat_names)"}); s+=(${^s}'\:ro:to read only'); _describe seat s; fi ;;
         audio)
             if (( CURRENT == 3 )); then _hyprseat_outputs
             else s=(seat0 follow ${(f)"$(_hyprseat_seat_names)"}); _describe seat s; fi ;;
@@ -80,15 +86,19 @@ _hyprseat() {
                 *) (( CURRENT > 3 )) && compadd -- --output --device --user ;;
             esac ;;
         setup)
-            if (( CURRENT == 3 )); then compadd save apply delete
-            elif [[ $words[3] == (apply|delete) ]]; then _hyprseat_setups
-            else
+            if (( CURRENT == 3 )); then compadd save edit apply delete
+            elif [[ $words[3] == apply ]]; then
+                [[ $words[CURRENT-1] == --grace ]] || { _hyprseat_setups; compadd -- --grace }
+            elif (( CURRENT == 4 )); then [[ $words[3] == save ]] || _hyprseat_setups
+            elif [[ $words[3] == (save|edit) ]]; then
                 case $words[CURRENT-1] in
                     --seat) _hyprseat_seats ;;
                     --share) _hyprseat_claims ;;
                     --audio) _hyprseat_outputs ;;
                     --starts) compadd manual login outputs ;;
-                    *) (( CURRENT > 4 )) && compadd -- --seat --share --audio --starts ;;
+                    --rename) ;;
+                    *) compadd -- --seat --share --audio --starts
+                       [[ $words[3] == edit ]] && compadd -- --rename --no-shares --no-audio ;;
                 esac
             fi ;;
         policy)
@@ -121,7 +131,15 @@ _hyprseat() {
                     *) compadd -- --mode --at --scale --rotate --forget ;;
                 esac
             fi ;;
-        identify) compadd -- --seconds --exclude ;;
+        identify)
+            case $words[CURRENT-1] in
+                --seconds) ;;
+                --exclude) _hyprseat_claims ;;
+                *) compadd -- --seconds --exclude --held ;;
+            esac ;;
+        doctor) compadd -- --json ;;
+        report) _files ;;
+        pieces) compadd -- --conf ;;
         help) (( CURRENT == 3 )) && _describe command commands ;;
     esac
 }

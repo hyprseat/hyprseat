@@ -4,7 +4,9 @@
 // The supervisor owns the policy. Over an inherited SOCK_SEQPACKET socket (HYPRSEAT_AGENT_FD) it
 // sends REQUEST / RELEASE; the agent answers GRANTED (with the lease fd), FINISHED, DENIED.
 // While a lease is wanted, the agent (re)requests it by itself, so a re-offered output, or one whose
-// lease ended with its user, is picked up again without the supervisor polling.
+// lease ended with its user, is picked up again without the supervisor polling. So is one the
+// compositor refused, which it does while another session is in front: DENIED is said once, and the
+// agent asks again every few seconds.
 //
 // A seat may have several outputs, on one graphics card or on several. A lease is one card's: the
 // agent holds one per card, each with those of the seat's outputs offered on it now. When another
@@ -39,6 +41,9 @@
 // offers the connectors a lease gave back one by one, and asking at the first one would lease
 // that one alone, then again for the others
 #define SETTLE_MS 400
+// after a refusal, how long until it asks again: at first, then twice that each time, at most
+#define REFUSED_MS     1000
+#define REFUSED_MAX_MS 10000
 
 enum {
     MSG_REQUEST  = 0x01,
@@ -62,6 +67,7 @@ struct card {
     bool                           granted;
     bool                           held[MAX_TARGETS]; // in its current lease
     int64_t                        settle_until;      // ms, CLOCK_MONOTONIC; 0: not settling
+    int64_t                        refused_ms;        // refused, the last wait for asking again; 0: not
 };
 
 struct connector {
@@ -130,7 +136,8 @@ static void send_message(uint32_t type, uint64_t card, int fd) {
 static void lease_fd(void* data, struct wp_drm_lease_v1* lease, int32_t fd) {
     struct card* card = data;
     say("lease granted (card %llx)", (unsigned long long)card->dev);
-    card->granted = true;
+    card->granted    = true;
+    card->refused_ms = 0;
     send_message(MSG_GRANTED, card->dev, fd);
     close(fd);
 }
@@ -140,15 +147,21 @@ static void lease_finished(void* data, struct wp_drm_lease_v1* lease) {
     say("lease finished (card %llx)", (unsigned long long)card->dev);
     wp_drm_lease_v1_destroy(lease);
     card->lease = NULL;
-    // a lease that never produced an fd was refused
-    const bool was_granted = card->granted;
-    send_message(was_granted ? MSG_FINISHED : MSG_DENIED, card->dev, -1);
-    card->granted = false;
     memset(card->held, 0, sizeof(card->held));
-    // its user went away, one of its outputs did, or the compositor revoked it: ask again for what
-    // is offered once the offers settle. A refusal is not retried until a connector is offered anew.
-    if (was_granted)
+    if (card->granted) {
+        // its user went away, one of its outputs did, or the compositor revoked it: ask again for what
+        // is offered once the offers settle
+        card->granted      = false;
         card->settle_until = now_ms() + SETTLE_MS;
+        send_message(MSG_FINISHED, card->dev, -1);
+        return;
+    }
+    // a lease that never produced an fd was refused: nobody tells when it would not be any more
+    if (!card->refused_ms)
+        send_message(MSG_DENIED, card->dev, -1);
+    card->refused_ms   = !card->refused_ms ? REFUSED_MS :
+          card->refused_ms * 2 < REFUSED_MAX_MS ? card->refused_ms * 2 : REFUSED_MAX_MS;
+    card->settle_until = now_ms() + card->refused_ms;
 }
 
 static const struct wp_drm_lease_v1_listener lease_listener = {
@@ -335,6 +348,11 @@ static void device_connector(void* data, struct wp_drm_lease_device_v1* dev, str
     c->next          = agent.connectors;
     agent.connectors = c;
     wp_drm_lease_connector_v1_add_listener(obj, &connector_listener, c);
+    // what was refused before is another matter now
+    if (c->card->refused_ms) {
+        c->card->refused_ms   = 0;
+        c->card->settle_until = now_ms() + SETTLE_MS;
+    }
 }
 
 static void device_done(void* data, struct wp_drm_lease_device_v1* dev) {

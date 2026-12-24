@@ -24,9 +24,14 @@ Dialog {
     }
 
     ColumnLayout {
+        id: ways
+
         Layout.fillWidth: true
         visible: root.someone
         spacing: Theme.px(6)
+        Accessible.role: Accessible.Grouping
+        Accessible.name: root.title
+        Keys.onPressed: e => Radio.arrows(e, ways)
 
         Check {
             Layout.fillWidth: true

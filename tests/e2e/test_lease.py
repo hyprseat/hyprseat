@@ -4,8 +4,11 @@ agent hands it to B. Run with scripts/e2e.sh (needs tests/e2e/vkms.sh up)."""
 
 import errno
 import os
+import select
 import signal
+import time
 import unittest
+from pathlib import Path
 
 import drm
 import harness
@@ -16,10 +19,12 @@ KEEP = bool(os.environ.get("HYPRSEAT_E2E_KEEP"))  # keep logs and runtime dirs
 
 
 class Case(unittest.TestCase):
+    CARD = "hyprseat-test"
+
     def setUp(self):
         self.workdir = harness.workdir(self.id().rsplit(".", 1)[-1])
         self.procs = []
-        self.master = drm.Master(drm.find_test_card())
+        self.master = drm.Master(drm.find_test_card(self.CARD))
         self.v1, self.v2 = self.master.pipes()
 
     def tearDown(self):
@@ -42,6 +47,14 @@ class Case(unittest.TestCase):
 
     def lease_v2(self):
         return self.master.lease(self.v2.objects)
+
+    def plug(self, pipe, yes):
+        """Its monitor is switched on, or off (until the test ends)."""
+        first = min(int(p.name.split("-")[1]) for p in (self.v1, self.v2))
+        connector = int(pipe.name.split("-")[1]) - first
+        status = Path(f"/sys/kernel/config/vkms/{self.CARD}/connectors/connector{connector}/status")
+        self.addCleanup(status.write_text, "1")
+        status.write_text("1" if yes else "2")
 
     def assert_shows(self, comp, pipe, name):
         """comp has `name` as an enabled monitor and is scanning out on `pipe`."""
@@ -112,7 +125,11 @@ class SupervisedSession(Case):
         self.assert_shows(b, self.v2, "Virtual-2")
 
 
-A_CONFIG = 'hl.monitor({ output = "Virtual-2", leasable = true })\n'
+def leasable(output):
+    return f'hl.monitor({{ output = "{output}", leasable = true }})\n'
+
+
+A_CONFIG = leasable("Virtual-2")
 
 
 @unittest.skipIf(SKIP, SKIP)
@@ -154,6 +171,33 @@ hl.monitor({ output = "desc:Nobody Such", position = "0x0" })
 
 
 @unittest.skipIf(SKIP, SKIP)
+class ScreenWithoutASize(Case):
+    """`scale = "auto"` on a screen that gives no physical size, as projectors do (Hyprland 0012):
+    before, it counted as a tiny one, and everything on it was twice as large."""
+
+    CONFIG = """
+hl.monitor({ output = "", mode = "1024x768", position = "auto", scale = "auto" })
+"""
+
+    def test_it_is_scaled_by_its_lines_alone(self):
+        fd, _ = self.lease_v2()
+        b = self.spawn(self.compositor("B", self.CONFIG))
+        self.assertEqual(b.give_drm(fd), 0)
+        os.close(fd)
+        b.wait_ready()
+        wait_for(lambda: b.monitors().get("Virtual-2"), 10, "B to show Virtual-2")
+
+        def mon():
+            return next(m for m in b.hyprctl("monitors") if m["name"] == "Virtual-2")
+
+        self.assertEqual((mon()["physicalWidth"], mon()["physicalHeight"]), (0, 0), "the test screen gives none")
+        self.assertEqual((mon()["width"], mon()["scale"]), (1024, 1))
+        b.eval('hl.monitor({ output = "Virtual-2", mode = "3840x2160", scale = "auto" })')
+        wait_for(lambda: mon()["width"] == 3840, 10, "Virtual-2 at 4K")
+        self.assertEqual(mon()["scale"], 2)
+
+
+@unittest.skipIf(SKIP, SKIP)
 class InheritedRule(Case):
     """`inherit = true` (Hyprland 0010): a rule given at runtime for one screen starts as the one
     the screen has, so that what it leaves out stays (Hyprseat moving a screen keeps its scale,
@@ -182,22 +226,21 @@ hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 2, tran
         self.assertEqual(rules["Virtual-2"]["config"], False, "a runtime rule, gone with a reload")
 
 
-@unittest.skipIf(SKIP, SKIP)
-class LeasableOutput(Case):
-    """A offers Virtual-2 (leasable monitor rule), the agent leases it for B."""
+class Lent(Case):
+    """A offers a screen, `v2` (leasable monitor rule), the agent leases it for B."""
 
-    def start_a(self, config=A_CONFIG):
-        a = self.spawn(self.compositor("A", config))
+    def start_a(self, config=None):
+        a = self.spawn(self.compositor("A", config or leasable(self.v2.name)))
         fd = os.dup(self.master.fd)  # A is the DRM master
         self.assertEqual(a.give_drm(fd), 0)
         os.close(fd)
         a.wait_ready()
-        self.assert_shows(a, self.v1, "Virtual-1")
-        self.assertEqual(a.monitors().get("Virtual-2"), False, "a leasable output is not part of A's desktop")
+        self.assert_shows(a, self.v1, self.v1.name)
+        self.assertEqual(a.monitors().get(self.v2.name), False, "a leasable output is not part of A's desktop")
         return a
 
     def start_agent(self, a):
-        agent = self.spawn(Agent(self.workdir, a, "Virtual-2"))
+        agent = self.spawn(Agent(self.workdir, a, self.v2.name))
         agent.request()
         return agent
 
@@ -215,8 +258,19 @@ class LeasableOutput(Case):
         self.assertEqual(b.give_drm(fd), 0)
         os.close(fd)
         b.wait_ready()
-        self.assert_shows(b, self.v2, "Virtual-2")
+        self.assert_shows(b, self.v2, self.v2.name)
         return a, agent, b
+
+
+@unittest.skipIf(SKIP, SKIP)
+class LeasableOutput(Lent):
+    def back(self, a):
+        """A's VT is the one shown again."""
+        self.master.back()
+        self.assertEqual(a.supervisor.request(Supervisor.RESUMED), 0)
+
+    def dark(self, why):
+        wait_for(lambda: not self.master.lit(self.v2.crtc), 5, f"Virtual-2 to go dark {why}")
 
     def test_b_gets_the_leasable_output(self):
         a, _, b = self.chain()
@@ -241,6 +295,74 @@ class LeasableOutput(Case):
         os.close(fd)
         self.assert_shows(b, self.v2, "Virtual-2")
         self.assertEqual(a.monitors().get("Virtual-2"), False)
+
+    def test_a_takes_back_an_output_switched_off_and_on_meanwhile(self):
+        """To A it is another monitor then: the lease that has it ends all the same (Hyprland 0016)."""
+        a, agent, b = self.chain()
+        self.plug(self.v2, False)
+        wait_for(lambda: "Virtual-2" not in b.monitors(), 10, "B to lose its screen")
+        self.plug(self.v2, True)
+        self.assert_shows(b, self.v2, "Virtual-2")
+        a.eval('hl.monitor({ output = "Virtual-2", leasable = false })')
+        kind, _ = agent.next_event()
+        self.assertEqual(kind, AgentChannel.FINISHED)
+        self.assertEqual(b.revoke_drm(), 0)
+        self.assert_shows(a, self.v2, "Virtual-2")
+        self.assertEqual(self.master.lessees(), [])
+
+    def test_an_output_lent_at_runtime_stays_lent_across_a_reload(self):
+        """The configuration read again says where the output goes on the desktop, not that it goes back
+        there (Hyprland 0011): only a rule at runtime does."""
+        config = 'hl.monitor({ output = "Virtual-2", mode = "1024x768@60", position = "3000x0", scale = 1 })\n'
+        a = self.spawn(self.compositor("A", config))
+        fd = os.dup(self.master.fd)
+        self.assertEqual(a.give_drm(fd), 0)
+        os.close(fd)
+        a.wait_ready()
+        wait_for(lambda: a.monitors().get("Virtual-2"), 10, "Virtual-2 on A's desktop")
+        a.eval('hl.monitor({ output = "Virtual-2", inherit = true, leasable = true })')
+        agent = self.start_agent(a)
+        fd = self.granted(agent)
+        b = self.spawn(self.compositor("B"))
+        self.assertEqual(b.give_drm(fd), 0)
+        os.close(fd)
+        b.wait_ready()
+        self.assert_shows(b, self.v2, "Virtual-2")
+        lessees = self.master.lessees()
+
+        # the configuration read again, as it was and saying something else of that output
+        said = a.config.read_text()
+        for text in (said, said.replace("1024x768@60", "800x600@60").replace("3000x0", "1000x0")):
+            a.config.write_text(text)
+            self.assertEqual(a.hyprctl("reload", as_json=False).strip(), "ok")
+            for _ in range(10):
+                self.assertFalse(select.select([agent.channel.sock], [], [], 0.1)[0], "the agent lost its lease")
+                self.assertEqual(self.master.lessees(), lessees, "the lease went")
+                self.assertEqual(a.monitors().get("Virtual-2"), False, "back on A's desktop")
+        self.assert_shows(b, self.v2, "Virtual-2")
+
+        # another rule for it, about something else, leaves it lent; one that takes it back does
+        a.eval('hl.monitor({ output = "Virtual-2", position = "2000x0" })')
+        time.sleep(0.5)
+        self.assertEqual(self.master.lessees(), lessees, "a rule on its position took it back")
+        a.eval('hl.monitor({ output = "Virtual-2", leasable = false })')
+        kind, _ = agent.next_event()
+        self.assertEqual(kind, AgentChannel.FINISHED)
+        self.assertEqual(b.revoke_drm(), 0)
+        self.assert_shows(a, self.v2, "Virtual-2")
+        # and from then on it is the configuration's again
+        self.assertEqual(a.hyprctl("reload", as_json=False).strip(), "ok")
+        time.sleep(0.5)
+        self.assertTrue(a.monitors().get("Virtual-2"), "taken back, it was lent again")
+        where = {m["name"]: (m["width"], m["height"], m["x"], m["y"]) for m in a.hyprctl("monitors", "all")}
+        self.assertEqual(where["Virtual-2"], (800, 600, 1000, 0))
+
+    def test_an_output_the_configuration_lends_is_the_configurations(self):
+        """`leasable` in the configuration, then no more: a reload takes the output back."""
+        a = self.start_a()
+        a.config.write_text(a.config.read_text().replace(A_CONFIG, ""))
+        self.assertEqual(a.hyprctl("reload", as_json=False).strip(), "ok")
+        self.assert_shows(a, self.v2, "Virtual-2")
 
     def test_b_back_from_a_suspend_lights_its_output_again(self):
         a, _, b = self.chain()
@@ -284,6 +406,101 @@ class LeasableOutput(Case):
         b2.wait_ready()
         self.assert_shows(b2, self.v2, "Virtual-2")
 
+    def test_what_a_lessee_leaves_on_a_screen_goes_with_its_lease(self):
+        """A lessee can show any framebuffer of the card, A's too, and that one does not go away
+        with its file. (With Hyprseat's daemon a lessee that tries is killed; the picture is there
+        by then: test_daemon.)"""
+        a = self.start_a()
+        agent = self.start_agent(a)
+        theirs = self.master.scanout(self.v1)
+
+        def show(lease):
+            self.assertEqual(drm.show(lease, self.v2, theirs), 0)
+            self.assertEqual(self.master.scanout(self.v2), theirs)
+
+        # it goes by itself
+        lease = self.granted(agent)
+        show(lease)
+        os.close(lease)
+        self.dark("after its lessee")
+        self.assertEqual(agent.next_event()[0], AgentChannel.FINISHED)
+
+        # the agent asked for it again; now it is there still when A revokes its lease
+        lease = self.granted(agent)
+        show(lease)
+        agent.kill(signal.SIGKILL)
+        wait_for(lambda: self.master.lessees() == [], 10, "A to revoke the lease of a dead client")
+        self.dark("after its lease")
+        os.close(lease)
+
+        # what others left there while A was away, as the console does across a VT switch
+        show(self.master.fd)
+        self.assertEqual(a.supervisor.request(Supervisor.RESUMED), 0)
+        self.dark("as A comes back")
+        self.assert_shows(a, self.v1, "Virtual-1")
+
+    def test_a_lessees_picture_that_takes_its_time_holds_nobody_up(self):
+        """A flip waits for what is drawn in it, and the lease can end meanwhile. Here it waits for the
+        next frame, on a screen whose frames last two seconds."""
+        a = self.start_a()
+        agent = self.start_agent(a)
+        theirs = self.master.scanout(self.v1)
+        lease = self.granted(agent)
+        self.addCleanup(os.close, lease)
+        self.assertEqual(drm.show(lease, self.v2, theirs, clock=545), 0)
+        self.assertEqual(drm.flip(lease, self.v2, theirs), 0)
+        self.assertEqual(drm.flip(lease, self.v2, theirs), -errno.EBUSY, "the first waits")
+        agent.kill(signal.SIGKILL)
+        slowest, end = 0, time.monotonic() + 3
+        while time.monotonic() < end:
+            asked = time.monotonic()
+            self.assertIsNotNone(a.hyprctl("version"))
+            slowest = max(slowest, time.monotonic() - asked)
+        self.assertLess(slowest, 1, "seconds that A's desktop stood still")
+        self.assertEqual(self.master.lessees(), [])
+        self.dark("once the flip is over")
+
+    def test_a_lives_when_the_kernel_refuses_it_a_lease(self):
+        """As it does while A is on another VT, and a seat starts or its user signs out."""
+        a = self.start_a()
+        self.master.away()
+        agent = self.start_agent(a)
+        self.assertEqual(agent.next_event(), (AgentChannel.DENIED, -1))
+        self.back(a)
+        agent.request()
+        os.close(self.granted(agent))
+        self.assertTrue(a.alive())
+
+    def test_a_lease_that_ends_while_a_is_away_ends_as_it_comes_back(self):
+        """On another VT A is told nothing of its lessees, and may not revoke a lease."""
+        a = self.start_a()
+        agent = self.start_agent(a)
+        theirs = self.master.scanout(self.v1)
+
+        # its lessee goes, and its screen shows A's picture
+        lease = self.granted(agent)
+        self.assertEqual(drm.show(lease, self.v2, theirs), 0)
+        self.master.away()
+        os.close(lease)
+        with self.assertRaises(TimeoutError):
+            agent.next_event(1)
+        self.back(a)
+        self.dark("as A comes back")
+        self.assertEqual(agent.next_event()[0], AgentChannel.FINISHED)
+
+        # A ends the lease, its lessee still there
+        lease = self.granted(agent)
+        self.addCleanup(os.close, lease)
+        self.assertEqual(drm.show(lease, self.v2, theirs), 0)
+        self.master.away()
+        agent.kill(signal.SIGKILL)
+        time.sleep(1)
+        self.back(a)
+        wait_for(lambda: self.master.lessees() == [], 5, "A to revoke the lease of a dead client")
+        self.dark("after its lease")
+        # and it is there for the next one
+        os.close(self.granted(self.start_agent(a)))
+
     def test_permission_is_enforced(self):
         config = A_CONFIG + (
             'hl.config({ ecosystem = { enforce_permissions = true } })\n'
@@ -297,8 +514,44 @@ class LeasableOutput(Case):
         self.assertEqual(self.master.lessees(), [])
 
 
-
 SECOND = drm.find_test_card("hyprseat-test2")
+
+
+@unittest.skipIf(SKIP or not SECOND, SKIP or "no second VKMS device (sudo tests/e2e/vkms.sh up)")
+class AnyCrtc(Lent):
+    """A card whose CRTCs can drive any of its connectors, as real ones do."""
+
+    CARD = "hyprseat-test2"
+
+    def setUp(self):
+        super().setUp()
+        self.v2, self.v1 = self.v1, self.v2  # the seat's comes first, and so does its CRTC
+
+    def assert_shows(self, comp, pipe, name):
+        """The CRTC it shows it with."""
+        wait_for(lambda: comp.monitors().get(name), 10, f"{comp.name} to show {name}")
+
+        def crtc():
+            now = self.master.crtc_of(pipe)
+            return now if now and self.master.lit(now) else None
+        return wait_for(crtc, 10, f"a signal on {name}")
+
+    def test_a_lease_keeps_its_crtc_while_its_screen_is_off(self):
+        if not self.master.any_crtc():
+            self.skipTest("each connector of the second test card has one CRTC (sudo tests/e2e/vkms.sh down, and up)")
+        a, _, b = self.chain()
+        seats = self.assert_shows(b, self.v2, self.v2.name)
+        # the seat's monitor is switched off, and then A's goes and comes back
+        self.plug(self.v2, False)
+        wait_for(lambda: self.v2.name not in b.monitors(), 10, "B to lose its screen")
+        self.plug(self.v1, False)
+        wait_for(lambda: self.v1.name not in a.monitors(), 10, "A to lose its screen")
+        self.plug(self.v1, True)
+        self.assertNotEqual(self.assert_shows(a, self.v1, self.v1.name), seats, "A took the seat's CRTC")
+        self.plug(self.v2, True)
+        self.assertEqual(self.assert_shows(b, self.v2, self.v2.name), seats)
+        self.assertNotEqual(self.assert_shows(a, self.v1, self.v1.name), seats)
+        self.assertEqual(len(self.master.lessees()), 1)
 
 
 @unittest.skipIf(SKIP or not SECOND, SKIP or "no second VKMS device (sudo tests/e2e/vkms.sh up)")

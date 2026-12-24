@@ -1,9 +1,12 @@
 """Minimal libdrm bindings (ctypes) for the end-to-end tests: be the DRM master of the test
 device, create and revoke leases, and observe what is being scanned out."""
 
+import contextlib
 import ctypes
 import ctypes.util
+import fcntl
 import os
+import threading
 import time
 from dataclasses import dataclass
 
@@ -16,6 +19,7 @@ DRM_MODE_CONNECTOR_VIRTUAL = 15
 DRM_MODE_OBJECT_PLANE = 0xEEEEEEEE
 PLANE_TYPE_PRIMARY = 1
 DRM_CLIENT_CAP_UNIVERSAL_PLANES = 2
+SET_MASTER, DROP_MASTER = 0x641E, 0x641F
 
 
 class _Res(ctypes.Structure):
@@ -60,6 +64,21 @@ class _Plane(ctypes.Structure):
     ]
 
 
+class _Mode(ctypes.Structure):
+    _fields_ = [
+        ("clock", ctypes.c_uint32), ("timings", ctypes.c_uint16 * 10), ("vrefresh", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32), ("type", ctypes.c_uint32), ("name", ctypes.c_char * 32),
+    ]
+
+
+class _Crtc(ctypes.Structure):
+    _fields_ = [
+        ("crtc_id", ctypes.c_uint32), ("buffer_id", ctypes.c_uint32), ("x", ctypes.c_uint32), ("y", ctypes.c_uint32),
+        ("width", ctypes.c_uint32), ("height", ctypes.c_uint32), ("mode_valid", ctypes.c_int), ("mode", _Mode),
+        ("gamma_size", ctypes.c_int),
+    ]
+
+
 class _ObjectProps(ctypes.Structure):
     _fields_ = [("count_props", ctypes.c_uint32), ("props", _u32p), ("prop_values", ctypes.POINTER(ctypes.c_uint64))]
 
@@ -100,6 +119,12 @@ _listLessees = _sig("drmModeListLessees", ctypes.POINTER(_LesseeList), ctypes.c_
 _free = _sig("drmFree", None, ctypes.c_void_p)
 _setCrtc = _sig("drmModeSetCrtc", ctypes.c_int, ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
                 _u32p, ctypes.c_int, ctypes.c_void_p)
+_getFB2 = _sig("drmModeGetFB2", ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32)
+_getCrtc = _sig("drmModeGetCrtc", ctypes.POINTER(_Crtc), ctypes.c_int, ctypes.c_uint32)
+_freeCrtc = _sig("drmModeFreeCrtc", None, ctypes.POINTER(_Crtc))
+_pageFlip = _sig("drmModePageFlip", ctypes.c_int, ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p)
+_dropMaster = _sig("drmDropMaster", ctypes.c_int, ctypes.c_int)
+_setMaster = _sig("drmSetMaster", ctypes.c_int, ctypes.c_int)
 
 
 @dataclass(frozen=True)
@@ -151,6 +176,15 @@ class Master:
         if ret < 0:
             raise OSError(-ret, f"drmModeSetCrtc({pipe.crtc}, off)")
 
+    def away(self):
+        """What a VT switch does to the primary seat's compositor: not the card's master until `back`."""
+        if _dropMaster(self.fd) != 0:
+            raise OSError(ctypes.get_errno(), "drmDropMaster")
+
+    def back(self):
+        if _setMaster(self.fd) != 0:
+            raise OSError(ctypes.get_errno(), "drmSetMaster")
+
     def close(self):
         if self.fd >= 0:
             os.close(self.fd)
@@ -171,7 +205,7 @@ class Master:
         return None
 
     def pipes(self):
-        """Connected connectors, each with the CRTC and primary plane that can drive it."""
+        """Connected connectors, each with a CRTC and primary plane that can drive it, no two the same."""
         res = _getResources(self.fd)
         planes = _getPlaneResources(self.fd)
         if not res or not planes:
@@ -189,7 +223,7 @@ class Master:
                         if possible & (1 << idx):
                             primaries.setdefault(idx, pid)
 
-            result = []
+            result, used = [], set()
             for i in range(res.contents.count_connectors):
                 conn = _getConnector(self.fd, res.contents.connectors[i])
                 c = conn.contents
@@ -199,7 +233,8 @@ class Master:
                     enc = _getEncoder(self.fd, c.encoders[0])
                     possible = enc.contents.possible_crtcs
                     _freeEncoder(enc)
-                    idx = next(k for k in range(len(crtcs)) if possible & (1 << k))
+                    idx = next(k for k in range(len(crtcs)) if possible & (1 << k) and k not in used)
+                    used.add(idx)
                     kind = "Virtual" if c.connector_type == DRM_MODE_CONNECTOR_VIRTUAL else f"type{c.connector_type}"
                     result.append(Pipe(f"{kind}-{c.connector_type_id}", c.connector_id, crtcs[idx], primaries[idx]))
                 finally:
@@ -241,6 +276,141 @@ class Master:
             return plane.contents.fb_id if plane.contents.crtc_id == pipe.crtc else 0
         finally:
             _freePlane(plane)
+
+    def lit(self, crtc):
+        """Whether the CRTC has a mode: the monitor on it a signal, with a picture or black."""
+        now = _getCrtc(self.fd, crtc)
+        try:
+            return bool(now.contents.mode_valid)
+        finally:
+            _freeCrtc(now)
+
+    def any_crtc(self):
+        """Whether every CRTC of the card can drive every connector."""
+        res = _getResources(self.fd)
+        encoders = [_getEncoder(self.fd, res.contents.encoders[i]) for i in range(res.contents.count_encoders)]
+        every = (1 << res.contents.count_crtcs) - 1
+        _freeResources(res)
+        try:
+            return all(e.contents.possible_crtcs == every for e in encoders)
+        finally:
+            for e in encoders:
+                _freeEncoder(e)
+
+    def crtc_of(self, pipe):
+        """The CRTC that drives the pipe's connector now, 0 for none: another than the pipe's too, on a
+        card where any can."""
+        conn = _getConnector(self.fd, pipe.connector)
+        encoder = conn.contents.encoder_id
+        _freeConnector(conn)
+        if not encoder:
+            return 0
+        enc = _getEncoder(self.fd, encoder)
+        try:
+            return enc.contents.crtc_id
+        finally:
+            _freeEncoder(enc)
+
+
+@contextlib.contextmanager
+def keeps_its_signal(master, pipe):
+    """That the pipe's monitor has a signal all the while. Without one, for a few hundredths of a second
+    too, a monitor goes dark for seconds, or looks for another input."""
+    dark, over = [], threading.Event()
+
+    def look():
+        while not over.wait(0.002):
+            if not master.lit(pipe.crtc):
+                dark.append(time.monotonic())
+
+    looking = threading.Thread(target=look, daemon=True)
+    looking.start()
+    try:
+        yield
+    finally:
+        over.set()
+        looking.join()
+    if dark:
+        raise AssertionError(f"{pipe.name} had no signal for {(dark[-1] - dark[0]) * 1000:.0f} ms")
+
+
+class Elsewhere:
+    """Another session is in front (a console switch): logind takes the card from the compositor whose
+    `master` it was, and this session's has it, until `leave`. For root."""
+
+    def __init__(self, path, master):
+        self.master = master
+        fcntl.ioctl(master.fd, DROP_MASTER)
+        self.fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+        if not _isMaster(self.fd):
+            self.leave()
+            raise RuntimeError(f"{path}: another process is its DRM master now")
+
+    def look(self):
+        """It looks at the card's connectors, as every compositor does at a hotplug: only so does VKMS learn
+        what is plugged in (other cards do in their interrupt)."""
+        res = _getResources(self.fd)
+        for i in range(res.contents.count_connectors):
+            _freeConnector(_getConnector(self.fd, res.contents.connectors[i]))
+        _freeResources(res)
+
+    def leave(self):
+        fcntl.ioctl(self.fd, DROP_MASTER)
+        fcntl.ioctl(self.master.fd, SET_MASTER)
+        os.close(self.fd)
+
+
+def held_lease(pid):
+    """A copy of the lease that the process `pid` drives its screens through; for root."""
+    process = os.pidfd_open(pid)
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            if not os.readlink(f"/proc/{pid}/fd/{fd}").startswith("/dev/dri/card"):
+                continue
+            copy = ctypes.CDLL(None).syscall(438, process, int(fd), 0)  # pidfd_getfd
+            if copy >= 0 and _isMaster(copy):  # not the card itself, opened for its buffers
+                return copy
+            if copy >= 0:
+                os.close(copy)
+    finally:
+        os.close(process)
+    return None
+
+
+def framebuffers(fd):
+    """The card's framebuffers that `fd` gets hold of, by asking for each number."""
+    found = []
+    for i in range(1, 1024):
+        fb = _getFB2(fd, i)
+        if fb:
+            found.append(i)
+            _free(fb)
+    return found
+
+
+def asked(fd, request):
+    """What the kernel answers `fd` to a request, by its number, with nothing in it: an errno, or 0.
+    Not for a card in use: some drivers do as they are asked all the same."""
+    nothing = ctypes.create_string_buffer(128)
+    ask = ctypes.CDLL(None, use_errno=True).ioctl
+    return ctypes.get_errno() if ask(fd, ctypes.c_ulong(3 << 30 | 128 << 16 | ord("d") << 8 | request), nothing) else 0
+
+
+def show(fd, pipe, fb, clock=None):
+    """Puts framebuffer `fb` on the pipe's screen, in its first mode (its pixel clock `clock` kHz
+    instead: a slow one makes frames that last); what the kernel answers."""
+    conn = _getConnector(fd, pipe.connector)
+    try:
+        mode = _Mode.from_buffer_copy(ctypes.string_at(conn.contents.modes, ctypes.sizeof(_Mode)))
+    finally:
+        _freeConnector(conn)
+    mode.clock = clock or mode.clock
+    return _setCrtc(fd, pipe.crtc, fb, 0, 0, (ctypes.c_uint32 * 1)(pipe.connector), 1, ctypes.byref(mode))
+
+
+def flip(fd, pipe, fb):
+    """Has framebuffer `fb` shown from the pipe's next frame on; what the kernel answers, at once."""
+    return _pageFlip(fd, pipe.crtc, fb, 0, None)
 
 
 def find_test_card(name="hyprseat-test"):

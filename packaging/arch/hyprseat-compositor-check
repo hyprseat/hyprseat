@@ -1,16 +1,22 @@
 #!/bin/sh
 # What `hyprseat doctor` checks of the compositor, for pacman's hook (hyprseat-compositor.hook):
-# that Hyprseat's Hyprland loads, every library found and every symbol bound (a library can keep
-# its name and lose a symbol). Its --version only prints, root or not. A warning, never a failure:
-# the transaction is done by then.
+# that Hyprseat's Hyprland loads, and the hyprctl the login screen lends through: every library
+# found and every symbol bound (a library can keep its name and lose a symbol). Both only print,
+# root or not. A warning, never a failure: the transaction is done by then.
 #
-#   hyprseat-compositor-check [<compositor>]
-hyprland=${1:-/opt/hyprseat/bin/Hyprland}
-[ -x "$hyprland" ] || exit 0
-if err=$(LD_BIND_NOW=1 "$hyprland" --version 2>&1 >/dev/null); then
-    exit 0
+#   hyprseat-compositor-check [<directory of the two>]
+bin=${1:-/opt/hyprseat/bin}
+[ -x "$bin/Hyprland" ] || exit 0
+if err=$(LD_BIND_NOW=1 "$bin/Hyprland" --version 2>&1 >/dev/null); then
+    program=hyprctl
+    err=$(LD_BIND_NOW=1 "$bin/hyprctl" --help 2>&1 >/dev/null)
+    # its --help ends with 1 when all is well; what the loader refuses ends with 127
+    [ $? -gt 1 ] || exit 0
+else
+    program=Hyprland
 fi
-echo "warning: Hyprseat's Hyprland does not start: $(printf '%s\n' "$err" | head -n 1)"
-echo "warning: the seats and the login screen need it: rebuild hyprseat-compositor (or -git) against"
-echo "warning: the libraries now installed, or update it; then \`hyprseat doctor\` says whether it starts"
+echo "warning: Hyprseat's $program does not start: $(printf '%s\n' "$err" | head -n 1)"
+echo "warning: the seats and the login screen need it: rebuild hyprseat-compositor and hyprseat (or the"
+echo "warning: -git ones) against the libraries now installed, or update them; then \`hyprseat doctor\`"
+echo "warning: says whether it starts"
 exit 0

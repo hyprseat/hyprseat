@@ -18,6 +18,7 @@ Item {
     Accessible.name: label
     Accessible.checked: checked
     Accessible.checkable: true
+    Accessible.onPressAction: toggled(!checked)
     Accessible.onToggleAction: toggled(!checked)
     Keys.onSpacePressed: toggled(!checked)
     Keys.onReturnPressed: toggled(!checked)

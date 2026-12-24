@@ -41,6 +41,10 @@ you have screens for.
 > Hyprland 0.57 with the patches in `patches/`). Expect rough edges and keep a way back: the
 > built-in keyboard and touchpad are never taken.
 
+<p align="center">
+  <img src="site/src/assets/shots/en/seats.webp" width="860" alt="Hyprseat's Seats page: five seats in one room, each screen in its seat's colour, two screens free">
+</p>
+
 ## Features
 
 **Seats**
@@ -56,7 +60,8 @@ you have screens for.
   another seat while it is in use.
 - Share a device with the seats you choose: a headset, a webcam, a USB stick, read-only for some.
 - A device unplugged and plugged back on the same port stays with its seat.
-- Bluetooth keyboards and mice, paired from your desktop, go to a seat by their address.
+- Bluetooth keyboards and mice, paired from your desktop, go to a seat by their address, even before
+  you turn them on.
 
 **Sound and storage**
 - A monitor's HDMI audio follows the seat that holds it, or goes wherever you send it.
@@ -98,6 +103,7 @@ flowchart LR
 | A monitor lent to a seat on the same NVIDIA GPU, without logout | ✅ | ✅ |
 | Login screen, login and logout with a real keyboard | ✅ | ✅ |
 | Input isolated per seat, by device or by port | ✅ | ✅ |
+| What is typed at a seat stays out of the computer's text console (emulated keyboards) | | ✅ |
 | A seat survives losing its lease agent | ✅ | ✅ |
 | A seat survives your compositor crashing | | ✅ |
 | Suspend and resume with a seat running; seat users can't suspend | ✅ | ✅ |
@@ -136,9 +142,13 @@ From source, you need:
 - Hyprland 0.57 and Aquamarine 0.16 with the patch series in `patches/` (also the `hyprseat/*`
   branches of the `hyprseat/Hyprland` and `hyprseat/aquamarine` forks), built for `/opt/hyprseat`
   next to your own Hyprland, which stays as it is;
-- SDDM's greeter (`sddm-greeter-qt6`), polkit, systemd-logind, PipeWire, a Rust toolchain;
-- for the interface, Quickshell 0.2 or newer and the Material Symbols font
-  (`ttf-material-symbols-variable`); for a seat's screen while it starts and ends, pango and cairo.
+- SDDM and its greeter (`sddm-greeter-qt6`), uwsm (the **Hyprland (Hyprseat)** session starts through
+  it), polkit, systemd-logind, PipeWire with `pipewire-pulse` (the seats' sound), libbpf 1.4 or
+  newer, a Rust toolchain and clang; a kernel with BPF's security module (`bpf` in
+  `/sys/kernel/security/lsm`), which keeps each seat from the other screens' pictures;
+- for the interface, Quickshell 0.2 or newer, the Material Symbols font
+  (`ttf-material-symbols-variable`) and `notify-send` (libnotify); for a seat's screen while it starts
+  and ends, pango and cairo.
 
 ```sh
 scripts/build-compositor.sh ~/hyprseat-stage      # Aquamarine and Hyprland, patched (as you, a few minutes)
@@ -152,11 +162,13 @@ configuration, on the patched compositor; the stock session stays there as a way
 `install.sh` puts the daemon, the CLI and their helpers in `/opt/hyprseat/bin` (with `hyprseat`
 and `hyprseat-app` in `/usr/local/bin`), the interface in `/etc/xdg/quickshell/hyprseat`, enables
 `hyprseatd.service`, and the user services that lend your screens and start the interface with
-your session (Hyprland under uwsm; without it, `hyprseat-app --background` in your autostart). It makes two system accounts, `hyprseat-audio` (the
+your session (Hyprland under uwsm). It makes two system accounts, `hyprseat-audio` (the
 sound broker) and `hyprseat-greeter` (the seats' login screens), makes you the admin of a new
 policy, and adds a man page (`man hyprseat`) and shell completions. It changes no configuration of
-yours. `sudo scripts/install.sh uninstall` takes it away again, and `sudo scripts/dev-install.sh
-uninstall` the compositor too.
+yours. The guide says how to
+[update it](https://hyprseat.github.io/hyprseat/start/install/#updating-from-source).
+`sudo scripts/install.sh uninstall` takes it away again, and `sudo scripts/dev-install.sh
+uninstall` the compositor too; the policy (`/etc/hyprseat`) stays.
 
 Whoever sits at a seat signs in with an ordinary account of this computer, added as a seat user:
 People in the interface, or `hyprseat policy add user <name>`.
@@ -168,24 +180,28 @@ its Settings. Its words are in `gui/po/`: `scripts/po-update.sh` collects new on
 
 ```sh
 hyprseat doctor                     # 1. what is missing (changes nothing)
-hyprseat devices                    # 2. the USB devices and ports you can give away
-hyprseat lend HDMI-A-1             # 3. take a monitor off your desktop, for the seats
-hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 4. a seat
+hyprseat policy add user alice      # 2. an account that may sit at a seat (not an admin's)
+hyprseat devices                    # 3. the USB devices and ports you can give away
+hyprseat lend HDMI-A-1              # 4. take a monitor off your desktop, for the seats
+hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 5. a seat
 hyprseat status
 ```
 
 The TV now shows a login screen, driven by the mouse on `3-7` and whatever is plugged into port
-`3-10`. `hyprseat stop tv` gives the devices back; the TV stays free for the next seat.
+`3-10`: `alice` signs in there. `hyprseat stop tv` gives the devices back; the TV stays free for the
+next seat.
 
 The interface does the same with a few clicks: `hyprseat-app` opens its window, then New seat (you
 pick the keyboard and the mouse by using them). It is a Quickshell configuration (`qs -c
 hyprseat`), in the colours of your desktop: a window, a quick panel by your bar, the notices, and
 an icon in the bar's tray where it has one (a StatusNotifierItem: Waybar, Caelestia, KDE…), whose
-click opens the panel. Whoever sits at a seat gets the same, started by the daemon in their
-desktop: their sticks, sound, Eject, Lock and Sign out. On yours, the user services
-`hyprseat-provide` and `hyprseat-panel` (in `packaging/systemd/user`) start with the session under
-uwsm. Its shortcuts (Super+Alt+P the panel, Super+Alt+H the window) and window rules are added to
-Hyprland while it runs, never written into your configuration: `hyprseat pieces` prints them.
+click opens the panel. An admin's has the setups, the seats, the screens to lend, the login screen's
+switch and New seat; whoever sits at a seat gets their own, started by the daemon in their desktop:
+their sticks to open and eject, the volume, the seat's devices, what is shared with them, Lock and
+Sign out. On your desktop, the user services `hyprseat-provide` and `hyprseat-panel` (in
+`packaging/systemd/user`) start with the session under uwsm. Its shortcuts (Super+Alt+P the panel,
+Super+Alt+H the window) and window rules are added to Hyprland while it runs, never written into
+your configuration: `hyprseat pieces` prints them.
 
 Its colours come from the first it finds of Caelestia's scheme, matugen, wallust or pywal, your
 GTK accent and Hyprland's border colour. For matugen, add its template to
@@ -197,12 +213,14 @@ input_path = "/opt/hyprseat/share/hyprseat/matugen/hyprseat.json"
 output_path = "~/.local/state/hyprseat/matugen.json"
 ```
 
-The app's Settings are each person's own (`~/.config/hyprseat/app.json`): language, size (the text,
-icons and controls together, 90% to 200%), colours, the tray icon, whether the panel shows itself
-for a USB stick. Admins also find this computer's there: **the login screen lends screens** puts
+The app's Settings are each person's own (`~/.config/hyprseat/app.json`): colours, language, size
+(the text, icons and controls together: 90%, 100% or 115%), what the panel shows and where it opens.
+Two things are set only in that file: another size, up to 200%, and no tray icon
+([the keys](https://hyprseat.github.io/hyprseat/reference/settings/)).
+Admins also find this computer's there: **the login screen lends screens** puts
 SDDM's login screen on Hyprseat's compositor, so that the seats keep their screens while nobody is
-signed in (`docs/design/arbiter.md`); the same as `sudo hyprseat login-screen on|off`, from the
-next time the login screen starts.
+signed in (`docs/design/arbiter.md`); the same as `sudo hyprseat login-screen on|off`. It takes effect
+once SDDM or the computer restarts, or from the second sign-out.
 
 ## Commands
 

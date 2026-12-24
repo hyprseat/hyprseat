@@ -172,7 +172,8 @@ Page {
     // what a first seat would have: a free screen, a free keyboard and mouse, someone to sit
     readonly property var readiness: {
         const free = Service.outputs.filter(o => o.connected && !o.seat);
-        const freeDev = Service.devices.filter(d => d.present && d.selectable && !d.seat && !d.hub && d.removable !== "fixed");
+        // those here before the Bluetooth ones that are off: a seat can have these too
+        const freeDev = Service.devices.filter(d => (d.present || Model.off(d)) && d.selectable && !d.seat && !d.hub && d.removable !== "fixed").sort((a, b) => b.present - a.present);
         const kb = freeDev.filter(d => (d.kinds || []).includes("keyboard"));
         const ms = freeDev.filter(d => (d.kinds || []).some(k => k === "pointer" || k === "touchpad"));
         const out = [];
@@ -195,7 +196,7 @@ Page {
             ok: true,
             icon: "check_circle",
             title: T.tr("A free keyboard and mouse"),
-            sub: T.f("{keyboard} and {mouse}, on ports {a} and {b}", { keyboard: kb[0].name, mouse: ms[0].name, a: Model.port(kb[0]), b: Model.port(ms[0]) })
+            sub: kb[0].present && ms[0].present ? T.f("{keyboard} and {mouse}, on ports {a} and {b}", { keyboard: kb[0].name, mouse: ms[0].name, a: Model.port(kb[0]), b: Model.port(ms[0]) }) : T.list([Model.nameNow(kb[0]), Model.nameNow(ms[0])])
         } : {
             icon: "warning",
             title: T.tr("No free keyboard or mouse"),
@@ -205,7 +206,7 @@ Page {
             info: true,
             icon: "info",
             title: T.tr("Who sits there"),
-            sub: T.tr("Someone from People, or anyone with the login screen")
+            sub: T.tr("Someone from People, or any seat user with the login screen")
         });
         return out;
     }
@@ -224,6 +225,7 @@ Page {
         Layout.fillWidth: true
         visible: page.seats.length > 0
         dense: page.view === "list"
+        tight: page.narrow
         selected: page.selected
         onPicked: n => page.selected = n
     }
@@ -291,6 +293,7 @@ Page {
                         kind: "ghost"
                         size: "sm"
                         text: T.tr("Forget")
+                        Accessible.name: T.f("Forget {seat}", { seat: gone.modelData.seat })
                         onClicked: Service.ask("forget", { seat: gone.modelData.seat }, () => Service.ask("recent", null, a => Service.recent = a.recent || []))
                     }
                     Btn {
@@ -299,6 +302,7 @@ Page {
                         size: "sm"
                         icon: "replay"
                         text: T.tr("Restart as it was")
+                        Accessible.name: T.f("Restart {seat} as it was", { seat: gone.modelData.seat })
                         busy: !!Actions.busy[gone.modelData.seat]
                         onClicked: Actions.start(gone.modelData, ok => {
                             if (ok)

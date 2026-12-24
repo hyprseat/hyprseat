@@ -111,6 +111,30 @@ class Bus:
         return head[1], named, values
 
     def call(self, dest, path, method, sig="", *args):
+        answer, = self.calls([(dest, path, method, sig, *args)])
+        if isinstance(answer, LookupError):
+            raise answer
+        return answer
+
+    def calls(self, several):
+        """The answers to all of them, asked at once; one that failed is a LookupError."""
+        answers = []
+        # a program may wait for 128 answers at a time, the bus says
+        for i in range(0, len(several), 100):
+            asked = [self._ask(*one) for one in several[i:i + 100]]
+            waiting = set(asked)
+            came = {}
+            while waiting:
+                kind, named, values = self._message()
+                serial = named.get(5)
+                if serial not in waiting:
+                    continue  # a signal, or the answer to a call given up
+                waiting.remove(serial)
+                came[serial] = LookupError(f"{named.get(4)}: {values[:1]}") if kind == 3 else values[0] if len(values) == 1 else values
+            answers += [came[serial] for serial in asked]
+        return answers
+
+    def _ask(self, dest, path, method, sig="", *args):
         self.serial += 1
         iface, _, member = method.rpartition(".")
         body, fields = bytearray(), bytearray()
@@ -121,39 +145,32 @@ class Bus:
                 write(fields, kind, (value,))
         head = struct.pack("<cBBBIII", b"l", 1, 0, 1, len(body), self.serial, len(fields))
         self.sock.sendall(head + fields + bytes(-len(fields) % 8) + body)
-        while True:
-            kind, named, values = self._message()
-            if named.get(5) != self.serial:
-                continue  # a signal, or the answer to a call given up
-            if kind == 3:
-                raise LookupError(f"{method}: {named.get(4)}: {values[:1]}")
-            return values[0] if len(values) == 1 else values
+        return self.serial
 
 
 STATES = {4: "checked", 5: "collapsed", 7: "editable", 8: "enabled", 10: "expanded", 11: "focusable", 12: "focused",
           16: "modal", 20: "pressed", 23: "selected", 24: "sensitive", 25: "showing", 30: "visible", 41: "checkable",
           43: "read-only"}
+A11Y, GET = "org.a11y.atspi.Accessible", "org.freedesktop.DBus.Properties.Get"
 
 
 class Thing:
     """Something on the screen: `name`, `role`, `about` (its description), `states`, `box` (x, y, width,
-    height in its window), `children`, `parent`, `window` (the one it is in)."""
+    height in its window), `children`, `parent`, `window` (the one it is in), `path` (to ask it more)."""
 
-    def __init__(self, bus, dest, path, parent=None):
-        a11y = "org.a11y.atspi.Accessible"
-        get = "org.freedesktop.DBus.Properties.Get"
-        self.parent = parent
-        self.name = bus.call(dest, path, get, "ss", a11y, "Name")
-        self.about = bus.call(dest, path, get, "ss", a11y, "Description")
-        self.role = bus.call(dest, path, a11y + ".GetRoleName")
-        low, high = bus.call(dest, path, a11y + ".GetState")
+    # 0, "in the screen's": on Wayland a program knows no more than its own window. (1, "in the
+    # window's", starts again from each dialog inside it.)
+    ASKED = ((GET, "ss", A11Y, "Name"), (GET, "ss", A11Y, "Description"), (A11Y + ".GetRoleName",), (A11Y + ".GetState",),
+             ("org.a11y.atspi.Component.GetExtents", "u", 0), (A11Y + ".GetChildren",))
+
+    def __init__(self, path, answers, parent=None):
+        """From the answers to ASKED."""
+        self.path = path
+        self.name, self.about, self.role, (low, high), box, self.within = answers
         self.states = {word for bit, word in STATES.items() if (low | high << 32) >> bit & 1}
-        try:
-            self.box = tuple(bus.call(dest, path, "org.a11y.atspi.Component.GetExtents", "u", 1))
-        except LookupError:
-            self.box = (0, 0, 0, 0)
+        self.box = (0, 0, 0, 0) if isinstance(box, LookupError) else tuple(box)
+        self.parent, self.children = parent, []
         self.window = self if self.role in ("frame", "window", "dialog") and not (parent and parent.window) else parent and parent.window
-        self.children = [Thing(bus, *child, self) for child in bus.call(dest, path, a11y + ".GetChildren")]
 
     def all(self):
         yield self
@@ -177,9 +194,25 @@ class Thing:
 
 
 def applications(bus):
-    """Every program on the accessibility bus, with all that is in it."""
+    """Every program on the accessibility bus, with all that is in it: read a level at a time, all of
+    it asked at once (one thing after the other takes a program some hundred milliseconds)."""
     root = "/org/a11y/atspi/accessible/root"
-    return [Thing(bus, *app) for app in bus.call("org.a11y.atspi.Registry", root, "org.a11y.atspi.Accessible.GetChildren")]
+    found = []
+    level = [(None, app) for app in bus.call("org.a11y.atspi.Registry", root, A11Y + ".GetChildren")]
+    while level:
+        answers = bus.calls([(*path, *question) for _, path in level for question in Thing.ASKED])
+        below = []
+        for i, (parent, path) in enumerate(level):
+            of_it = answers[i * len(Thing.ASKED):(i + 1) * len(Thing.ASKED)]
+            # (what has no place on the screen answers all but that)
+            gone = next((a for a in of_it[:4] + of_it[5:] if isinstance(a, LookupError)), None)
+            if gone:
+                raise gone
+            thing = Thing(path, of_it, parent)
+            (parent.children if parent else found).append(thing)
+            below += [(thing, child) for child in thing.within]
+        level = below
+    return found
 
 
 def show(thing, everything=False, depth=0):

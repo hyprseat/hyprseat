@@ -19,10 +19,12 @@ use std::path::Path;
 pub const FILE: &str = "seats.json";
 /// The layout it is written in (`files`).
 pub const VERSION: u32 = 1;
-/// Descriptors a seat may hand over at most, and seats at most: the unit's
-/// `FileDescriptorStoreMax=` is their product.
+/// Descriptors a seat may hand over at most, seats at most, and descriptors of the guard's, of which
+/// there are two for a moment when one daemon follows another: the unit's `FileDescriptorStoreMax=`
+/// has room for all.
 pub const MAX_FDS_PER_SEAT: usize = 32;
 pub const SEATS: usize = 16;
+pub const GUARD_FDS: usize = 16;
 
 /// An input node: (major, minor) of the device, then the (dev, ino) of its file.
 pub type Node = (u32, u32, u64, u64);
@@ -62,6 +64,9 @@ pub struct SeatRecord {
     pub declined: Vec<Node>,
     /// Given to it: protocol id, claim, node. Our copy of each is `input.<pid>.<id>`.
     pub inputs: Vec<(u32, String, Node)>,
+    /// The ids of those held as they should be (`hold.rs`). 1.0.0-beta.1 held none, and says nothing.
+    #[serde(default)]
+    pub held: Vec<u32>,
     /// Cards by slot, and whether it holds that lease.
     pub cards: Vec<(u64, bool)>,
     /// The lease agent's channel is in the store (`agent`): the seat has its output.
@@ -76,13 +81,27 @@ pub fn fd_name(id: &str, what: &str) -> String {
 }
 
 /// Whether descriptors can be handed over: we run under systemd, with a store big enough for
-/// every seat (systemd says how big in `FDSTORE`).
+/// every seat. The guard goes into the same one: an older unit, without the room for it, had that
+/// for the seats, which never fill it.
 pub fn available() -> bool {
-    std::env::var_os("NOTIFY_SOCKET").is_some()
-        && std::env::var("FDSTORE")
-            .ok()
-            .and_then(|n| n.parse::<usize>().ok())
-            .is_some_and(|n| n >= SEATS * MAX_FDS_PER_SEAT)
+    std::env::var_os("NOTIFY_SOCKET").is_some() && room() >= SEATS * MAX_FDS_PER_SEAT
+}
+
+/// How many descriptors systemd's store takes, as it says itself; 0 without one.
+fn room() -> usize {
+    let n = std::env::var("FDSTORE").ok();
+    n.and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// Under systemd without the store our unit asks for: what that means, and what to do.
+pub fn unavailable() -> Option<String> {
+    (std::env::var_os("NOTIFY_SOCKET").is_some() && !available()).then(|| {
+        format!(
+            "a restart or a crash of the service will end the seats: systemd keeps {} descriptors for it, and hyprseatd.service asks for {}. An older unit runs: systemctl daemon-reload, or look for a copy of it in /etc/systemd/system",
+            room(),
+            SEATS * MAX_FDS_PER_SEAT + GUARD_FDS
+        )
+    })
 }
 
 /// Whether systemd is restarting us: a restart job is queued for our unit (`systemctl restart`,
@@ -154,9 +173,16 @@ pub fn notify(state: &str, fds: &[RawFd]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Puts `fd` in the store under `name`.
+/// Puts `fd` in the store under `name`, until its other end goes: systemd watches it, and drops it
+/// once it hangs up or fails.
 pub fn store(name: &str, fd: RawFd) -> io::Result<bool> {
     notify(&format!("FDSTORE=1\nFDNAME={name}"), &[fd])
+}
+
+/// The same for one that is not to be watched: a BPF map says all the time that it failed, and
+/// systemd would drop it at once.
+pub fn store_unwatched(name: &str, fd: RawFd) -> io::Result<bool> {
+    notify(&format!("FDSTORE=1\nFDPOLL=0\nFDNAME={name}"), &[fd])
 }
 
 /// Takes what is under `name` out of the store, which closes it there.
@@ -266,6 +292,7 @@ mod tests {
             next_input: 2,
             declined: vec![(13, 70, 5, 900)],
             inputs: vec![(1, "1-2:046d:c077".into(), (13, 68, 5, 898))],
+            held: vec![1],
             cards: vec![(57856, true)],
             agent: true,
             conn: false,
@@ -286,6 +313,15 @@ mod tests {
         let e = parse(p, &serde_json::to_vec(&newer).unwrap()).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::Unsupported);
         assert!(parse(p, br#"{"seats":[]}"#).is_err());
+        // 1.0.0-beta.1's says nothing of what is held: nothing was
+        let mut older = doc;
+        older["seats"][0].as_object_mut().unwrap().remove("held");
+        let mut beta = record();
+        beta.held.clear();
+        let seats = parse(p, &serde_json::to_vec(&older).unwrap())
+            .unwrap()
+            .seats;
+        assert_eq!(seats, [beta]);
 
         let dir = std::env::temp_dir().join(format!("hyprseat-handover-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

@@ -5,11 +5,12 @@ happened are the most useful contribution right now.
 
 ## Reporting a problem
 
-Open an issue with:
-- the GPU(s) and driver, the kernel, Hyprland's version (`/opt/hyprseat/bin/Hyprland --version`);
-- `hyprseat doctor` and `hyprseat status`;
-- the service's log around the problem: `journalctl -u hyprseatd -b` (it holds no passwords or
-  keystrokes; remove user names if you prefer).
+Open an issue with what you did, what happened and what you expected, and attach the report
+`hyprseat report` writes (`hyprseat-report.txt`), made soon after the problem. It has the versions,
+what `doctor` says, the graphics cards, the devices and the service's last log lines, with account
+names, home folders, the computer's name and hardware addresses replaced; it still names your
+devices and your screens, so read it first. Attach it instead of `hyprseat status` and the log,
+which say who uses the computer.
 
 A security problem goes through [`SECURITY.md`](SECURITY.md) instead, not an issue.
 
@@ -59,6 +60,10 @@ is asked to do. It finds things by what a screen reader calls them, so whatever 
 name (`Accessible.name`) and every text a `Txt`. A change to what a person can do in the interface
 comes with a test in one of its `test_*.py`.
 
+The site's pictures of the interface come from the same stand-in, in both languages:
+`scripts/doc-shots.sh` takes them all again (half a minute) after a change that shows. Look at each
+before you commit it.
+
 ## Style
 
 - Rust 2021, `cargo fmt`, no clippy warnings. Errors are `Result<_, String>` with a reason a
@@ -90,8 +95,9 @@ pages, the metainfo, the PKGBUILDs), makes `## Unreleased` the version's section
 syncs the public repository (`scripts/release-sync.sh`) and waits for its CI, tags both
 repositories signed, publishes the GitHub release with the section's notes (a pre-release for
 `-alpha`, `-beta`, `-rc`), puts the tag tarball's checksum in the stable PKGBUILD and syncs again,
-then updates the two AUR packages. After it, build both packages in a clean Arch container,
-install them together and remove them.
+then updates the two AUR packages. If it stops (the CI, the network, the signing agent), run the same
+command again: it goes on from there, and prints with `=` what was done already. After it, build both
+packages in a clean Arch container, install them together and remove them.
 
 ## License
 

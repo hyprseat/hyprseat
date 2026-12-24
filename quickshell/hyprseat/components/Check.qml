@@ -23,7 +23,10 @@ Item {
     Accessible.role: radio ? Accessible.RadioButton : Accessible.CheckBox
     Accessible.name: label
     Accessible.description: hint
+    Accessible.checkable: true
     Accessible.checked: checked
+    Accessible.onPressAction: toggled()
+    Accessible.onToggleAction: toggled()
     Keys.onSpacePressed: toggled()
     Keys.onReturnPressed: toggled()
 
@@ -34,6 +37,9 @@ Item {
         color: root.surface
         border.width: root.activeFocus ? 2 : 0
         border.color: Theme.p
+    }
+    Ring {
+        visible: root.activeFocus && !root.boxed
     }
 
     RowLayout {

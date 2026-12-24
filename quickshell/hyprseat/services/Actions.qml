@@ -97,6 +97,50 @@ Singleton {
         });
     }
 
+    // the setup being applied ("" none): it waits for whoever has something to save
+    property string applying: ""
+
+    // makes what runs what a setup says. Where that stops a seat with somebody in it, it asks first
+    function applySetup(name: string): void {
+        if (root.applying)
+            return;
+        const go = () => {
+            root.applying = name;
+            Service.act("setup-apply", { name: name }, a => {
+                root.applying = "";
+                if ((a.problems || []).length)
+                    Notify.error(T.f("{name} applied, except: {problems}", { name: name, problems: a.problems.join("; ") }));
+                else
+                    Notify.show(T.f("{name} applied", { name: name }));
+            }, m => {
+                root.applying = "";
+                Notify.error(m);
+            });
+        };
+        Service.act("setup-apply", { name: name, plan: true }, a => {
+            const taken = (a.stops || []).filter(s => s.user);
+            if (!taken.length)
+                return go();
+            const lines = taken.map(s => s.again ? T.f("{seat} starts again: {user} is in.", s) : T.f("{seat} stops: {user} is in.", s));
+            Nav.ask("confirm", {
+                title: T.f("Apply {name}?", { name: name }),
+                text: lines.concat([T.tr("Whoever is there sees a notice, with a minute to save.")]).join("\n"),
+                icon: "bookmarks",
+                action: T.tr("Apply"),
+                run: go
+            });
+        });
+    }
+    // a service that went away does not answer
+    Connections {
+        target: Service
+
+        function onUpChanged(): void {
+            if (!Service.up)
+                root.applying = "";
+        }
+    }
+
     // a screen of the computer's own desktop for the seats, and back
     function lend(output: string): void {
         Service.act("lend", { output: output }, () => Notify.show(T.f("{screen} lent: free for the seats", { screen: Model.outputNameOf(output) })));
@@ -190,8 +234,8 @@ Singleton {
 
     // who sits at a seat from now: it starts again with them
     function askPerson(seat: var): void {
-        const p = Service.policy || {};
-        const people = (p.users || []).concat((p.admins || []).filter(u => !(p.users || []).includes(u)));
+        // (an admin may not sit at a seat)
+        const people = (Service.policy || {}).users || [];
         const options = [{ value: "", label: T.tr("Login screen"), sub: T.tr("Whoever sits there signs in with their account"), icon: "login" }].concat(people.map(u => {
             const at = Model.seatOfUser(u);
             return {
@@ -208,6 +252,7 @@ Singleton {
             icon: "person",
             options: options,
             value: seat.user || "",
+            note: people.length ? "" : T.tr("Nobody is a seat user yet: add them in People."),
             action: T.tr("Restart with them"),
             run: v => {
                 if (v !== (seat.user || ""))
@@ -235,23 +280,53 @@ Singleton {
         });
     }
 
-    // stops sharing a device with a seat
+    // one screen less for a seat that has some
+    function askScreenOff(seat: var, output: string): void {
+        const screen = Model.outputNameOf(output);
+        Nav.ask("confirm", {
+            title: T.f("Take the {screen} off {seat}?", { screen: screen, seat: seat.seat }),
+            text: T.tr("The seat starts again without it: what is open there closes. The screen stays free."),
+            icon: "remove_from_queue",
+            action: T.tr("Restart without it"),
+            run: () => root.restart(seat, { outputs: seat.outputs.filter(o => o !== output) })
+        });
+    }
+
+    // stops sharing a device with a seat (all of the hub, if it is shared with the hub it is on)
     function unshare(device: var, seat: string): void {
-        const keep = (device.shared || []).filter(w => w !== seat && w !== seat + ":ro");
-        Service.act("share", { device: device.id, with: keep }, () => Notify.show(T.f("{device} no longer shared with {seat}", { device: Model.name(device), seat: seat })));
+        const d = Model.sharedAs(device);
+        const keep = (d.shared || []).filter(w => w !== seat && w !== seat + ":ro");
+        Service.act("share", { device: Model.claimOf(d), with: keep }, () => Notify.show(T.f("{device} no longer shared with {seat}", { device: Model.name(d), seat: seat })));
+    }
+
+    // Formats a drive. How it went is for the dialog that asks: `told(message, refused)`, the message
+    // empty when the drive is ready. Kept here, not in the dialog, which goes away with the window:
+    // then a snack says what went wrong
+    function format(args: var, name: string, told: var): void {
+        const asked = Nav.dialogArgs;
+        const here = () => Nav.windowOpen && Nav.dialog === "format" && Nav.dialogArgs === asked;
+        Service.act("format", args, () => {
+            if (here())
+                told("", false);
+        }, (msg, a) => {
+            if (here())
+                told(msg, a.error.kind === "refused");
+            else
+                Notify.error(name ? name + ": " + msg : msg);
+        });
     }
 
     // a device of the main seat for a seat: those it could take
     function askAdd(seat: var): void {
-        const free = Service.devices.filter(d => !d.seat && d.present && d.selectable && d.removable !== "fixed" && !(d.kinds || []).includes("storage") && !(d.shared || []).length);
+        const free = Service.devices.filter(d => !d.seat && (d.present || Model.off(d)) && d.selectable && d.removable !== "fixed" && !(d.kinds || []).includes("storage") && !(d.shared || []).length);
         Nav.ask("pick", {
             title: T.f("A device for {seat}", { seat: seat.seat }),
-            sub: T.tr("From the main seat: it moves at once, whoever uses it"),
+            sub: free.some(d => Model.off(d)) ? T.tr("From the main seat: it moves at once, whoever uses it; one that is off, when it is turned on") : T.tr("From the main seat: it moves at once, whoever uses it"),
             icon: "add",
             options: free.map(d => ({
                         value: d.id,
                         label: Model.name(d),
-                        sub: Model.port(d),
+                        sub: [Model.port(d), Model.away(d)].filter(x => x).join(" · "),
                         icon: Model.deviceIcon(d)
                     })),
             value: null,

@@ -2,7 +2,215 @@
 
 ## Unreleased
 
+**Seats and the other screens**
+- A program at a seat could read, and change, what every other screen shows: the other seats' and your
+  desktop's. Now the service has the kernel refuse the reading (a small BPF program), and a desktop
+  whose program shows another screen's picture on its own is ended. The admin whose seat it is gets a
+  notice, also with the notices to the seats off, and within a day if they were away. After this
+  upgrade sign out of the seats once, or restart the computer: of a program left running by who signed
+  out before it, the service knows nothing.
+- It needs BPF's security module in the kernel (`bpf` in `/sys/kernel/security/lsm`; Arch's kernels
+  have it). Without it the seats work as before, and `hyprseat doctor` and the System page say that
+  they are not kept apart. New: libbpf, and clang to build.
+- When a seat ends, what it left on its screens goes with it: another's picture could stay there, live.
+- Your desktop no longer crashes when the kernel refuses a seat its screen, as it does while you are on
+  a text console, nor when a program asks for a VR headset, which now gets it.
+- A screen you plug in while a seat's monitor is off no longer takes that seat's place on the graphics
+  card. A seat that ends while you are on a text console gives its screens back when you return.
+- A screen that your configuration takes back from a seat comes back also when its monitor was switched
+  off and on meanwhile: it stayed with the seat until that was stopped.
+- When systemd has no room to keep the seats across a restart of the service (an old copy of its unit
+  in /etc), the log says so, and what to do.
+
+**What is typed at a seat stays at the seat**
+- What is typed at a seat no longer reaches the computer's text console, nor do Ctrl+Alt+F-keys and
+  SysRq from a seat's keyboard: only the seat's desktop or login screen hears it, also while the
+  service restarts. A key pressed just as a keyboard is plugged in, as the seat starts, or as someone
+  signs in or out there, can still reach it, and a seat user who means to can undo this (with code of
+  their own in their desktop, or a controller that has ordinary keys): keep signing out of text
+  consoles when seats are in use. Controllers still reach games as before.
+- A seat user's own code in their desktop could refuse a keyboard, keep its copy of it and read what
+  the next person at the seat types, their password included. What a desktop does not take is now
+  cut off at once.
+- A keyboard or mouse unplugged and plugged in again while the service restarts works at its seat
+  again. Before, the seat's desktop refused it.
+- Passwords and the passphrases of sticks stay out of core dumps: of the service, the program that
+  signs people in, `hyprseat unlock` and, once it has passed a passphrase on, the interface's bridge.
+  Nor can other programs of the same account (root's aside) read them from the memory of the last
+  two.
+
+**Sticks: Format erased the wrong one**
+- With more than one stick on a seat's hub, or another one plugged in meanwhile, Format could erase
+  a stick that was not the one named. Now it erases that one or nothing: also when it is pulled out
+  or swapped for another of the same model, or its card is changed, while the question is on the
+  screen or while it is being formatted. The question says how big it is, where, and what is on it.
+  Taken out before it is ready, it is said to be erased and to be formatted again.
+- A card taken out of its reader without ejecting it was still taken for the one in there: what was
+  not written to it yet went to the next card, which lost its files. Now it closes at once, like a
+  stick that is pulled out, and the next card opens as itself.
+- Of two sticks on a hub, each is ejected, unlocked and listed by itself; before, ejecting one
+  closed both, and a stick already open was also shown as one to format.
+- A stick ejected, pulled out and put back within two seconds opens: it stayed closed, as if it were
+  still the one just ejected.
+- Moving or sharing a stick or its hub, or signing out, in the middle of a format left it erased
+  and without a filesystem. Now it is neither moved nor shared until it is ready, and a seat that
+  stops waits for it, a minute at most.
+- What is plugged into the port of a device that a seat is still waiting for is no longer listed as
+  that seat's.
+- Format's dialog stays until it is done and says what went wrong; Tab reaches the name too. In
+  Drives a reader with no card in it says so, Eject anyway… says all that it closes, and the
+  buttons stay inside a small window with large text.
+- A name the filesystem cannot have is refused before anything is erased (exFAT takes 11 letters,
+  not 15; ext4 16, where an accented one counts as two). A disk of more than 2 TB is formatted to
+  its end. A stick made ext4 at a seat can be written on other computers too.
+- For scripts: `media` names the drive itself, not the hub or port its seat has; `devices` says a
+  drive's disks (`disks`) and what it was given or shared with (`claim`); `format` takes the disk
+  that was seen (`disk`). `hyprseat format` says that nothing is plugged in, or that it is a hub,
+  before it asks.
+
+**Sticks that do not open**
+- An NTFS stick that Windows did not eject opens, to be read only, and Drives says why. Before, it did
+  not open at all: the page called it not formatted, next to the button that erases it, and the log
+  got a line every two seconds.
+- A stick that needs a repair, or of a kind Hyprseat does not open (a Mac's, BitLocker, a disk of a
+  RAID), says so on the Drives page, in the panel at a seat and in `hyprseat media`. A
+  write-protected one says it is read only.
+- A stick that does not open, or is locked, shows in the panel of the seat it is given to or shared with
+  at once. It could take until something else changed.
+- An ext4 stick can no longer ask the kernel to stop when it finds an error in it.
+
+**Your desktop keeps what it needs**
+- Its last keyboard stays with it in three more cases: two keyboards moved together, one moved while
+  a seat that has the other starts, and the one on a hub or a device that is shared (shared devices
+  type for nobody). The keys of a gaming mouse no longer count as a keyboard.
+- A seat asked for all the screens of your desktop is refused before any goes. Before, all but the
+  last went off, for nobody.
+- After one refusal (your only screen, asked for a seat) the service no longer forgets your desktop:
+  before, no seat could start until you signed out.
+
+**Seats**
+- A restart of the service leaves the seats' screens on. Before, they went off for some seconds, until
+  the desktop that lends them was back at it.
+- A restart of the service leaves the seats their sound: before, whoever was at one heard nothing until
+  they signed out and in again.
+- Reloading your desktop's configuration no longer takes back the screens you lent: before, the seats
+  on them went dark, and stayed so.
+- Signing out of a seat with its screen off, or with nobody signed in at your desktop, no longer ends
+  the seat: its login screen comes up when the screen does.
+- A desktop at a seat that does not answer for a while (the computer is out of breath, or just back
+  from a suspend) goes on when it does. Before, it was closed with all its programs. One that hangs
+  for good stops in seconds, however many devices it has.
+- A USB 3 hub (a monitor's, a dock's) is two devices to the computer. The seat that has it keeps both
+  when one of the two goes off, or the whole hub was off when the seat started: before, its keyboard
+  and mouse could go to your desktop. When someone signs out both are plugged again: a webcam on the
+  hub no longer stays open to who left.
+- After a suspend the seats ask for their screens until they have them: before, those of a seat
+  could stay black when somebody else's session was in front on the computer's own screens.
+- Who gives a device to a seat that is ending hears so at once, and whoever asks something of a seat
+  that is stuck hears so within a minute or two: before, the request waited for as long as it took.
+- Should the service end in the middle of moving a device to a seat, the device works at your desktop
+  again once the service is back. Before, it worked nowhere.
+- On a projector, or a TV, that does not give its size, everything was twice as large: at 1024×768 a
+  seat had room for half a window. Now its scale is 1, or 2 on a 4K one.
+- A seat whose desktop ends as it starts has not started, and you are told why. Before, the app and
+  `hyprseat start` said that it ran. A screen whose graphics card only shows pictures, as a USB dock's
+  (DisplayLink), cannot have a seat.
+- A program that runs out of memory no longer ends every seat with it.
+- Sound at a seat has the priority it has on your desktop: it no longer breaks up when the computer
+  is busy. When its user's PipeWire starts over, the sound comes back; before, the seat stayed silent
+  until they signed out.
+- A setup that gives a seat a device now shared ends the share first. Before, its seat did not start,
+  the first time.
+- A setup that starts by itself waits up to two minutes for a screen still off, then tells you which
+  seat did not start, and why. A seat starts although the hub with its keyboard is not on yet. Before,
+  that seat stayed off, and only the log said so.
+
+**Bluetooth keyboards and mice**
+- One that is paired with the computer can go to a seat before it is turned on: admins find it in
+  the app and in `hyprseat devices`, as off, and it goes to its seat when it connects. Two of the
+  same name are told apart by their address.
+- A seat's Bluetooth device that is not connected is said to be off, no longer unplugged; one that is
+  not paired any more is said so.
+- The main seat's last Bluetooth keyboard and mouse stay with it while they are asleep, too.
+- Of what BlueZ keeps the service reads a device's name and kind, never the keys of its pairing. Seat
+  users do not see the devices that are off and no seat has; `hyprseat report` leaves them out.
+
+**Signing in at a seat**
+- A session at a seat has what one at the computer's own login screen has: the computer's language
+  (programs and dates were in English at every seat), what your shell sets at login (`PATH`,
+  flatpak's applications), your home as the folder terminals open in.
+- When a login is refused, the login screen says why: too many wrong passwords, and for how long;
+  an account that has expired, or whose password must be changed.
+- The keyring of GNOME and KDE opens with the login.
+- Who is already using another seat is told so after their password, not to anyone who types their
+  name.
+- A desktop that hangs is ended in a few seconds when its seat stops, with whatever its user had
+  opened: some of it could go on running with nobody there.
+
+**Installing and upgrading**
+- The packages bring uwsm, which starts the **Hyprland (Hyprseat)** session, pipewire-pulse, the
+  seats' sound, and libnotify, which shows the notices. Before, on a computer without the first two,
+  that session did not start and the seats were silent. An install from source says when one of those
+  two is missing.
+- When pacman refuses a system upgrade because of a library Hyprseat was built with, the guide has the
+  two commands that get it through (Troubleshooting).
+- Going from `hyprseat` to `hyprseat-git`, or back: the new package prints the commands that put back
+  the policy, the services and the login screen.
+- No debug package any more: yay installed it too, eight times Hyprseat's size. An old one goes with
+  `sudo pacman -Rns hyprseat-debug` (or `hyprseat-git-debug`).
+- bash, zsh and fish complete every option of `hyprseat`, and whole names: a device's (its Bluetooth
+  address, what follows the first colon of a USB one) and a setup's with spaces in it. fish offers
+  each word in its place.
+- `hyprseat doctor` and pacman's hook say so when Hyprseat's Hyprland does not start for a lost
+  symbol, and when its `hyprctl` does not start, which the login screen lends through. pacman guards
+  hyprctl's libraries too (hyprwire, readline).
+- With `sudo`, `hyprseat doctor` speaks of you, not of root, and a start says to ask without it.
+  Before, both said that root is not an admin.
+- Hyprseat works without the stock `hyprland` package: it finds the `hyprctl` its own compositor
+  brings.
+- From source, a newer compositor installs over the old one, and the uninstall keeps `/etc/hyprseat`
+  and says how to remove it. `build-compositor.sh` with a kept directory builds the release and the
+  patches it says, for the libraries the system has now.
+- The service starts on a computer without any sound card.
+
+**What a seat user may do to the computer**
+- A seat's user could have the service open any file of the computer to the account the seats' sound
+  runs as, the policy too: the service would then not start again. Now it opens to it that user's
+  own PipeWire, and nothing a link leads to.
+- No account can keep the others from the service. Before, one with a thousand connections open left
+  it deaf, to admins too, and with every seat's stick closed under who was using it; and a program at
+  a seat that never answered, or wrote a line without an end, could stop part of it or fill the
+  computer's memory.
+- An encrypted stick can no longer keep the computer busy for hours, with all its memory: how much
+  work its passphrase takes to try is written on it. Now that has a minute and a half and 1 GB, one
+  passphrase at a time for each person.
+- A seat's keyboard layout is told to admins and to who sits there; `hyprseat recover` is for admins.
+- On an Arch with no `/etc/dbus-1/system.d`, as a new install is, seat users could still reach
+  Bluetooth: the service makes the directory now. `hyprseat doctor` fails, and names the file, when
+  what keeps seat users off the computer is missing, changed, or not read by the system bus.
+
+**The login screen**
+- `hyprseat login-screen on` and `off`, Settings and the guide say when the change counts: once SDDM or
+  the computer restarts, or from the second sign-out.
+- `login-screen on` is refused where SDDM is not the display manager, and says how to use it. Where
+  another one took SDDM's place while it was on, `hyprseat login-screen`, `hyprseat doctor`, Settings
+  and the panel say that it lends nothing.
+
 **The interface**
+- The window is never larger than the screen it opens on. Before, its edges were cut where the screen
+  is lower than 780 pixels: a laptop with 1366x768, or Full HD at 150%.
+- In a small window, on a 1024x768 screen or with the largest text, every page and question is all
+  there: one column, the buttons under the title, a long question that scrolls between its title and
+  its buttons. Before, words and buttons ran out at the right, or over each other. So with the
+  launcher of Hyprseat's own desktop, whose last lines were under the screen's edge.
+- **Show** (and `hyprseat show`) puts a seat's name on any screen. Before, on many it never came up:
+  Full HD at scale 1 is one.
+- Press-a-key (and `hyprseat identify`) hears a device plugged in, or turned on, while it waits.
+- The search says which device a move is about, by its port or address.
+- A device's name is shown as it is, never as markup; so is a file's in a notice.
+- The devices a new seat may take keep the keyboard's place in the list while it is looked at again.
+- **Icon and panel at sign-in** can be turned off, for you alone, and stays off. Before, it went back on
+  by itself.
 - The scales of a screen follow the language chosen for the app: in English 1.25, whatever the
   computer's language.
 - The main seat's row names all its kinds of devices, without cutting the last.
@@ -13,7 +221,13 @@
 
 **For contributors**
 - `tests/e2e/vm/run.sh` runs the end-to-end tests and the interface's in a clean Arch Linux virtual
-  machine: no test accounts or kernel modules on your computer. GitHub runs them so at each change.
+  machine: no test accounts or kernel modules on your computer. GitHub runs them so at each push to
+  `main`.
+- For maintainers: `scripts/release.sh` goes on from where it stopped.
+
+**Documentation**
+- The site and the README show the interface, in English and in Italian. The quick start follows the
+  New seat steps as they are now, and the pages say who may do what.
 
 ## 1.0.0-beta.1 — 2026-12-23
 

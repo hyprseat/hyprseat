@@ -5,4 +5,4 @@ Name[it]=Lettore video
 Comment=Watch films
 Comment[it]=Guarda i film
 Icon=multimedia-video-player
-Exec=true
+Exec=household-app video

@@ -1,6 +1,7 @@
 //! Notices for people at the seats: a drive they can unplug, an admin who wants to eject one of
-//! theirs, their seat about to stop, a device that arrives or leaves, a drive shared with them.
-//! Kept a little while, per user; each user reads only theirs (`notices`), and the seat panel
+//! theirs, their seat about to stop, a device that arrives or leaves, a drive shared with them; and
+//! for an admin, a program at one of their seats that went for another screen's picture (`PEEKED`).
+//! Kept a little while, per user; each user reads only theirs (`notices`), and the interface
 //! shows them as desktop notifications.
 
 use crate::api::Notice;
@@ -12,6 +13,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const KEEP: u64 = 600;
 /// At most this many kept per user (the oldest go first).
 pub const PER_USER: usize = 32;
+
+/// The kind of what an admin must hear, also one who was away: kept for a day, and no other notice
+/// takes its place, nor it another's. Of the same person at the same seat, the last one.
+pub const PEEKED: &str = "peeked";
+const KEEP_PEEKED: u64 = 24 * 3600;
+
+fn is_kept(n: &Notice, now: u64) -> bool {
+    let keep = if n.kind == PEEKED { KEEP_PEEKED } else { KEEP };
+    n.at >= now.saturating_sub(keep)
+}
 
 #[derive(Default)]
 pub struct Notices {
@@ -39,15 +50,17 @@ impl Notices {
         inner.next += 1;
         n.id = inner.next;
         n.at = now();
-        let cutoff = n.at.saturating_sub(KEEP);
-        inner.list.retain(|(_, x)| x.at >= cutoff);
+        inner.list.retain(|(u, x)| {
+            let again = *u == uid && n.kind == PEEKED && x.kind == PEEKED;
+            is_kept(x, n.at) && !(again && x.seat == n.seat && x.by == n.by)
+        });
         let mine: Vec<u64> = inner
             .list
             .iter()
-            .filter(|(u, _)| *u == uid)
+            .filter(|(u, x)| *u == uid && x.kind != PEEKED)
             .map(|(_, x)| x.id)
             .collect();
-        if mine.len() >= PER_USER {
+        if n.kind != PEEKED && mine.len() >= PER_USER {
             let drop = mine[..=mine.len() - PER_USER].to_vec();
             inner.list.retain(|(_, x)| !drop.contains(&x.id));
         }
@@ -56,15 +69,15 @@ impl Notices {
         id
     }
 
-    /// `uid`'s notices from the last ten minutes, oldest first.
+    /// `uid`'s notices that are kept still, oldest first.
     pub fn of(&self, uid: u32) -> Vec<Notice> {
-        let cutoff = now().saturating_sub(KEEP);
+        let now = now();
         self.inner
             .lock()
             .unwrap()
             .list
             .iter()
-            .filter(|(u, n)| *u == uid && n.at >= cutoff)
+            .filter(|(u, n)| *u == uid && is_kept(n, now))
             .map(|(_, n)| n.clone())
             .collect()
     }
@@ -110,5 +123,39 @@ mod tests {
         assert_eq!(mine.len(), PER_USER);
         assert_eq!(mine[0].id, 6);
         assert_eq!(ns.of(1001).len(), 1);
+    }
+
+    #[test]
+    fn what_an_admin_must_hear_buries_nothing_and_is_not_buried() {
+        let ns = Notices::default();
+        let peeked = |seat: &str| Notice {
+            seat: Some(seat.into()),
+            by: Some("anna".into()),
+            ..n(PEEKED)
+        };
+        ns.add(1000, n("unplug"));
+        // someone signs in at a seat and tries again, all day
+        for _ in 0..PER_USER + 5 {
+            ns.add(1000, peeked("tv"));
+        }
+        let last = ns.add(1000, peeked("desk"));
+        let kinds = |of: Vec<Notice>| of.into_iter().map(|n| n.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(ns.of(1000)), ["unplug", PEEKED, PEEKED]);
+        for _ in 0..PER_USER + 5 {
+            ns.add(1000, n("device-added"));
+        }
+        let mine = ns.of(1000);
+        assert_eq!(mine.len(), PER_USER + 2);
+        assert_eq!((mine[0].id, mine[1].id), (last - 1, last));
+    }
+
+    #[test]
+    fn an_admin_who_was_away_hears_it_for_a_day() {
+        let at = |kind: &str, at: u64| Notice { at, ..n(kind) };
+        let now = 1_000_000;
+        assert!(is_kept(&at("unplug", now - KEEP), now));
+        assert!(!is_kept(&at("unplug", now - KEEP - 1), now));
+        assert!(is_kept(&at(PEEKED, now - KEEP_PEEKED), now));
+        assert!(!is_kept(&at(PEEKED, now - KEEP_PEEKED - 1), now));
     }
 }

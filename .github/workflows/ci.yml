@@ -15,9 +15,10 @@ jobs:
       - name: Dependencies
         run: >-
           pacman -Syu --noconfirm --needed
-          base-devel git rust gtk4 libadwaita pango cairo wayland wayland-protocols
-          libxkbcommon systemd gettext appstream desktop-file-utils shellcheck cargo-deny
-          acl cmake dosfstools exfatprogs ninja rsync
+          base-devel git rust clang libbpf gtk4 libadwaita pango cairo wayland wayland-protocols
+          libxkbcommon systemd gettext appstream desktop-file-utils shellcheck ruff cargo-deny
+          acl cmake dosfstools exfatprogs ntfsprogs btrfs-progs xfsprogs f2fs-tools ninja rsync
+          bash-completion fish tcsh zsh
       - uses: actions/checkout@v5
       - name: Format
         run: cargo fmt --all --check
@@ -51,3 +52,5 @@ jobs:
           sh -n packaging/arch/hyprseat-compositor-check
           shellcheck -S error scripts/*.sh tests/e2e/*.sh tests/e2e/vm/*.sh packaging/sddm/hyprseat-login-compositor
           shellcheck -S error -s sh packaging/arch/hyprseat-compositor-check
+          # (of two things with one name in a class, Python keeps the last and says nothing)
+          ruff check --isolated --no-cache --select E9,F811,F821,F822,F823 tests scripts

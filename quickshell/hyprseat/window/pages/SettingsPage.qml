@@ -129,6 +129,7 @@ Page {
                                 spacing: 0
                                 opacity: src.found ? 1 : 0.55
                                 Txt {
+                                    Layout.fillWidth: true
                                     font.weight: Font.Medium
                                     text: src.modelData.name
                                 }
@@ -160,7 +161,7 @@ Page {
                                 }
                             }
                             Item {
-                                Layout.preferredWidth: Theme.px(116)
+                                Layout.preferredWidth: Theme.px(page.narrow ? 92 : 116)
                                 implicitHeight: srcTag.implicitHeight
 
                                 Tag {
@@ -363,7 +364,7 @@ Page {
             which: "keys"
             icon: "keyboard"
             label: T.tr("Shortcuts")
-            hint: T.tr("Only combinations you do not use already")
+            hint: T.tr("Only combinations you do not use already: one that is taken is left out")
             on: Prefs.pieceKeys
             onFlip: v => Prefs.set("piece_keys", v)
 
@@ -451,12 +452,12 @@ Page {
         Line {
             visible: Service.hello.login_screen !== undefined
             label: T.tr("The login screen lends the screens")
-            hint: T.tr("The seats start even before someone signs in on the main seat")
+            hint: Service.hello.login_screen_problem ? Doctor.notSddm : T.tr("The seats start even before someone signs in on the main seat. A change holds once the computer restarts, or from the second sign-out")
 
             Toggle {
                 label: T.tr("The login screen lends the screens")
                 checked: !!Service.hello.login_screen
-                onToggled: on => Service.act("login-screen", { on: on }, r => Service.hello = Object.assign({}, Service.hello, { login_screen: r.login_screen }))
+                onToggled: on => Service.loginScreen(on)
             }
         }
         Line {

@@ -68,6 +68,7 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
                     maximumLineCount: 3
+                    Accessible.ignored: true
                 }
                 Btn {
                     visible: snack.modelData.action !== ""

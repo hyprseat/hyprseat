@@ -21,13 +21,16 @@ for t in "$@"; do
     tests[${t%%.*}]+=" $t"
 done
 
-# session <card> <file>: its tests, in a session of who they are for
+# session <card> <file>: its tests, in a session of who they are for, on the screen they are about
 session() {
-    local who=() tests_of_it
-    [[ $2 != test_at_a_seat ]] || who=(SHOT_AS=giulia SHOT_SEAT=tv)
+    local with=() tests_of_it
+    case $2 in
+        test_at_a_seat) with=(SHOT_AS=giulia SHOT_SEAT=tv) ;;
+        test_small_screen) with=(SHOT_SIZE=1024x768 HYPRSEAT_SHOT_SEATS=16) ;;
+    esac
     read -ra tests_of_it <<<"${tests[$2]}"
     mkdir -p "$out/$2"
-    env SHOT_CARD="$1" "${who[@]}" "$here/shot.sh" "$out/$2" -- \
+    env SHOT_CARD="$1" "${with[@]}" "$here/shot.sh" "$out/$2" -- \
         python3 "$here/../e2e/run.py" "${tests_of_it[@]}" >"$out/$2/log" 2>&1 && echo ok >"$out/$2/result" || echo failed >"$out/$2/result"
 }
 # the next file goes to whichever card is free

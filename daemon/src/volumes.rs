@@ -5,9 +5,13 @@
 //! See docs/design/m4.md.
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::input::Host;
@@ -31,6 +35,9 @@ pub struct Block {
     pub fstype: String,
     pub label: String,
     pub uuid: String,
+    /// The kernel's number for its disk, never given to another (`diskseq`). A card reader has a new
+    /// one each time its card is changed, or may have been.
+    pub seq: Option<u64>,
 }
 
 impl Block {
@@ -70,6 +77,31 @@ fn dev_numbers(dir: &Path) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
+fn number(file: &Path) -> Option<u64> {
+    fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+fn inode(dir: &Path) -> Option<u64> {
+    Some(fs::metadata(dir).ok()?.ino())
+}
+
+/// The sysfs directory of the whole disk a block device (`dir`) is, or is a partition of.
+fn disk_dir(dir: &Path) -> &Path {
+    match dir.parent() {
+        Some(disk) if dir.join("partition").exists() => disk,
+        _ => dir,
+    }
+}
+
+/// The block device an encrypted volume is on; any other one, itself (sysfs directories).
+pub fn under(sysfs: &Path) -> PathBuf {
+    fs::read_dir(sysfs.join("slaves"))
+        .ok()
+        .and_then(|mut d| d.next()?.ok())
+        .and_then(|e| fs::canonicalize(e.path()).ok())
+        .unwrap_or_else(|| sysfs.to_path_buf())
+}
+
 fn is_block(dir: &Path) -> bool {
     fs::read_link(dir.join("subsystem"))
         .ok()
@@ -94,20 +126,17 @@ pub fn block_at(host: &Host, dir: &Path) -> Option<Block> {
             .map(|(_, v)| v.clone())
             .unwrap_or_default()
     };
-    let sectors: u64 = fs::read_to_string(dir.join("size"))
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
     Some(Block {
         dev: host.dev.join(name),
         sysfs: dir.to_path_buf(),
         major,
         minor,
-        size: sectors * 512,
+        size: number(&dir.join("size")).unwrap_or(0) * 512,
         partition: dir.join("partition").exists(),
         fstype: prop("ID_FS_TYPE"),
         label: prop("ID_FS_LABEL"),
         uuid: prop("ID_FS_UUID"),
+        seq: number(&disk_dir(dir).join("diskseq")),
     })
 }
 
@@ -141,6 +170,21 @@ pub fn holders(sysfs: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What is in the encrypted volume on a block device (`sysfs`: its directory), if Hyprseat opened it.
+pub fn inside(host: &Host, sysfs: &Path) -> Vec<Block> {
+    holders(sysfs)
+        .iter()
+        .filter(|h| dm_name(h).is_some_and(|n| n.starts_with(PREFIX)))
+        .filter_map(|h| block_at(host, h))
+        .collect()
+}
+
+/// Whether udev has looked at what is on a block device yet.
+pub fn probed(host: &Host, b: &Block) -> bool {
+    let record = format!("b{}:{}", b.major, b.minor);
+    host.udev_data.join(record).exists()
+}
+
 /// A device-mapper device's name.
 pub fn dm_name(sysfs: &Path) -> Option<String> {
     fs::read_to_string(sysfs.join("dm/name"))
@@ -169,6 +213,334 @@ pub fn mappings(host: &Host) -> Vec<(String, PathBuf, bool)> {
             Some((name, dir, on))
         })
         .collect()
+}
+
+/// What a filesystem was found on. A card can be taken out of its reader, and another one put in,
+/// while the reader stays: the kernel then keeps the partitions of the first for as long as something
+/// is mounted from them, and what is written there lands on the second.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Medium {
+    /// The partition or disk (an encrypted volume's: the one it is on), and its whole disk.
+    on: Block,
+    disk: Block,
+    /// Which directory of /sys its disk is: a stick that is plugged in again has another, at the same
+    /// path and with the same numbers if nothing of it was in use.
+    inode: u64,
+}
+
+/// What became of a `Medium`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Became {
+    /// It is there.
+    Same,
+    /// It went with its drive, unplugged.
+    Unplugged,
+    /// The drive is there without it: a reader with no card in it, or another one.
+    TakenOut,
+}
+
+impl Medium {
+    /// What the block device at `sysfs` is on, as it is now.
+    pub fn of(host: &Host, sysfs: &Path) -> Option<Medium> {
+        let on = block_at(host, &under(sysfs))?;
+        let disk = block_at(host, disk_dir(&on.sysfs))?;
+        let inode = inode(&disk.sysfs)?;
+        Some(Medium { on, disk, inode })
+    }
+
+    pub fn dev(&self) -> &Path {
+        &self.on.dev
+    }
+
+    /// The whole disk it is on.
+    pub fn disk(&self) -> &Block {
+        &self.disk
+    }
+
+    /// Whether it is there, as far as the kernel has noticed: its disk has a size (an empty reader's
+    /// has none) and the number it had.
+    pub fn untouched(&self) -> bool {
+        number(&self.disk.sysfs.join("size")).is_some_and(|s| s > 0)
+            && number(&self.disk.sysfs.join("diskseq")) == self.disk.seq
+    }
+
+    /// What became of it. Another number does not say that the card is another: a reader that was
+    /// reset, as when the computer wakes up, has a new one too. What is on the card says it.
+    pub fn now(&mut self, held: Option<&Held>) -> Became {
+        if self.untouched() && !held.is_some_and(|h| h.refused.load(Ordering::SeqCst)) {
+            return Became::Same;
+        }
+        if !self.on.sysfs.exists() || inode(&self.disk.sysfs) != Some(self.inode) {
+            return Became::Unplugged;
+        }
+        let uuid = match held {
+            Some(h) => self.uuid(|at| read_past(&h.disk, at)),
+            // no card in the reader: it does not open
+            None => {
+                fs::File::open(&self.disk.dev).and_then(|disk| self.uuid(|at| read_past(&disk, at)))
+            }
+        };
+        let same = uuid.is_ok_and(|u| u.is_some_and(|u| !u.is_empty() && u == self.on.uuid));
+        if !same {
+            return Became::TakenOut;
+        }
+        // The same card. Opened, the kernel takes note, and reads and writes there again.
+        let _ = fs::File::open(&self.disk.dev);
+        // (another one, a copy)
+        if number(&self.disk.sysfs.join("size")) != Some(self.disk.size / 512) {
+            return Became::TakenOut;
+        }
+        self.disk.seq = number(&self.disk.sysfs.join("diskseq"));
+        if let Some(h) = held {
+            h.refused.store(false, Ordering::SeqCst);
+        }
+        Became::Same
+    }
+
+    /// The UUID of what is where this was, by `read` (4 KiB, at a byte of the disk); None if it is not known
+    /// how to tell.
+    fn uuid(&self, read: impl Fn(u64) -> io::Result<Box<Sectors>>) -> io::Result<Option<String>> {
+        let start = number(&self.on.sysfs.join("start")).unwrap_or(0) * 512;
+        let at = if self.on.fstype == "btrfs" { 65536 } else { 0 };
+        Ok(uuid_in(&self.on.fstype, &read(start + at)?.0))
+    }
+
+    /// Makes the kernel give up its disk, and with it whatever was still to be written there: it must
+    /// not land on the card that is in the reader now. `look_again` at what this returns finds that
+    /// one. The other slots of the reader are left alone.
+    pub fn forget(&self) -> io::Result<PathBuf> {
+        // .../host6/target6:0:0/6:0:0:0/block/sda: a slot is a SCSI device of its own
+        let slot = fs::canonicalize(self.disk.sysfs.join("device"))?;
+        let host = slot
+            .ancestors()
+            .find(|d| d.join("scsi_host").is_dir())
+            .and_then(|d| Some(d.join("scsi_host").join(d.file_name()?)))
+            // (every USB disk has one)
+            .ok_or(io::ErrorKind::Unsupported)?;
+        write_attr(&slot.join("delete"), "1")?;
+        Ok(host.join("scan"))
+    }
+}
+
+/// The disk of a card that something is mounted from, or that is being formatted, held open meanwhile.
+///
+/// Once its card was changed the kernel refuses to read and write there, until somebody opens the disk
+/// or it looks at the reader by itself, as it does every two seconds: from then on what is still to be
+/// written to the first card goes to the next one. So for as long as this is there the kernel does not
+/// look by itself, nobody here opens a mounted disk, and what is in the reader is read past the refusal
+/// (`read_past`).
+pub struct Held {
+    disk: fs::File,
+    sysfs: PathBuf,
+    /// How many commands had got an error at the last look; at first, no number there is.
+    errors: AtomicU64,
+    /// Whether the last look found the disk refused.
+    refused: AtomicBool,
+}
+
+impl Held {
+    /// None for what has no card to lose, or cannot be read.
+    pub fn new(disk: &Block) -> Option<Held> {
+        let sysfs = &disk.sysfs;
+        let is_sd = (sysfs.file_name()).is_some_and(|n| n.as_encoded_bytes().starts_with(b"sd"));
+        if !is_sd || number(&sysfs.join("removable")) != Some(1) {
+            return None;
+        }
+        let held = Held {
+            disk: fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECT)
+                .open(&disk.dev)
+                .ok()?,
+            sysfs: sysfs.clone(),
+            errors: AtomicU64::new(u64::MAX),
+            refused: AtomicBool::new(false),
+        };
+        held.alone();
+        Some(held)
+    }
+
+    /// The kernel does not look by itself (as it does again once another partition is unmounted).
+    fn alone(&self) {
+        let polls = self.sysfs.join("events_poll_msecs");
+        if number(&polls) != Some(0) {
+            let _ = fs::write(polls, "0");
+        }
+    }
+
+    /// Looks whether the card is still there. The first command after it was changed gets that as an error,
+    /// whosever it is, and from then on the kernel refuses (`Medium::now` looks why). A stick that is being
+    /// written answers late.
+    pub fn look(&self) {
+        self.alone();
+        // as the kernel says it: 0x1f
+        let count = |of: &str| {
+            let said = fs::read_to_string(self.sysfs.join("device").join(of)).ok()?;
+            u64::from_str_radix(said.trim().strip_prefix("0x")?, 16).ok()
+        };
+        // A command that reads nothing, or a stick's light would blink for as long as it is mounted: to
+        // lock its door, as the kernel did when it was opened. What has none to lock is not sent it.
+        const SCSI_IOCTL_DOORLOCK: libc::Ioctl = 0x5380;
+        let sent = count("iorequest_cnt");
+        // SAFETY: it takes no argument.
+        unsafe { libc::ioctl(self.disk.as_raw_fd(), SCSI_IOCTL_DOORLOCK) };
+        let errors = count("ioerr_cnt").unwrap_or(u64::MAX);
+        let answered = sent.is_some() && sent != count("iorequest_cnt");
+        if self.errors.swap(errors, Ordering::SeqCst) == errors && answered {
+            return;
+        }
+        if self.disk.read_exact_at(&mut Sectors::new().0, 0).is_err() {
+            self.refused.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = fs::write(self.sysfs.join("events_poll_msecs"), "-1");
+    }
+}
+
+/// 4 KiB of a disk, where the kernel can read them straight from it.
+#[repr(C, align(4096))]
+struct Sectors([u8; 4096]);
+
+impl Sectors {
+    fn new() -> Box<Sectors> {
+        Box::new(Sectors([0; 4096]))
+    }
+}
+
+/// Reads 4 KiB at the byte `at` of `disk` with a SCSI command of ours: the kernel carries it out also while
+/// it refuses to read there, as the card was changed.
+fn read_past(disk: &fs::File, at: u64) -> io::Result<Box<Sectors>> {
+    /// `struct sg_io_hdr` (scsi/sg.h).
+    #[repr(C)]
+    struct Command {
+        interface_id: libc::c_int,
+        direction: libc::c_int,
+        cmd_len: u8,
+        sense_len: u8,
+        iovec_count: u16,
+        len: u32,
+        data: *mut libc::c_void,
+        cmd: *mut libc::c_void,
+        sense: *mut libc::c_void,
+        timeout: u32,
+        flags: u32,
+        pack_id: libc::c_int,
+        usr_ptr: *mut libc::c_void,
+        status: u8,
+        masked_status: u8,
+        msg_status: u8,
+        sense_written: u8,
+        host_status: u16,
+        driver_status: u16,
+        resid: libc::c_int,
+        duration: u32,
+        info: u32,
+    }
+    const SG_IO: libc::Ioctl = 0x2285;
+    const FROM_DEVICE: libc::c_int = -3;
+    const BLKSSZGET: libc::Ioctl = 0x1268;
+    let mut to = Sectors::new();
+    let mut block: libc::c_int = 0;
+    // SAFETY: it writes one int.
+    if unsafe { libc::ioctl(disk.as_raw_fd(), BLKSSZGET, &mut block) } != 0 {
+        // not a disk (the tests)
+        disk.read_exact_at(&mut to.0, at)?;
+        return Ok(to);
+    }
+    let first = u32::try_from(at / block as u64).map_err(io::Error::other)?;
+    let blocks = (4096 / block) as u8;
+    // READ(10)
+    let [a, b, c, d] = first.to_be_bytes();
+    let mut cmd = [0x28, 0, a, b, c, d, 0, 0, blocks, 0];
+    let mut sense = [0u8; 32];
+    // a card just put in answers the first command only by saying so
+    for _ in 0..3 {
+        let mut c = Command {
+            interface_id: libc::c_int::from(b'S'),
+            direction: FROM_DEVICE,
+            cmd_len: cmd.len() as u8,
+            sense_len: sense.len() as u8,
+            iovec_count: 0,
+            len: to.0.len() as u32,
+            data: to.0.as_mut_ptr().cast(),
+            cmd: cmd.as_mut_ptr().cast(),
+            sense: sense.as_mut_ptr().cast(),
+            // as long as the kernel waits for its own
+            timeout: 30_000,
+            flags: 0,
+            pack_id: 0,
+            usr_ptr: std::ptr::null_mut(),
+            status: 0,
+            masked_status: 0,
+            msg_status: 0,
+            sense_written: 0,
+            host_status: 0,
+            driver_status: 0,
+            resid: 0,
+            duration: 0,
+            info: 0,
+        };
+        // SAFETY: the header and the three buffers it points to outlive the call, with their lengths.
+        if unsafe { libc::ioctl(disk.as_raw_fd(), SG_IO, &mut c) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if c.status == 0 && c.host_status == 0 {
+            return Ok(to);
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// The UUID of the filesystem, or encrypted volume, that has `start` at its start (btrfs: 64 KiB after it),
+/// as udev says it. None for the ones not known here.
+fn uuid_in(fstype: &str, start: &[u8; 4096]) -> Option<String> {
+    // a serial number, from its last byte to the first
+    let serial = |at: usize, n: usize| -> String {
+        (start[at..at + n].iter().rev())
+            .map(|b| format!("{b:02X}"))
+            .collect()
+    };
+    let uuid = |at: usize| -> String {
+        (start[at..at + 16].iter().enumerate())
+            .map(|(i, b)| {
+                format!(
+                    "{}{b:02x}",
+                    if matches!(i, 4 | 6 | 8 | 10) { "-" } else { "" }
+                )
+            })
+            .collect()
+    };
+    let short = |s: String| format!("{}-{}", &s[..4], &s[4..]);
+    Some(match fstype {
+        // FAT32 does not say how long a table is where the older ones do, and has more before its serial
+        "vfat" if start[22..24] == [0, 0] => short(serial(67, 4)),
+        "vfat" => short(serial(39, 4)),
+        "exfat" => short(serial(100, 4)),
+        "ntfs" => serial(72, 8),
+        "ext2" | "ext3" | "ext4" => uuid(1024 + 104),
+        "f2fs" => uuid(1024 + 108),
+        "xfs" | "btrfs" => uuid(32),
+        "crypto_LUKS" => String::from_utf8_lossy(&start[168..208])
+            .trim_end_matches('\0')
+            .to_string(),
+        _ => return None,
+    })
+}
+
+/// Makes the kernel look for what a drive has, after `Medium::forget`.
+pub fn look_again(scan: &Path) -> io::Result<()> {
+    write_attr(scan, "- - -")
+}
+
+fn write_attr(file: &Path, value: &str) -> io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(file)?
+        .write_all(value.as_bytes())
 }
 
 /// The tools: `cryptsetup`, and what makes each filesystem.
@@ -209,6 +581,8 @@ fn run(cmd: &mut Command) -> Result<(), String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let out = cmd
+        // names in any language, whatever the service was started with
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{name}: {e}"))?;
@@ -225,23 +599,68 @@ pub enum UnlockError {
     Other(String),
 }
 
+/// The most time and memory to try a passphrase in. The volume itself says how much each of its key
+/// slots takes, and whoever made the stick wrote that: up to hours and 4 GB, as root. cryptsetup asks
+/// for about two seconds a slot, and at most 1 GiB, on the computer the volume is made on.
+const UNLOCK_TIME: Duration = Duration::from_secs(90);
+const UNLOCK_MEMORY: u64 = (1 << 30) + (256 << 20);
+
 /// Opens `b` with `passphrase` (given to cryptsetup on its standard input, never in its arguments)
 /// as `b.mapping()`; waits a moment for udev to probe what is in it.
 pub fn unlock(tools: &Tools, b: &Block, passphrase: &Secret) -> Result<(), UnlockError> {
+    unlock_within(tools, b, passphrase, UNLOCK_TIME)
+}
+
+fn unlock_within(
+    tools: &Tools,
+    b: &Block,
+    passphrase: &Secret,
+    most: Duration,
+) -> Result<(), UnlockError> {
     let name = b.mapping();
-    let mut child = Command::new(&tools.cryptsetup)
-        .args(["open", "--type", "luks", "--tries", "1"])
+    let mut cmd = Command::new(&tools.cryptsetup);
+    cmd.args(["open", "--type", "luks", "--tries", "1"])
         .arg(&b.dev)
         .arg(&name)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            let most = libc::rlimit {
+                rlim_cur: UNLOCK_MEMORY,
+                rlim_max: UNLOCK_MEMORY,
+            };
+            if libc::setrlimit(libc::RLIMIT_DATA, &most) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // after whatever else the computer does
+            libc::nice(10);
+            Ok(())
+        });
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| UnlockError::Other(format!("cryptsetup: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         // a line, as cryptsetup reads a passphrase that is not from a terminal
         let _ = stdin.write_all(passphrase.as_bytes());
         let _ = stdin.write_all(b"\n");
+    }
+    // (what it says, a line or two, waits in the pipe meanwhile)
+    let ended =
+        crate::seat::pidfd_open(child.id()).and_then(|p| crate::unix::readable(&p, Some(most)));
+    if !matches!(ended, Ok(true)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(UnlockError::Other(match ended {
+            Ok(_) => {
+                "its passphrase takes too long to try here: open it on the computer it was made on"
+                    .into()
+            }
+            Err(e) => format!("cryptsetup: {e}"),
+        }));
     }
     let out = child
         .wait_with_output()
@@ -250,6 +669,13 @@ pub fn unlock(tools: &Tools, b: &Block, passphrase: &Secret) -> Result<(), Unloc
         Some(0) => {}
         // no key slot takes this passphrase
         Some(2) => return Err(UnlockError::Wrong),
+        // out of memory: ours, or the computer's
+        Some(3) => {
+            return Err(UnlockError::Other(
+                "its passphrase takes too much memory to try here: open it on the computer it was made on"
+                    .into(),
+            ))
+        }
         _ => {
             return Err(UnlockError::Other(format!(
                 "cryptsetup: {}",
@@ -276,17 +702,23 @@ pub fn lock(tools: &Tools, name: &str) -> Result<(), String> {
         .or_else(|_| run(Command::new(&tools.cryptsetup).args(["close", "--deferred", name])))
 }
 
-/// The filesystems a stick can be formatted with: (name, mkfs program, MBR partition type, the
-/// longest label).
-pub const FORMATS: &[(&str, &str, &str, usize)] = &[
-    ("exfat", "mkfs.exfat", "7", 15),
-    ("vfat", "mkfs.fat", "c", 11),
-    ("ext4", "mkfs.ext4", "83", 16),
+/// The filesystems a stick can be formatted with: (name, mkfs program, MBR and GPT partition types,
+/// the longest name).
+pub const FORMATS: &[(&str, &str, &str, &str, usize)] = &[
+    ("exfat", "mkfs.exfat", "7", BASIC_DATA, 11),
+    ("vfat", "mkfs.fat", "c", BASIC_DATA, 11),
+    ("ext4", "mkfs.ext4", "83", LINUX_DATA, 16),
 ];
+const BASIC_DATA: &str = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
+const LINUX_DATA: &str = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 
-/// Checks a label for `fstype`: printable, not too long; FAT's in capitals, as it keeps them.
+/// As far as an MBR partition reaches: 2^32 sectors.
+const MBR_REACH: u64 = 512 << 32;
+
+/// Checks a name for `fstype`: printable, not too long, with nothing its mkfs refuses (that comes
+/// after what was there is erased); FAT's in capitals, as it keeps them.
 pub fn label_for(fstype: &str, label: &str) -> Result<String, String> {
-    let (_, _, _, max) = FORMATS
+    let (.., max) = FORMATS
         .iter()
         .find(|f| f.0 == fstype)
         .ok_or_else(|| format!("no filesystem {fstype:?} (exfat, vfat or ext4)"))?;
@@ -294,7 +726,9 @@ pub fn label_for(fstype: &str, label: &str) -> Result<String, String> {
     if label.chars().any(|c| c.is_control() || c == '/') {
         return Err("the name has a character it cannot hold".into());
     }
-    if fstype == "vfat" && !label.is_ascii() {
+    if fstype == "vfat"
+        && (!label.is_ascii() || label.contains(|c| "*?.,;:\\|+=<>[]\"".contains(c)))
+    {
         return Err("a FAT name is plain letters and digits".into());
     }
     let label = if fstype == "vfat" {
@@ -308,18 +742,58 @@ pub fn label_for(fstype: &str, label: &str) -> Result<String, String> {
         label.encode_utf16().count()
     };
     if len > *max {
-        return Err(format!("the name is too long ({max} at most)"));
+        // (its bytes, in UTF-8)
+        return Err(if fstype == "ext4" {
+            format!("the name is too long ({max} letters at most, an accented one counts as two)")
+        } else {
+            format!("the name is too long ({max} at most)")
+        });
     }
     Ok(label)
 }
 
+/// The disk an open descriptor is on: its `diskseq` (None: not a disk, or a kernel without it).
+fn seq_of(f: &fs::File) -> Option<u64> {
+    const BLKGETDISKSEQ: libc::Ioctl = 0x8008_1280_u32 as libc::Ioctl;
+    let mut seq = 0u64;
+    // SAFETY: the call writes a u64 there.
+    (unsafe { libc::ioctl(f.as_raw_fd(), BLKGETDISKSEQ, &mut seq) } == 0).then_some(seq)
+}
+
+/// Why `format` erased nothing: the disk seen is not the one there now.
+pub const SWAPPED: &str = "it was unplugged, or another one is in its place: nothing was erased";
+
+/// Why what `format` made is not to be used: from its first step to its last, the disk must be there.
+/// (Not that it is another card: a reader that was reset looks the same.)
+pub const LOST: &str =
+    "it was taken out, or its connection was lost, before it was ready: it is erased, format it again";
+
+/// Opens `disk`, if it is still the one that was seen. At each open the kernel looks whether the card
+/// in a reader was changed.
+fn open_seen(disk: &Block) -> Result<fs::File, String> {
+    let f = fs::File::open(&disk.dev).map_err(|e| match e.raw_os_error() {
+        Some(libc::ENOENT | libc::ENXIO | libc::ENODEV | libc::ENOMEDIUM) => SWAPPED.into(),
+        _ => format!("{}: {e}", disk.dev.display()),
+    })?;
+    if seq_of(&f) == disk.seq {
+        Ok(f)
+    } else {
+        Err(SWAPPED.into())
+    }
+}
+
+/// Between a tool and the next: whether the disk is still that one.
+fn still_there(disk: &Block) -> Result<(), String> {
+    open_seen(disk).map(drop).map_err(|_| LOST.into())
+}
+
 /// Erases `disk` (a whole disk) and makes one partition on it with a new `fstype` filesystem named
-/// `label`. Nothing on it may be mounted or open: the caller holds it.
+/// `label` (see `label_for`). Nothing on it may be mounted or open: the caller holds it.
 pub fn format(tools: &Tools, disk: &Block, fstype: &str, label: &str) -> Result<(), String> {
     if disk.partition {
         return Err(format!("{} is a partition, not a disk", disk.dev.display()));
     }
-    let (_, mkfs, kind, _) = FORMATS
+    let (_, mkfs, mbr, gpt, _) = FORMATS
         .iter()
         .find(|f| f.0 == fstype)
         .ok_or_else(|| format!("no filesystem {fstype:?} (exfat, vfat or ext4)"))?;
@@ -327,12 +801,44 @@ pub fn format(tools: &Tools, disk: &Block, fstype: &str, label: &str) -> Result<
     if !mkfs.exists() {
         return Err(format!("{} is not installed", mkfs.display()));
     }
+    // an MBR as far as it reaches: what reads sticks (TVs, cameras) knows it best
+    let table = if disk.size <= MBR_REACH {
+        ("dos", *mbr)
+    } else if fstype == "vfat" {
+        return Err("FAT32 goes up to 2 TB: choose another filesystem".into());
+    } else {
+        ("gpt", *gpt)
+    };
+    // The tools go by its name (`/dev/sda`), which the kernel gives to the next stick once this one
+    // is pulled out, but not while it is open: it stays open until they are done, and what they find
+    // under that name is this stick or nothing. A card in a reader is not held by that: `make` looks
+    // again before each tool, and what one writes once the card was changed is refused.
+    let open = (open_seen(disk)?, Held::new(disk));
+    let r = make(tools, disk, table, fstype, &mkfs, label);
+    // whatever a tool said, or not, of a disk that went away under it
+    let there = still_there(disk);
+    drop(open);
+    there.and(r)
+}
+
+/// What `format` does once it is sure of the disk: `table` is the kind of partition table and the
+/// partition's type in it.
+fn make(
+    tools: &Tools,
+    disk: &Block,
+    table: (&str, &str),
+    fstype: &str,
+    mkfs: &Path,
+    label: &str,
+) -> Result<(), String> {
     run(Command::new(&tools.wipefs)
         .args(["--all", "--quiet"])
         .arg(&disk.dev))?;
-    // one partition over the whole disk, as a stick comes
+    still_there(disk)?;
+    // one partition over the whole disk, as a stick comes; what an older one there had goes too
     let mut sf = Command::new(&tools.sfdisk)
-        .args(["--quiet", "--wipe", "always", "--label", "dos"])
+        .args(["--quiet", "--wipe", "always", "--wipe-partitions", "always"])
+        .args(["--label", table.0])
         .arg(&disk.dev)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -340,7 +846,7 @@ pub fn format(tools: &Tools, disk: &Block, fstype: &str, label: &str) -> Result<
         .spawn()
         .map_err(|e| format!("sfdisk: {e}"))?;
     if let Some(mut i) = sf.stdin.take() {
-        let _ = writeln!(i, "start=2048, type={kind}");
+        let _ = writeln!(i, "start=2048, type={}", table.1);
     }
     let out = sf.wait_with_output().map_err(|e| format!("sfdisk: {e}"))?;
     if !out.status.success() {
@@ -356,21 +862,13 @@ pub fn format(tools: &Tools, disk: &Block, fstype: &str, label: &str) -> Result<
     }
     let until = Instant::now() + Duration::from_secs(10);
     while !part.exists() {
-        if Instant::now() > until {
+        if Instant::now() > until || !disk.sysfs.exists() {
             return Err(format!("{} did not come", part.display()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let mut c = Command::new(&mkfs);
-    match (fstype, label.is_empty()) {
-        ("exfat", false) => c.args(["-L", label]),
-        ("vfat", false) => c.args(["-F", "32", "-n", label]),
-        ("vfat", true) => c.args(["-F", "32"]),
-        ("ext4", false) => c.args(["-q", "-F", "-L", label]),
-        ("ext4", true) => c.args(["-q", "-F"]),
-        _ => &mut c,
-    };
-    run(c.arg(&part))?;
+    still_there(disk)?;
+    run(mkfs_command(mkfs, fstype, label).arg(&part))?;
     if let Some(u) = &tools.udevadm {
         // what the new filesystem is, probed
         let _ = Command::new(u)
@@ -382,6 +880,21 @@ pub fn format(tools: &Tools, disk: &Block, fstype: &str, label: &str) -> Result<
     Ok(())
 }
 
+/// What makes a `fstype` filesystem named `label`, but for where.
+fn mkfs_command(mkfs: &Path, fstype: &str, label: &str) -> Command {
+    let mut c = Command::new(mkfs);
+    match fstype {
+        "vfat" => c.args(["-F", "32"]),
+        // anyone's to use, as a stick is expected to be, on computers that open it without doors
+        "ext4" => c.args(["-q", "-F", "-E", "root_perms=0777"]),
+        _ => &mut c,
+    };
+    if !label.is_empty() {
+        c.args([if fstype == "vfat" { "-n" } else { "-L" }, label]);
+    }
+    c
+}
+
 /// The first partition's node of a disk: `/dev/sdb1`, `/dev/mmcblk0p1`.
 pub fn partition_node(disk: &Path) -> PathBuf {
     let s = disk.display().to_string();
@@ -389,5 +902,333 @@ pub fn partition_node(disk: &Path) -> PathBuf {
         PathBuf::from(format!("{s}p1"))
     } else {
         PathBuf::from(format!("{s}1"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_drives::Drives;
+
+    /// An empty file as big as a disk, to try the tools on; gone at the end.
+    struct Image(PathBuf);
+
+    impl Image {
+        fn new(name: &str, size: u64) -> Image {
+            let p = std::env::temp_dir().join(format!("hyprseat-{name}-{}", std::process::id()));
+            fs::File::create(&p).unwrap().set_len(size).unwrap();
+            Image(p)
+        }
+    }
+
+    impl Drop for Image {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    fn installed(tool: &str) -> bool {
+        let there = Tools::system().sbin.join(tool).exists();
+        if !there {
+            eprintln!("skipped: {tool} is not installed");
+        }
+        there
+    }
+
+    /// A volume on nothing, and tools whose cryptsetup is this script.
+    fn with_cryptsetup(name: &str, does: &str) -> (Image, Tools, Block) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = Image::new(name, 0);
+        fs::write(&script.0, format!("#!/bin/sh\n{does}\n")).unwrap();
+        fs::set_permissions(&script.0, fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = Tools {
+            cryptsetup: script.0.clone(),
+            udevadm: None,
+            ..Tools::system()
+        };
+        let b = Block {
+            dev: "/dev/null".into(),
+            sysfs: std::env::temp_dir(),
+            major: 0,
+            minor: 0,
+            size: 0,
+            partition: false,
+            fstype: "crypto_LUKS".into(),
+            label: String::new(),
+            uuid: "0-1".into(),
+            seq: None,
+        };
+        (script, tools, b)
+    }
+
+    /// Tries a passphrase; again while another test's child, between its fork and its program, still
+    /// has the script open to write.
+    fn try_it(tools: &Tools, b: &Block, most: Duration) -> Result<(), UnlockError> {
+        let secret = Secret::new(b"synthetic".to_vec());
+        loop {
+            match unlock_within(tools, b, &secret, most) {
+                Err(UnlockError::Other(e)) if e.contains("Text file busy") => continue,
+                r => return r,
+            }
+        }
+    }
+
+    #[test]
+    fn a_passphrase_is_tried_for_so_long_and_in_so_much_memory() {
+        let most = Duration::from_secs(20);
+        let (_script, tools, b) = with_cryptsetup("slow", "exec sleep 60");
+        let began = Instant::now();
+        let e = try_it(&tools, &b, Duration::from_millis(300)).unwrap_err();
+        assert!(
+            matches!(&e, UnlockError::Other(e) if e.contains("too long")),
+            "{e:?}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(10));
+
+        // cryptsetup's own 1 GiB, and what it needs besides
+        let (_script, tools, b) = with_cryptsetup("big", "ulimit -d >&2; exit 1");
+        let e = try_it(&tools, &b, most).unwrap_err();
+        assert_eq!(e, UnlockError::Other("cryptsetup: 1310720".into()));
+        // what it answers when that is not enough
+        let (_script, tools, b) = with_cryptsetup("bigger", "exit 3");
+        let e = try_it(&tools, &b, most).unwrap_err();
+        assert!(
+            matches!(&e, UnlockError::Other(e) if e.contains("too much memory")),
+            "{e:?}"
+        );
+
+        // it has what was typed, and the answer is its own
+        let (_script, tools, b) =
+            with_cryptsetup("wrong", "read -r p && [ \"$p\" = synthetic ] && exit 2");
+        assert_eq!(try_it(&tools, &b, most), Err(UnlockError::Wrong));
+        let (_script, tools, b) = with_cryptsetup("right", "exit 0");
+        assert_eq!(try_it(&tools, &b, most), Ok(()));
+    }
+
+    #[test]
+    fn a_name_is_refused_before_what_was_there_is_erased() {
+        for (fs, name, said) in [
+            ("exfat", "Foto di Natale", "too long (11 at most)"),
+            ("vfat", "FOTO+VIDEO", "plain letters"),
+            ("vfat", "Città", "plain letters"),
+            (
+                "ext4",
+                "Fotografie di Natale",
+                "too long (16 letters at most",
+            ),
+            // 16 letters, 17 bytes
+            ("ext4", "Foto di papà 026", "an accented one counts as two"),
+            ("exfat", "a/b", "cannot hold"),
+            ("ntfs", "Foto", "no filesystem"),
+        ] {
+            let e = label_for(fs, name).unwrap_err();
+            assert!(e.contains(said), "{fs} {name:?}: {e}");
+        }
+        assert_eq!(label_for("vfat", " Foto 1 ").unwrap(), "FOTO 1");
+        assert_eq!(label_for("exfat", "Perché no?").unwrap(), "Perché no?");
+    }
+
+    /// Whatever name `label_for` accepts, the tool takes: every character one can type, and the
+    /// longest name.
+    #[test]
+    fn every_name_accepted_makes_a_filesystem() {
+        for (fstype, mkfs, .., max) in FORMATS.iter().filter(|f| installed(f.1)) {
+            let mut names = vec![
+                "X".repeat(*max),
+                "-n".into(),
+                "Perché ñ".into(),
+                "照片".into(),
+            ];
+            let typed: Vec<char> = (' '..='~')
+                .filter(|c| label_for(fstype, &format!("a{c}a")).is_ok())
+                .collect();
+            assert!(typed.len() > 60, "{fstype}: {typed:?}");
+            names.extend(
+                typed
+                    .chunks(max - 2)
+                    .map(|c| format!("a{}a", c.iter().collect::<String>())),
+            );
+            for name in names {
+                let Ok(label) = label_for(fstype, &name) else {
+                    continue;
+                };
+                let img = Image::new(&format!("label-{fstype}"), 48 << 20);
+                let r =
+                    run(mkfs_command(&Tools::system().sbin.join(mkfs), fstype, &label).arg(&img.0));
+                assert_eq!(r, Ok(()), "{fstype} {label:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_disk_an_mbr_cannot_reach_the_end_of_gets_a_gpt() {
+        if !["wipefs", "sfdisk", "mkfs.ext4", "mkfs.fat"]
+            .iter()
+            .all(|t| installed(t))
+        {
+            return;
+        }
+        let tools = Tools {
+            udevadm: None,
+            ..Tools::system()
+        };
+        for (size, table) in [(64 << 20, "dos"), (4 << 40, "gpt")] {
+            let disk = Image::new(&format!("{table}-"), size);
+            // (what the kernel would make of the partition)
+            let part = partition_node(&disk.0);
+            let _part = Image(part.clone());
+            fs::File::create(&part).unwrap().set_len(16 << 20).unwrap();
+            let b = Block {
+                dev: disk.0.clone(),
+                sysfs: std::env::temp_dir(),
+                major: 0,
+                minor: 0,
+                size,
+                partition: false,
+                fstype: String::new(),
+                label: String::new(),
+                uuid: String::new(),
+                seq: None,
+            };
+            assert_eq!(format(&tools, &b, "ext4", "Dati"), Ok(()));
+            let out = Command::new(&tools.sfdisk)
+                .args(["--json"])
+                .arg(&disk.0)
+                .output()
+                .unwrap();
+            let t: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let t = &t["partitiontable"];
+            assert_eq!(t["label"], table);
+            let sectors = t["partitions"][0]["size"].as_u64().unwrap();
+            assert!(
+                sectors * 512 > size - (4 << 20),
+                "{table}: {sectors} sectors"
+            );
+            // anyone's to write on, on a computer that opens it without doors
+            if installed("debugfs") {
+                let out = Command::new("debugfs")
+                    .args(["-R", "stat /"])
+                    .arg(&part)
+                    .output()
+                    .unwrap();
+                let root = String::from_utf8_lossy(&out.stdout);
+                assert!(root.contains("Mode:  0777"), "{root}");
+            }
+            // FAT32 does not go that far: refused, nothing touched
+            if table == "gpt" && installed("mkfs.fat") {
+                let e = format(&tools, &b, "vfat", "");
+                assert!(e.clone().unwrap_err().contains("2 TB"), "{e:?}");
+            }
+        }
+    }
+
+    const STICK: &str = "3-2:0951:1666";
+
+    fn sda(f: &Drives) -> Block {
+        let dir = f.root.join(Drives::disk("3-2", 0, "sda"));
+        block_at(&f.host(), &dir).unwrap()
+    }
+
+    /// The disk goes away under each of the tools in turn, whatever that one says: the next ones do not
+    /// run (its name may be another disk's by then), and it is not said to be ready.
+    #[test]
+    fn a_disk_that_goes_away_while_it_is_formatted_is_never_ready() {
+        for (under, runs) in [("wipefs", 1), ("sfdisk", 2), ("mkfs.exfat", 3)] {
+            for says in ["exit 0", "echo no >&2; exit 1"] {
+                let f = Drives::new("goes");
+                f.stick(STICK, "sda", 0, None, "");
+                f.on(
+                    under,
+                    &format!(": > \"${{d%1}}1\"; rm \"${{d%1}}\"; {says}"),
+                );
+                let r = format(&f.tools(), &sda(&f), "exfat", "");
+                assert_eq!(r, Err(LOST.into()), "{under}, {says}");
+                assert_eq!(f.ran().len(), runs, "{under}, {says}");
+            }
+        }
+        // a tool that fails on a disk that is there says why
+        let f = Drives::new("fails");
+        f.stick(STICK, "sda", 0, None, "");
+        f.on("mkfs.exfat", "echo 'no room' >&2; exit 1");
+        let r = format(&f.tools(), &sda(&f), "exfat", "");
+        assert_eq!(r, Err("mkfs.exfat: no room".into()));
+        // the kernel does not look at its card meanwhile: it would let a tool write to the next one
+        let polls = format!("{}/events_poll_msecs", Drives::disk("3-2", 0, "sda"));
+        f.on(
+            "mkfs.exfat",
+            &format!("cp {0}/{polls} {0}/seen", f.root.display()),
+        );
+        format(&f.tools(), &sda(&f), "exfat", "").unwrap();
+        assert_eq!((f.read("seen"), f.read(&polls)), ("0".into(), "-1".into()));
+        // and what went away before the first one was not erased
+        let disk = sda(&f);
+        fs::remove_file(&disk.dev).unwrap();
+        f.ran();
+        let r = format(&f.tools(), &disk, "exfat", "");
+        assert_eq!((r, f.ran().len()), (Err(SWAPPED.into()), 0));
+    }
+
+    /// With the real tools: what is read is the UUID that udev (blkid) says.
+    #[test]
+    fn a_uuid_is_read_where_each_filesystem_has_it() {
+        let luks =
+            "luksFormat -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file /proc/version";
+        for (fstype, tool, args) in [
+            ("vfat", "mkfs.vfat", "-F 32"),
+            ("vfat", "mkfs.vfat", "-F 16"),
+            ("exfat", "mkfs.exfat", ""),
+            ("ntfs", "mkfs.ntfs", "-F -Q"),
+            ("ext4", "mkfs.ext4", "-q -F"),
+            ("btrfs", "mkfs.btrfs", "-q"),
+            ("xfs", "mkfs.xfs", "-q"),
+            ("f2fs", "mkfs.f2fs", "-q"),
+            ("crypto_LUKS", "cryptsetup", luks),
+        ] {
+            if !["blkid", tool].iter().all(|t| installed(t)) {
+                continue;
+            }
+            let disk = Image::new("uuid", 512 << 20);
+            let made = Command::new(Tools::system().sbin.join(tool))
+                .args(args.split_whitespace())
+                .arg(&disk.0)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            // (a container may not have what cryptsetup needs of the kernel)
+            if tool == "cryptsetup" && !made.status.success() {
+                eprintln!("cryptsetup cannot make one here: not tried");
+                continue;
+            }
+            assert!(made.status.success(), "{fstype}: {made:?}");
+            let says = |tag: &str| {
+                let out = Command::new("blkid")
+                    .args(["-p", "-o", "value", "-s", tag])
+                    .arg(&disk.0)
+                    .output()
+                    .unwrap();
+                String::from_utf8(out.stdout).unwrap().trim().to_string()
+            };
+            assert_eq!(says("TYPE"), fstype);
+            let whole = Block {
+                dev: disk.0.clone(),
+                sysfs: "/nonexistent".into(),
+                major: 0,
+                minor: 0,
+                size: 512 << 20,
+                partition: false,
+                fstype: fstype.into(),
+                label: String::new(),
+                uuid: String::new(),
+                seq: None,
+            };
+            let on = Medium {
+                on: whole.clone(),
+                disk: whole,
+                inode: 0,
+            };
+            let file = fs::File::open(&disk.0).unwrap();
+            let read = on.uuid(|at| read_past(&file, at)).unwrap();
+            assert_eq!(read, Some(says("UUID")), "{fstype} {args}");
+        }
     }
 }

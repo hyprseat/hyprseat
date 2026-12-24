@@ -27,7 +27,8 @@
 //!   hyprseat [--socket PATH] setup edit <name> [--rename <name>] [--starts manual|login|outputs]
 //!                                   [--seat <seat>]... [--share <claim>]...|--no-shares
 //!                                   [--audio <output>]...|--no-audio
-//!   hyprseat [--socket PATH] setup apply|delete <name>
+//!   hyprseat [--socket PATH] setup apply [--grace N] <name>
+//!   hyprseat [--socket PATH] setup delete <name>
 //!   hyprseat [--socket PATH] settings [transition on|off] [notices on|off] [countdown on|off]
 //!                                     [terminal <program>|auto]
 //!   hyprseat [--socket PATH] colour <seat> <1-16>
@@ -98,24 +99,28 @@
 //! share and detached audio, or only those named. It starts by hand (`manual`), with your session
 //! (`login`, one setup at most) or when all its outputs are connected (`outputs`); starting by
 //! itself never stops anything. `setup apply` makes what runs what the setup says: other seats
-//! stop, and other shares and detached audio end.
+//! stop, and other shares and detached audio end. A seat of the setup that runs with other devices
+//! gets and gives them and goes on; with other screens, or another person, it starts again. It says
+//! first which seats stop; whoever is signed in there has `--grace` seconds to save (1 to 600; 60
+//! if not said).
 //!
 //! `recover` releases input no seat holds (a daemon died) and enables ports a replug left disabled.
 //! `doctor` reports what a seat needs and what is missing, and changes nothing.
 //! `policy` shows the policy the daemon applies; `add`/`remove` edit it (admins and root), and
 //! the daemon writes /etc/hyprseat/policy.conf. `login-screen on` puts this computer's login screen
 //! on Hyprseat's compositor, lending the seats their screens while nobody is signed in (`off`: SDDM's
-//! own again); from the next time it starts.
+//! own again); once SDDM or the computer restarts, or from the second sign-out.
 
 use hyprseatd::api::{self, Op, ProviderRequest, Request, Response};
 use hyprseatd::desktop;
 use hyprseatd::greeter::SddmConfig;
+use hyprseatd::input::{self, Claim};
 use hyprseatd::policy::{self, Policy};
 use hyprseatd::seat::{self, User};
 use hyprseatd::unix;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
@@ -163,15 +168,14 @@ fn call(socket: &std::path::Path, op: Op) -> Result<Response, String> {
 }
 
 fn call_on(sock: &OwnedFd, op: Op) -> Result<Response, String> {
+    // starting a seat waits for its compositor and its lease
+    let wait = Duration::from_secs(120 + op.grace());
     let req = serde_json::to_vec(&Request {
         v: api::VERSION,
         op,
     })
     .map_err(|e| e.to_string())?;
-    unix::send(sock, &req, &[]).map_err(|e| e.to_string())?;
-    // starting a seat waits for its compositor and its lease
-    let d = unix::recv(sock, api::MAX_MESSAGE, Some(Duration::from_secs(120)))
-        .map_err(|e| e.to_string())?;
+    let d = unix::ask(sock, &req, api::MAX_MESSAGE, Some(wait)).map_err(|e| e.to_string())?;
     if d.hangup() {
         return Err("hyprseatd hung up".into());
     }
@@ -252,8 +256,16 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
         }
         r => r?,
     };
-    eprintln!("hyprseat: providing this session's outputs");
+    // the stock Hyprland lends none. It stays all the same: the daemon brings the screens' sound to
+    // the sessions with a provider, and whoever starts a seat gets this for an answer
+    match desktop::can_lend() {
+        Ok(()) => eprintln!("hyprseat: providing this session's outputs"),
+        Err(why) => eprintln!("hyprseat: {why}"),
+    }
     loop {
+        // the agents that ended
+        // SAFETY: plain syscall; nothing else waits for a child of ours meanwhile.
+        while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
         let mut fds = [
             libc::pollfd {
                 fd: sock.as_raw_fd(),
@@ -287,10 +299,7 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
             Ok(r) => {
                 eprintln!("hyprseat: leasing {} for {}", r.lease.join(","), r.seat);
                 // the seat holds them: off this desktop, offered for the lease
-                r.lease
-                    .iter()
-                    .try_for_each(|o| desktop::lend_for_seat(o))
-                    .and_then(|()| spawn_agent(&r.lease, &r.seat))
+                desktop::lend_for_seat(&r.lease).and_then(|()| spawn_agent(&r.lease, &r.seat))
             }
         };
         match resp {
@@ -300,6 +309,51 @@ fn provide(socket: &std::path::Path) -> Result<(), String> {
                 answer(&sock, &Response::err(api::ErrorKind::Failed, m), None)?
             }
         }
+    }
+}
+
+/// The devices a new seat could take: nobody's, the paired Bluetooth ones that are off too.
+struct FreeInput {
+    /// What it would still need of a keyboard and a mouse.
+    missing: Vec<&'static str>,
+    /// Each by name, for the app.
+    names: String,
+    /// The same to print. Those that are off are not named: `report` takes what is printed.
+    printed: String,
+}
+
+fn free_input(devices: &[api::Device]) -> FreeInput {
+    let (here, off): (Vec<_>, Vec<_>) = devices
+        .iter()
+        .filter(|d| d.present || d.id.starts_with("bt:"))
+        .filter(|d| d.selectable && d.seat.is_none() && d.shared.is_empty())
+        .partition(|d| d.present);
+    let has = |list: &[&api::Device], what: &str| {
+        let mut kinds = list.iter().flat_map(|d| &d.kinds);
+        kinds.any(|k| match k.as_str() {
+            "pointer" | "touchpad" => what == "mouse",
+            k => k == what,
+        })
+    };
+    let wanted = ["keyboard", "mouse"];
+    let mut printed: Vec<String> = (here.iter())
+        .map(|d| format!("{} ({})", d.id, d.name))
+        .collect();
+    let mut names = printed.clone();
+    names.extend(off.iter().map(|d| format!("{} ({}, off)", d.id, d.name)));
+    let kinds: Vec<String> = (wanted.iter())
+        .filter(|w| has(&off, w))
+        .map(|w| format!("a {w}"))
+        .collect();
+    if !kinds.is_empty() {
+        printed.push(format!("{} paired and off", kinds.join(" and ")));
+    }
+    FreeInput {
+        missing: (wanted.into_iter())
+            .filter(|w| !has(&here, w) && !has(&off, w))
+            .collect(),
+        names: names.join(", "),
+        printed: printed.join(", "),
     }
 }
 
@@ -556,10 +610,18 @@ fn interface_dir() -> Option<PathBuf> {
         .find(|d| d.join("shell.qml").exists())
 }
 
-/// `doctor`: what Hyprseat adds to Hyprland, and the panel and icon at sign-in. Only in a
-/// Hyprland session.
+/// How to restart the interface, by the state of the unit that starts it (see `sign_in_unit`).
+fn restart_interface(unit: &str) -> &'static str {
+    match unit {
+        // turned off in Settings: systemd starts no masked unit
+        "masked" => "qs kill -c hyprseat, then open it again",
+        _ => "systemctl --user restart hyprseat-panel",
+    }
+}
+
 /// This user's own programs that an upgrade replaced while they run: (what, how to restart it).
-fn stale_here() -> Vec<(&'static str, &'static str)> {
+/// `unit` is the state of the interface's.
+fn stale_here(unit: &str) -> Vec<(&'static str, &'static str)> {
     // SAFETY: plain query.
     let me = unsafe { libc::getuid() };
     let proc_ = std::path::Path::new("/proc");
@@ -586,10 +648,7 @@ fn stale_here() -> Vec<(&'static str, &'static str)> {
         let found = if exe.starts_with("/opt/hyprseat/bin/Hyprland") {
             ("your desktop's Hyprland", "sign out and in again")
         } else if exe.starts_with("/opt/hyprseat/bin/hyprseat-app") {
-            (
-                "Hyprseat's interface",
-                "systemctl --user restart hyprseat-panel",
-            )
+            ("Hyprseat's interface", restart_interface(unit))
         } else if exe.starts_with("/opt/hyprseat/bin/hyprseat ") {
             (
                 "this session's screen lending",
@@ -605,8 +664,15 @@ fn stale_here() -> Vec<(&'static str, &'static str)> {
     out
 }
 
+/// `doctor`: the programs of this session that an upgrade replaced; and, only in a Hyprland session,
+/// what Hyprseat adds to Hyprland, and the panel and icon at sign-in.
 fn doctor_desktop(r: &mut Report) {
-    for (what, how) in stale_here() {
+    let unit = Command::new("systemctl")
+        .args(["--user", "is-enabled", "hyprseat-panel.service"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    for (what, how) in stale_here(&unit) {
         r.warn(
             "session-updated",
             what,
@@ -620,7 +686,7 @@ fn doctor_desktop(r: &mut Report) {
     let p = pieces_on(&app);
     let rules = 1 + p.window as usize + p.blur as usize;
     let running = interface_running();
-    let binds = Command::new("hyprctl")
+    let binds = desktop::hyprctl()
         .args(["binds", "-j"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -657,11 +723,6 @@ fn doctor_desktop(r: &mut Report) {
     let dir = interface_dir();
     // at a seat the daemon starts it: the unit is for the computer's own desktop
     let at_seat = std::env::var("XDG_SEAT").is_ok_and(|s| s.starts_with("seat-hyprseat-"));
-    let unit = Command::new("systemctl")
-        .args(["--user", "is-enabled", "hyprseat-panel.service"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
     if !qs {
         r.fail(
             "panel",
@@ -674,18 +735,32 @@ fn doctor_desktop(r: &mut Report) {
             "/etc/xdg/quickshell/hyprseat",
             "Hyprseat's interface is not installed (/etc/xdg/quickshell/hyprseat)",
         );
-    } else if !at_seat && unit != "enabled" {
-        r.warn(
-            "panel",
-            "hyprseat-panel.service",
-            "the icon and the panel do not start at sign-in: systemctl --user enable hyprseat-panel.service",
-        );
     } else {
-        r.ok(
+        // at a seat the daemon starts them, whatever the unit says
+        sign_in_unit(r, if at_seat { "enabled" } else { &unit });
+    }
+}
+
+/// The unit that starts the icon and the panel, as `systemctl --user is-enabled` says it: masked is
+/// Settings' switch turned off (the unit is enabled for everyone), a choice and no fault.
+fn sign_in_unit(r: &mut Report, state: &str) {
+    let unit = "hyprseat-panel.service";
+    match state {
+        "enabled" => r.ok(
             "panel",
-            "hyprseat-panel.service",
-            "the icon and the panel start at sign-in (hyprseat-panel.service)",
-        );
+            unit,
+            format!("the icon and the panel start at sign-in ({unit})"),
+        ),
+        "masked" => r.ok(
+            "panel",
+            unit,
+            format!("the icon and the panel do not start at sign-in, turned off in Settings ({unit} is masked)"),
+        ),
+        _ => r.warn(
+            "panel",
+            unit,
+            format!("the icon and the panel do not start at sign-in: systemctl --user enable {unit}"),
+        ),
     }
 }
 
@@ -741,9 +816,55 @@ fn device_at(socket: &std::path::Path, path: &str) -> Result<String, String> {
         .ok_or(format!("{} is on no stick of yours", path.display()))
 }
 
-/// A secret from the terminal, not echoed; else a line of standard input.
+/// The drive `device` names (itself, or the port it is in) among `devices`, and the disk in it that
+/// `format` would erase; else why there is none to ask about.
+fn to_format(
+    host: &input::Host,
+    devices: Vec<api::Device>,
+    device: &str,
+) -> Result<(api::Device, api::Disk), String> {
+    let claim = Claim::parse(device).ok_or(format!("bad device {device:?}"))?;
+    // a USB 3 stick shows up on the other port of its connector
+    let named = input::with_peer(host, &claim);
+    let is_it = |id: &str| {
+        Claim::parse(id).is_some_and(|d| {
+            (named.iter()).any(|c| c.port == d.port && (c.kind.is_none() || c.kind == d.kind))
+        })
+    };
+    let drive = devices
+        .into_iter()
+        .find(|d| d.present && is_it(&d.id))
+        // (what is somebody else's is not listed for a user)
+        .ok_or(format!("{device} is not plugged in, or is not yours"))?;
+    if drive.hub {
+        return Err(format!("{device} is a hub: name the stick on it"));
+    }
+    let mut cards = drive.disks.iter().filter(|d| d.size > 0);
+    match (cards.next().copied(), cards.next()) {
+        (Some(disk), None) => Ok((drive, disk)),
+        (Some(_), Some(_)) => Err(format!(
+            "{device} has several disks (a card reader?): not formatted"
+        )),
+        (None, _) if !drive.disks.is_empty() => Err(format!("there is no card in {device}")),
+        (None, _) if drive.kinds.iter().any(|k| k == "storage") => {
+            Err(format!("{device} is not ready yet: try again in a moment"))
+        }
+        (None, _) => Err(format!("{device} has no disk")),
+    }
+}
+
+/// A name somebody chose (a stick's, a device's), without what a terminal would obey.
+fn printable(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// A secret from the terminal, not echoed; else a line of standard input. This process is no longer
+/// dumpable first: no other program of the account reads it from its memory, no core dump keeps it.
 fn read_secret(prompt: &str) -> Result<String, String> {
     use std::io::BufRead;
+    hyprseatd::secret::undumpable().map_err(|e| format!("PR_SET_DUMPABLE: {e}"))?;
     // SAFETY: plain query.
     let tty = unsafe { libc::isatty(0) } == 1;
     let mut old: libc::termios = unsafe { std::mem::zeroed() };
@@ -773,7 +894,6 @@ fn read_secret(prompt: &str) -> Result<String, String> {
     Ok(s)
 }
 
-/// Shows `seat0` on one of the caller's own outputs, in their own session.
 /// A device's `about`, as one field of `devices`: "battery=55% charging=no 480Mbit/s 500mA
 /// can=photos,network chip=A17 Pro".
 fn about_text(a: &api::About) -> String {
@@ -799,6 +919,7 @@ fn about_text(a: &api::About) -> String {
     out.join(" ")
 }
 
+/// Shows `seat0` on one of the caller's own outputs, in their own session.
 fn show_here(output: &str, seconds: u32) -> Result<(), String> {
     let overlay = std::env::var_os("HYPRSEAT_OVERLAY")
         .map(PathBuf::from)
@@ -820,6 +941,16 @@ fn show_here(output: &str, seconds: u32) -> Result<(), String> {
     }
 }
 
+/// Whose Hyprseat `doctor` looks at, and whether it runs as root: behind sudo there is the person who
+/// typed it; root by itself has no desktop here, and needs no role.
+fn who_asks(uid: u32, var: impl Fn(&str) -> Option<String>) -> (Option<String>, bool) {
+    if uid != 0 {
+        return (User::name_of(uid), false);
+    }
+    let behind = ["SUDO_USER", "DOAS_USER"].into_iter().find_map(var);
+    (behind.filter(|u| u != "root"), true)
+}
+
 fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
     let mut r = Report {
         failed: false,
@@ -827,29 +958,78 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
         checks: Vec::new(),
     };
     // SAFETY: plain query.
-    let me = User::name_of(unsafe { libc::getuid() }).unwrap_or_default();
+    let (me, root) = who_asks(unsafe { libc::getuid() }, |v| std::env::var(v).ok());
     match call(socket, Op::Hello) {
         Ok(h) => {
-            let d = format!(
-                "hyprseatd {}, API {}",
-                h.daemon.unwrap_or_default(),
-                h.version.unwrap_or_default()
-            );
+            let daemon = h.daemon.unwrap_or_default();
+            let d = format!("hyprseatd {daemon}, API {}", h.version.unwrap_or_default());
             r.ok("service", d.clone(), format!("{d} at {}", socket.display()));
             if h.updated == Some(true) {
+                // the one that runs hands its seats over: those before 1.0.0-beta.1 could not
+                let how = if daemon.starts_with("0.") {
+                    "restart it when no seat runs (sudo systemctl restart hyprseatd)"
+                } else {
+                    "restart it (sudo systemctl restart hyprseatd), the seats keep running"
+                };
                 r.warn(
                     "service-updated",
                     "restart",
-                    "hyprseatd was updated and still runs the old version: restart it when no seat runs (sudo systemctl restart hyprseatd)",
+                    format!("hyprseatd was updated and still runs the old version: {how}"),
                 );
             }
-            r.check(
-                "provider",
-                h.provider == Some(true),
-                "hyprseat provide",
-                "this session provides its outputs (hyprseat provide)",
-                "no display provider for you: add `exec-once = hyprseat provide` to your session",
-            );
+            if let Some(files) = h.unprotected {
+                let files = files.join(", ");
+                r.check(
+                    "kept-off",
+                    files.is_empty(),
+                    files.clone(),
+                    "seat users are kept off the computer's power, network and Bluetooth",
+                    format!(
+                        "seat users are not kept off the computer's power, network or Bluetooth, {files} missing, changed or not read by the system bus: the service puts that right when it starts (sudo systemctl restart hyprseatd), or says why it cannot (journalctl -u hyprseatd)"
+                    ),
+                );
+            }
+            if let Some(why) = h.login_screen_problem {
+                r.warn(
+                    "display-manager",
+                    why.clone(),
+                    format!(
+                        "hyprseat login-screen is on, but it lends nothing: {why}; to turn it off, sudo hyprseat login-screen off"
+                    ),
+                );
+            }
+            match h.guard.as_deref() {
+                Some("on") => r.ok(
+                    "guard",
+                    "",
+                    "the seats are kept from the other screens' pictures",
+                ),
+                why => {
+                    let why = why.unwrap_or("the service is an older one").to_string();
+                    let text = format!(
+                        "a program at a seat could read the other screens' pictures: {why}"
+                    );
+                    r.warn("guard", why, text)
+                }
+            }
+            let lends = desktop::can_lend();
+            if root {
+                r.warn(
+                    "provider",
+                    "root",
+                    "whether your session lends its screens is seen without sudo: hyprseat doctor",
+                );
+            } else {
+                r.check(
+                    "provider",
+                    lends.is_ok() && h.provider == Some(true),
+                    if lends.is_ok() { "hyprseat provide" } else { "Hyprland" },
+                    "this session provides its outputs (hyprseat provide)",
+                    lends.err().unwrap_or(
+                        "this session's screens are not lent to the seats: systemctl --user enable --now hyprseat-provide (without systemd, `exec-once = hyprseat provide` in your Hyprland configuration)".into(),
+                    ),
+                );
+            }
         }
         Err(e) => {
             r.fail("service", e.clone(), e);
@@ -870,13 +1050,25 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
         }
     };
     if let Some(p) = &policy {
-        r.check(
-            "admin",
-            p.admins.contains(&me),
-            me.clone(),
-            format!("{me} is an admin"),
-            format!("{me} is not an admin of the policy"),
-        );
+        match &me {
+            Some(me) => r.check(
+                "admin",
+                p.admins.contains(me),
+                me.clone(),
+                format!("{me} is an admin"),
+                format!("{me} is not an admin of the policy"),
+            ),
+            None => {
+                let all = p.admins.join(", ");
+                r.check(
+                    "admin",
+                    !all.is_empty(),
+                    all.clone(),
+                    format!("admins {all}"),
+                    "the policy names no admin: sudo hyprseat policy add admin <your user name>",
+                )
+            }
+        };
         let missing: Vec<&String> = p
             .users
             .iter()
@@ -967,37 +1159,26 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
         },
         "PAM services /etc/pam.d/hyprseat, /etc/pam.d/hyprseat-login",
         format!(
-            "no /etc/pam.d/{} (scripts/dev-install.sh)",
+            "no /etc/pam.d/{}: install Hyprseat again",
             pam.join(", /etc/pam.d/")
         ),
     );
-    let hyprland = std::path::Path::new("/opt/hyprseat/bin/Hyprland");
-    // it is built against the system's libraries: an upgrade can take one away before the package
-    // is rebuilt, and then it does not start at all (the login screen falls back to another)
-    let missing = hyprland
-        .exists()
-        .then(|| {
-            std::process::Command::new(hyprland)
-                .arg("--version")
-                .output()
-                .ok()
-        })
-        .flatten()
-        .filter(|o| !o.status.success())
-        .and_then(|o| missing_library(&String::from_utf8_lossy(&o.stderr)));
-    r.check(
-        "compositor",
-        hyprland.exists() && missing.is_none(),
-        hyprland.display().to_string(),
-        format!("secondary compositor {}", hyprland.display()),
-        match &missing {
-            Some(lib) => format!(
-                "{} cannot start, {lib} is gone (a system upgrade): rebuild and reinstall hyprseat-compositor-git; meanwhile no seat starts and the login screen lends nothing",
-                hyprland.display()
-            ),
-            None => format!("no {}", hyprland.display()),
-        },
-    );
+    let bin = Path::new("/opt/hyprseat/bin");
+    match compositor_trouble(bin) {
+        None => {
+            let hyprland = bin.join("Hyprland").display().to_string();
+            let text = format!("secondary compositor {hyprland}");
+            r.ok("compositor", hyprland, text);
+        }
+        Some((program, why)) => {
+            let program = program.display();
+            r.fail(
+                "compositor",
+                format!("{program}: {why}"),
+                format!("{program} does not start, {why}: install, update or rebuild hyprseat-compositor and hyprseat (or the -git ones), the seats and the login screen need it"),
+            );
+        }
+    }
     let outputs = connected_outputs();
     let total = std::fs::read_dir("/sys/class/drm")
         .into_iter()
@@ -1027,38 +1208,21 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
         );
     }
     if let Ok(d) = call(socket, Op::Devices) {
-        let devices = d.devices.unwrap_or_default();
-        let free: Vec<_> = devices
-            .iter()
-            .filter(|d| d.present && d.selectable && d.seat.is_none() && d.shared.is_empty())
-            .collect();
-        let input = |k: &str| free.iter().any(|d| d.kinds.iter().any(|x| x == k));
-        let names = free
-            .iter()
-            .map(|d| format!("{} ({})", d.id, d.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let missing: Vec<&str> = [
-            (!input("keyboard")).then_some("keyboard"),
-            (!input("pointer") && !input("touchpad")).then_some("mouse"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        if !missing.is_empty() {
+        let f = free_input(&d.devices.unwrap_or_default());
+        if !f.missing.is_empty() {
             r.warn(
                 "free-input",
-                names,
+                f.names,
                 format!(
                     "no free {}: a new seat needs one (plug it in, or move it from a seat)",
-                    missing.join(" or ")
+                    f.missing.join(" or ")
                 ),
             );
         } else {
             r.ok(
                 "free-input",
-                names.clone(),
-                format!("devices a seat could take: {names}"),
+                f.names,
+                format!("devices a seat could take: {}", f.printed),
             );
         }
     }
@@ -1149,7 +1313,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("format", "format <claim>|<path> [--fs exfat|vfat|ext4] [--label <name>] [--yes]", "erase a stick and make a new filesystem on it (exFAT by default)"),
     ("audio", "audio [<output> <seat>|seat0|follow]", "where each screen's sound goes, and send it elsewhere"),
     ("setups", "setups", "the saved setups (*: the one running)"),
-    ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply|delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named"),
+    ("setup", "setup save <name> [--seat <seat>]... [--share <claim>]... [--audio <output>]... [--starts manual|login|outputs] | setup edit <name> [--rename <name>] [--starts ...] [--seat <seat>]... [--share <claim>]...|--no-shares [--audio <output>]...|--no-audio | setup apply [--grace N] <name> | setup delete <name>", "save what runs, to come back to; by hand or by itself; edit keeps only the seats, shares and audio named; apply says which seats stop, and whoever is there gets N seconds to save (60)"),
     ("settings", "settings [transition on|off] [notices on|off] [countdown on|off] [terminal <program>|auto]", "for the whole computer: the screen between a seat's desktops, the notices at the seats, the countdown at a seat asked to stop, the terminal of Hyprseat's desktop"),
     ("colour", "colour <seat> <1-16>", "the seat's colour, everywhere it shows"),
     ("layout", "layout <seat> [<output> [--mode WxH[@HZ]] [--at XxY] [--scale S] [--rotate 0|90|180|270] | <output> --forget]", "where the seat's screens go on its desktop (its user's own configuration wins for a screen it places); for admins and the user signed in there"),
@@ -1165,6 +1329,13 @@ const HELP: &[(&str, &str, &str)] = &[
     ("help", "help [<command>]", "this, or one command's"),
 ];
 
+/// A command's words in HELP, and what it does.
+fn line(command: &str) -> Option<(&'static str, &'static str)> {
+    HELP.iter()
+        .find(|(name, _, _)| *name == command)
+        .map(|(_, words, what)| (*words, *what))
+}
+
 /// `hyprseat help [<command>]`.
 fn help(command: Option<&str>) -> Result<(), String> {
     match command {
@@ -1179,14 +1350,17 @@ fn help(command: Option<&str>) -> Result<(), String> {
             );
         }
         Some(c) => {
-            let (_, words, what) = HELP
-                .iter()
-                .find(|(name, _, _)| *name == c)
-                .ok_or(format!("unknown command {c}"))?;
+            let (words, what) = line(c).ok_or(format!("unknown command {c}"))?;
             println!("hyprseat {words}\n    {what}");
         }
     }
     Ok(())
+}
+
+/// `--grace`'s seconds.
+fn grace(value: Option<String>) -> Result<u32, String> {
+    let v = value.ok_or("--grace needs seconds")?;
+    v.parse().map_err(|_| format!("bad --grace {v}"))
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
@@ -1199,6 +1373,33 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let Some(cmd) = args.next() else {
         help(None)?;
         return Err("which command?".into());
+    };
+    // an argument it does not know stops a command before it does anything
+    let words = match cmd.as_str() {
+        "--help" | "-h" => line("help"),
+        "version" | "--version" | "-V" => Some(("version", "")),
+        "on-main-seat" => Some(("on-main-seat", "")),
+        c => line(c),
+    };
+    let words = words.map(|(words, _)| words);
+    let usage = words.unwrap_or_default();
+    let unknown = |a: &str| format!("unknown argument {a}\nusage: hyprseat {usage}");
+    // without options it takes as many as its line has words for (`...`: any number)
+    if let Some(words) = words.filter(|w| !w.contains("--")) {
+        let most = if words.ends_with("...") {
+            usize::MAX
+        } else {
+            words.split(' ').count() - 1
+        };
+        let mut given = args.clone().enumerate();
+        if let Some((_, a)) = given.find(|(i, a)| *i >= most || a.starts_with('-')) {
+            return Err(unknown(&a));
+        }
+    }
+    // for those with options: the next one, unless it is an option
+    let word = |a: Option<String>, missing: &str| match a {
+        Some(a) if a.starts_with('-') => Err(unknown(&a)),
+        a => a.ok_or(missing.to_string()),
     };
     match cmd.as_str() {
         "help" | "--help" | "-h" => help(args.next().as_deref())?,
@@ -1251,10 +1452,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 } else {
                     d.kinds.join(",")
                 };
-                let place = if d.present {
-                    d.removable.as_str()
-                } else {
-                    "unplugged"
+                // a Bluetooth device that is not connected is off (paired, maybe nobody's), or a
+                // seat's that is paired no more
+                let place = match (d.present, d.id.starts_with("bt:")) {
+                    (true, _) => d.removable.as_str(),
+                    (false, _) if d.unpaired => "unpaired",
+                    (false, true) => "off",
+                    (false, false) => "unplugged",
                 };
                 let more = d.about.as_ref().map(about_text).unwrap_or_default();
                 println!(
@@ -1293,14 +1497,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "show" => {
-            let output = args.next().ok_or("show needs an output")?;
-            let seconds = match (args.next().as_deref(), args.next()) {
-                (None, _) => None,
-                (Some("--seconds"), Some(v)) => {
-                    Some(v.parse().map_err(|_| format!("bad --seconds {v}"))?)
+            let output = word(args.next(), "show needs an output")?;
+            let mut seconds = None;
+            while let Some(a) = args.next() {
+                match a.as_str() {
+                    "--seconds" => {
+                        let v = args.next().ok_or("--seconds needs a number")?;
+                        seconds = Some(v.parse().map_err(|_| format!("bad --seconds {v}"))?)
+                    }
+                    _ => return Err(unknown(&a)),
                 }
-                (Some(a), _) => return Err(format!("unknown argument {a}")),
-            };
+            }
             let all = call(&socket, Op::Outputs)?.outputs.unwrap_or_default();
             let Some(o) = all.iter().find(|o| o.name == output) else {
                 // not listed to everyone (another seat's): the service says why not
@@ -1363,15 +1570,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "start" => {
-            let seat = args.next().ok_or("start needs a seat name")?;
+            let seat = word(args.next(), "start needs a seat name")?;
             let (mut user, mut outputs, mut devices) = (None, Vec::new(), Vec::new());
             while let Some(a) = args.next() {
-                let v = args.next().ok_or(format!("{a} needs a value"))?;
+                let mut value = || args.next().ok_or(format!("{a} needs a value"));
                 match a.as_str() {
-                    "--user" => user = Some(v),
-                    "--output" => outputs.push(v),
-                    "--device" => devices.push(v),
-                    _ => return Err(format!("unknown argument {a}")),
+                    "--user" => user = Some(value()?),
+                    "--output" => outputs.push(value()?),
+                    "--device" => devices.push(value()?),
+                    _ => return Err(unknown(&a)),
                 }
             }
             if outputs.is_empty() {
@@ -1389,18 +1596,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("seat {seat} started");
         }
         "stop" => {
-            let mut grace = None;
-            let mut seat = args.next().ok_or("stop needs a seat name")?;
-            if seat == "--grace" {
-                let v = args.next().ok_or("--grace needs seconds")?;
-                grace = Some(v.parse().map_err(|_| format!("bad --grace {v}"))?);
-                seat = args.next().ok_or("stop needs a seat name")?;
+            let (mut seat, mut time) = (None, None);
+            while let Some(a) = args.next() {
+                match a.as_str() {
+                    "--grace" => time = Some(grace(args.next())?),
+                    _ if seat.is_none() && !a.starts_with('-') => seat = Some(a),
+                    _ => return Err(unknown(&a)),
+                }
             }
+            let seat = seat.ok_or("stop needs a seat name")?;
             let r = call(
                 &socket,
                 Op::Stop {
                     seat: seat.clone(),
-                    grace,
+                    grace: time,
                 },
             )?;
             match r.until {
@@ -1435,9 +1644,6 @@ fn run(args: Vec<String>) -> Result<(), String> {
             if cmd == "share" && with.is_empty() {
                 return Err("share needs at least one seat (seat0: your own session)".into());
             }
-            if cmd == "unshare" && !with.is_empty() {
-                return Err("unshare takes a device only".into());
-            }
             call(
                 &socket,
                 Op::Share {
@@ -1471,20 +1677,23 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 if m.locked {
                     println!("\t-\tlocked");
                 }
+                if let Some(p) = &m.problem {
+                    println!("\t-\t{}", api::problem_line(p));
+                }
             }
         }
         "eject" => {
-            let (mut force, mut wait, mut user) = (false, false, None);
-            let mut device = args.next().ok_or("eject needs a device")?;
-            loop {
-                match device.as_str() {
+            let (mut force, mut wait, mut user, mut device) = (false, false, None, None);
+            while let Some(a) = args.next() {
+                match a.as_str() {
                     "--force" => force = true,
                     "--wait" => wait = true,
                     "--user" => user = Some(args.next().ok_or("--user needs a name")?),
-                    _ => break,
+                    _ if device.is_none() && !a.starts_with('-') => device = Some(a),
+                    _ => return Err(unknown(&a)),
                 }
-                device = args.next().ok_or("eject needs a device")?;
             }
+            let mut device = device.ok_or("eject needs a device")?;
             if wait && user.is_none() {
                 return Err("--wait is for --user: your own files you close yourself".into());
             }
@@ -1549,10 +1758,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
             )?
             .media
             .unwrap_or_default();
-            for m in media {
-                for d in m.doors {
-                    println!("{}\t{}", m.dev, d.path);
-                }
+            for d in media
+                .iter()
+                .flat_map(|m| m.doors.iter().map(|d| (&m.dev, d)))
+            {
+                println!("{}\t{}", d.0, d.1.path);
+            }
+            // the passphrase is right: what is wrong is in it
+            if let Some(p) =
+                (media.iter()).find_map(|m| m.problem.as_ref().filter(|_| m.doors.is_empty()))
+            {
+                return Err(format!(
+                    "{device} is unlocked, but {}",
+                    api::problem_line(p)
+                ));
             }
         }
         "format" => {
@@ -1562,14 +1781,18 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     "--fs" => fs = Some(args.next().ok_or("--fs needs exfat, vfat or ext4")?),
                     "--label" => label = Some(args.next().ok_or("--label needs a name")?),
                     "--yes" => yes = true,
-                    _ if device.is_none() => device = Some(a),
-                    _ => return Err(format!("unknown argument {a}")),
+                    _ if device.is_none() && !a.starts_with('-') => device = Some(a),
+                    _ => return Err(unknown(&a)),
                 }
             }
             let mut device = device.ok_or("format needs a device")?;
             if device.starts_with('/') {
                 device = device_at(&socket, &device)?;
             }
+            // as it is there now: what is erased is the one shown, or nothing
+            let devices = call(&socket, Op::Devices)?.devices.unwrap_or_default();
+            let (drive, disk) = to_format(&input::Host::real(), devices, &device)?;
+            let device = drive.id;
             if !yes {
                 // SAFETY: plain query.
                 if unsafe { libc::isatty(0) } != 1 {
@@ -1578,7 +1801,18 @@ fn run(args: Vec<String>) -> Result<(), String> {
                             .into(),
                     );
                 }
-                eprint!("Everything on {device} is erased. Type yes to go on: ");
+                let names: Vec<String> = call(&socket, Op::Media)?
+                    .media
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.device == device && !m.label.is_empty())
+                    .map(|m| printable(&m.label))
+                    .collect();
+                let mut what = format!("{} ({device}), {}", printable(&drive.name), gb(disk.size));
+                if !names.is_empty() {
+                    what += &format!(", with {}", names.join(" and "));
+                }
+                eprint!("Everything on {what} is erased. Type yes to go on: ");
                 let mut line = String::new();
                 std::io::stdin()
                     .read_line(&mut line)
@@ -1594,6 +1828,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     device: device.clone(),
                     fs,
                     label,
+                    disk: Some(disk.seq),
                 },
             )?;
             println!("{device} formatted");
@@ -1643,26 +1878,52 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "setup" => {
-            let verb = args
-                .next()
-                .ok_or("setup needs save, edit, apply or delete")?;
-            let name = args.next().ok_or(format!("setup {verb} needs a name"))?;
+            let verb = word(args.next(), "setup needs save, edit, apply or delete")?;
+            let (mut name, mut time) = (None, None);
+            if verb == "apply" || verb == "delete" {
+                while let Some(a) = args.next() {
+                    match a.as_str() {
+                        "--grace" if verb == "apply" => time = Some(grace(args.next())?),
+                        _ if name.is_none() && !a.starts_with("--") => name = Some(a),
+                        _ => return Err(unknown(&a)),
+                    }
+                }
+            }
+            // (one a person gave: it may start with a dash)
+            let name = name
+                .or_else(|| args.next())
+                .filter(|n| !n.starts_with("--"))
+                .ok_or(format!("setup {verb} needs a name"))?;
             let op = match verb.as_str() {
-                "apply" => Op::SetupApply { name: name.clone() },
+                "apply" => {
+                    let apply = |plan| Op::SetupApply {
+                        name: name.clone(),
+                        grace: time,
+                        plan,
+                    };
+                    for s in call(&socket, apply(true))?.stops.unwrap_or_default() {
+                        let what = if s.again { "starts again" } else { "stops" };
+                        let who = s
+                            .user
+                            .map(|u| format!(": {u} has {} s to save", time.unwrap_or(api::GRACE)));
+                        println!("seat {} {what}{}", s.seat, who.unwrap_or_default());
+                    }
+                    apply(false)
+                }
                 "delete" => Op::SetupDelete { name: name.clone() },
                 "save" => {
                     let (mut seats, mut shares, mut audio) = (None, Vec::new(), Vec::new());
                     let mut starts = "manual".to_string();
                     let mut named = false;
                     while let Some(a) = args.next() {
-                        let v = args.next().ok_or(format!("{a} needs a value"))?;
+                        let mut value = || args.next().ok_or(format!("{a} needs a value"));
                         named |= a != "--starts";
                         match a.as_str() {
-                            "--seat" => seats.get_or_insert_with(Vec::new).push(v),
-                            "--share" => shares.push(v),
-                            "--audio" => audio.push(v),
-                            "--starts" => starts = v,
-                            _ => return Err(format!("unknown argument {a}")),
+                            "--seat" => seats.get_or_insert_with(Vec::new).push(value()?),
+                            "--share" => shares.push(value()?),
+                            "--audio" => audio.push(value()?),
+                            "--starts" => starts = value()?,
+                            _ => return Err(unknown(&a)),
                         }
                     }
                     if !named {
@@ -1716,14 +1977,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
                             } = Some(Vec::new());
                             continue;
                         }
-                        let v = args.next().ok_or(format!("{a} needs a value"))?;
+                        let mut value = || args.next().ok_or(format!("{a} needs a value"));
                         match a.as_str() {
-                            "--rename" => rename = Some(v),
-                            "--starts" => starts = Some(v),
-                            "--seat" => seats.get_or_insert_with(Vec::new).push(v),
-                            "--share" => shares.get_or_insert_with(Vec::new).push(v),
-                            "--audio" => audio.get_or_insert_with(Vec::new).push(v),
-                            _ => return Err(format!("unknown argument {a}")),
+                            "--rename" => rename = Some(value()?),
+                            "--starts" => starts = Some(value()?),
+                            "--seat" => seats.get_or_insert_with(Vec::new).push(value()?),
+                            "--share" => shares.get_or_insert_with(Vec::new).push(value()?),
+                            "--audio" => audio.get_or_insert_with(Vec::new).push(value()?),
+                            _ => return Err(unknown(&a)),
                         }
                     }
                     Op::SetupEdit {
@@ -1735,7 +1996,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         audio,
                     }
                 }
-                v => return Err(format!("unknown setup command {v}")),
+                v => return Err(unknown(v)),
             };
             let r = call(&socket, op)?;
             match verb.as_str() {
@@ -1757,17 +2018,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "identify" => {
             let (mut exclude, mut seconds, mut held) = (Vec::new(), None, false);
             while let Some(a) = args.next() {
-                if a == "--held" {
-                    held = true;
-                    continue;
-                }
-                let v = args.next().ok_or(format!("{a} needs a value"))?;
+                let mut value = || args.next().ok_or(format!("{a} needs a value"));
                 match a.as_str() {
-                    "--exclude" => exclude.push(v),
+                    "--held" => held = true,
+                    "--exclude" => exclude.push(value()?),
                     "--seconds" => {
+                        let v = value()?;
                         seconds = Some(v.parse().map_err(|_| format!("bad --seconds {v}"))?)
                     }
-                    _ => return Err(format!("unknown argument {a}")),
+                    _ => return Err(unknown(&a)),
                 }
             }
             eprintln!("hyprseat: press a key or move the device you mean");
@@ -1797,21 +2056,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     terminal = Some(if t == "auto" { String::new() } else { t });
                     continue;
                 }
-                let v = match args.next().as_deref() {
-                    Some("on") => true,
-                    Some("off") => false,
+                let setting = match k.as_str() {
+                    "transition" => &mut transition,
+                    "notices" => &mut notices,
+                    "countdown" => &mut countdown,
+                    _ => return Err(unknown(&k)),
+                };
+                *setting = match args.next().as_deref() {
+                    Some("on") => Some(true),
+                    Some("off") => Some(false),
                     _ => return Err(format!("{k} needs on or off")),
                 };
-                match k.as_str() {
-                    "transition" => transition = Some(v),
-                    "notices" => notices = Some(v),
-                    "countdown" => countdown = Some(v),
-                    _ => {
-                        return Err(format!(
-                            "unknown setting {k} (transition, notices, countdown, terminal)"
-                        ))
-                    }
-                }
             }
             let r = call(
                 &socket,
@@ -1838,15 +2093,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "keyboard" => {
-            let seat = args.next().ok_or("keyboard needs a seat")?;
+            let seat = word(args.next(), "keyboard needs a seat")?;
             let (mut layout, mut variant, mut forget) = (None, None, false);
             for a in args.by_ref() {
                 match a.as_str() {
                     "--forget" => forget = true,
-                    _ if a.starts_with('-') => return Err(format!("unknown option {a}")),
+                    _ if a.starts_with('-') || variant.is_some() => return Err(unknown(&a)),
                     _ if layout.is_none() => layout = Some(a),
-                    _ if variant.is_none() => variant = Some(a),
-                    _ => return Err("keyboard <seat> [<layout> [<variant>] | --forget]".into()),
+                    _ => variant = Some(a),
                 }
             }
             let k = call(
@@ -1879,7 +2133,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
         }
         "layout" => {
-            let seat = args.next().ok_or("layout needs a seat")?;
+            let seat = word(args.next(), "layout needs a seat")?;
             let layout = |output, place, forget| Op::Layout {
                 seat: seat.clone(),
                 output,
@@ -1888,6 +2142,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             };
             let l = match args.next() {
                 None => call(&socket, layout(None, None, false))?.layout,
+                Some(a) if a.starts_with('-') => return Err(unknown(&a)),
                 Some(output) => {
                     let now = call(&socket, layout(None, None, false))?.layout;
                     let mut place = now
@@ -1913,7 +2168,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                                 })
                             }
                             "--forget" => forget = true,
-                            _ => return Err(format!("unknown argument {a}")),
+                            _ => return Err(unknown(&a)),
                         }
                     }
                     let place = (!forget).then_some(place);
@@ -1946,6 +2201,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 what.extend(n.by.map(|b| format!("by {b}")));
                 what.extend(n.until.map(|t| format!("in {} s", t.saturating_sub(now()))));
                 what.extend(n.readonly.filter(|r| *r).map(|_| "read-only".to_string()));
+                what.extend(n.reason);
+                what.extend(n.present.filter(|p| !p).map(|_| "not here yet".to_string()));
                 if !n.files.is_empty() {
                     what.push(n.files.join(", "));
                 }
@@ -1962,44 +2219,45 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "pieces" => {
-            let conf = match args.next().as_deref() {
-                None => false,
-                Some("--conf") => true,
-                Some(a) => return Err(format!("unknown argument {a}")),
-            };
+            let conf = args.next_if(|a| a == "--conf").is_some();
+            if let Some(a) = args.next() {
+                return Err(unknown(&a));
+            }
             pieces(conf);
         }
         "doctor" => {
-            let json = match args.next().as_deref() {
-                None => false,
-                Some("--json") => true,
-                Some(a) => return Err(format!("unknown argument {a}")),
-            };
+            let json = args.next_if(|a| a == "--json").is_some();
+            if let Some(a) = args.next() {
+                return Err(unknown(&a));
+            }
             if !doctor(&socket, json)? && !json {
                 return Err("something is missing (FAIL above)".into());
             }
         }
         "report" => {
             let file = args.next().unwrap_or_else(|| "hyprseat-report.txt".into());
-            if let Some(a) = args.next() {
-                return Err(format!("unknown argument {a}"));
-            }
             report(&socket, &file)?;
         }
         "login-screen" => {
-            let r = match args.next().as_deref() {
+            let asked = args.next();
+            let r = match asked.as_deref() {
                 None => call(&socket, Op::Hello)?,
                 Some(v @ ("on" | "off")) => call(&socket, Op::LoginScreen { on: v == "on" })?,
-                Some(v) => return Err(format!("unknown login-screen command {v} (on, off)")),
+                Some(v) => return Err(unknown(v)),
             };
-            println!(
-                "{}",
-                match r.login_screen {
-                    Some(true) => "on: the login screen lends the seats their screens (from the next time it starts)",
-                    Some(false) => "off: SDDM's own login screen",
-                    None => "this service leaves the login screen alone",
+            let what = match (r.login_screen, r.login_screen_problem) {
+                (Some(true), Some(why)) => format!("on, but it lends nothing: {why}"),
+                (Some(true), None) => "on: the login screen lends the seats their screens".into(),
+                (Some(false), _) => "off: this computer's own login screen".into(),
+                (None, _) => "this service leaves the login screen alone".into(),
+            };
+            let when = match asked {
+                Some(_) => {
+                    " (once SDDM or the computer restarts; with a sign-out alone, from the second one)"
                 }
-            );
+                None => "",
+            };
+            println!("{what}{when}");
         }
         "policy" => {
             let op = match args.next().as_deref() {
@@ -2009,7 +2267,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     role: args.next().ok_or("policy add|remove needs a role")?,
                     name: args.next().ok_or("policy add|remove needs a name")?,
                 },
-                Some(v) => return Err(format!("unknown policy command {v}")),
+                Some(v) => return Err(unknown(v)),
             };
             let p = call(&socket, op)?.policy.unwrap_or_default();
             print!(
@@ -2143,6 +2401,38 @@ fn report(socket: &std::path::Path, file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What of the seats' compositor in `bin` does not start, and why: its Hyprland, or the hyprctl the
+/// login screen lends through. Both are built against the system's libraries, and an upgrade can
+/// take one away, or a symbol of one, before the package is rebuilt: they are looked at as
+/// pacman's hook does (packaging/arch/hyprseat-compositor-check).
+fn compositor_trouble(bin: &Path) -> Option<(PathBuf, String)> {
+    // hyprctl's --help ends with 1 when all is well; what the loader refuses ends with 127
+    [("Hyprland", "--version", 0), ("hyprctl", "--help", 1)]
+        .into_iter()
+        .find_map(|(name, arg, fine)| {
+            let program = bin.join(name);
+            let out = Command::new(&program)
+                .arg(arg)
+                .env("LD_BIND_NOW", "1")
+                .output();
+            let why = match out {
+                Ok(o) if o.status.code().is_some_and(|c| c <= fine) => return None,
+                Ok(o) => {
+                    let err = String::from_utf8_lossy(&o.stderr);
+                    let line = err.lines().next().unwrap_or_default();
+                    let own = format!("{}: ", program.display());
+                    match missing_library(&err) {
+                        Some(lib) => format!("{lib} is gone"),
+                        None if line.is_empty() => o.status.to_string(),
+                        None => line.strip_prefix(&own).unwrap_or(line).to_string(),
+                    }
+                }
+                Err(e) => e.to_string(),
+            };
+            Some((program, why))
+        })
+}
+
 /// The library the dynamic loader could not find, from a program's standard error.
 fn missing_library(stderr: &str) -> Option<String> {
     let rest = stderr
@@ -2155,6 +2445,88 @@ fn missing_library(stderr: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn behind_sudo_there_is_who_typed_it() {
+        let me = User::name_of(1000);
+        let with = |name: &'static str, value: &'static str| {
+            move |v: &str| (v == name).then(|| value.to_string())
+        };
+        assert_eq!(who_asks(1000, |_| None), (me.clone(), false));
+        // (only what root was told: anyone may set a variable)
+        assert_eq!(who_asks(1000, with("SUDO_USER", "anna")), (me, false));
+        for by in ["SUDO_USER", "DOAS_USER"] {
+            assert_eq!(who_asks(0, with(by, "anna")), (Some("anna".into()), true));
+        }
+        assert_eq!(who_asks(0, with("SUDO_USER", "root")), (None, true));
+        assert_eq!(who_asks(0, |_| None), (None, true));
+    }
+
+    #[test]
+    fn a_sign_in_switch_turned_off_is_a_choice() {
+        let said = |state: &str| {
+            let mut r = Report {
+                failed: false,
+                json: true,
+                checks: Vec::new(),
+            };
+            sign_in_unit(&mut r, state);
+            r.checks[0]["status"].as_str().unwrap().to_string()
+        };
+        assert_eq!(said("enabled"), "ok");
+        // Settings' switch masks the unit, which is enabled for everyone
+        assert_eq!(said("masked"), "ok");
+        // enabled for nobody: a step of the install left out
+        assert_eq!(said("disabled"), "warn");
+        assert_eq!(said(""), "warn");
+    }
+
+    #[test]
+    fn an_interface_turned_off_at_sign_in_restarts_by_hand() {
+        let systemd = "systemctl --user restart hyprseat-panel";
+        assert_eq!(restart_interface("enabled"), systemd);
+        assert_eq!(restart_interface(""), systemd);
+        // `restart` fails: "Unit hyprseat-panel.service is masked."
+        assert!(!restart_interface("masked").contains("systemctl"));
+    }
+
+    #[test]
+    fn what_keeps_the_compositor_from_starting() {
+        let dir = std::env::temp_dir().join(format!("hyprseat-compositor-{}", std::process::id()));
+        // as they answer in place of the real ones: Hyprland to --version, hyprctl to --help
+        let trouble = |hyprland: &str, hyprctl: &str| {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, body) in [("Hyprland", hyprland), ("hyprctl", hyprctl)] {
+                let p = dir.join(name);
+                std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+                let run = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+                std::fs::set_permissions(&p, run).unwrap();
+            }
+            compositor_trouble(&dir)
+        };
+        let says = |t: Option<(PathBuf, String)>, name: &str, why: &str| {
+            assert_eq!(t, Some((dir.join(name), why.to_string())));
+        };
+        // hyprctl's --help ends with 1
+        let (starts, helps) = ("echo 'Hyprland 0.57.2'", "echo 'usage: hyprctl'; exit 1");
+        assert_eq!(trouble(starts, helps), None);
+        // the loader's own words: a library gone, one that kept its name and lost a symbol
+        let gone = "echo \"$0: error while loading shared libraries: libgone.so.3: cannot open shared object file: No such file or directory\" >&2; exit 127";
+        let lost = "echo \"$0: symbol lookup error: /usr/lib/liblost.so.2: undefined symbol: _ZN1a\" >&2; exit 127";
+        let symbol = "symbol lookup error: /usr/lib/liblost.so.2: undefined symbol: _ZN1a";
+        says(trouble(gone, helps), "Hyprland", "libgone.so.3 is gone");
+        says(trouble(lost, helps), "Hyprland", symbol);
+        // Hyprland starts, and the login screen still cannot lend
+        says(trouble(starts, gone), "hyprctl", "libgone.so.3 is gone");
+        says(trouble(starts, lost), "hyprctl", symbol);
+        // no word of why
+        let t = trouble("kill -KILL $$", helps).expect("killed");
+        assert!(t.1.contains("SIGKILL"), "{t:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        // not installed
+        assert_eq!(compositor_trouble(&dir).unwrap().0, dir.join("Hyprland"));
+    }
+
+    #[test]
     fn a_missing_library() {
         assert_eq!(
             missing_library("/opt/hyprseat/bin/Hyprland: error while loading shared libraries: libdisplay-info.so.3: cannot open shared object file: No such file or directory\n").as_deref(),
@@ -2164,6 +2536,48 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_seat_can_have_what_is_paired_and_off_and_its_name_is_not_printed() {
+        let device = |id: &str, name: &str, kind: &str, present: bool| -> api::Device {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": name, "removable": "removable", "selectable": true,
+                "seat": null, "shared": [], "kinds": [kind], "present": present,
+            }))
+            .unwrap()
+        };
+        let stick = device("3-6:1234:5678", "Test Stick", "storage", true);
+        let keyboard = device("bt:02:00:00:5e:00:03", "Test Keyboard", "keyboard", false);
+        let mouse = device("bt:02:00:00:5e:00:04", "Test Mouse", "pointer", false);
+        let f = free_input(&[stick.clone(), keyboard.clone()]);
+        assert_eq!(f.missing, ["mouse"]);
+        let f = free_input(&[stick.clone(), keyboard.clone(), mouse.clone()]);
+        assert_eq!(f.missing, [""; 0]);
+        assert_eq!(
+            f.names,
+            "3-6:1234:5678 (Test Stick), bt:02:00:00:5e:00:03 (Test Keyboard, off), \
+             bt:02:00:00:5e:00:04 (Test Mouse, off)"
+        );
+        assert_eq!(
+            f.printed,
+            "3-6:1234:5678 (Test Stick), a keyboard and a mouse paired and off"
+        );
+        // the main seat's last one, another seat's, a USB one that is not there: not free
+        let f = free_input(&[
+            stick,
+            api::Device {
+                selectable: false,
+                ..keyboard
+            },
+            api::Device {
+                seat: Some("tv".into()),
+                ..mouse
+            },
+            device("3-7:1234:5678", "Test Keyboard", "keyboard", false),
+        ]);
+        assert_eq!(f.missing, ["keyboard", "mouse"]);
+        assert_eq!(f.printed, "3-6:1234:5678 (Test Stick)");
+    }
 
     #[test]
     fn pieces_as_lines() {
@@ -2189,5 +2603,69 @@ mod tests {
         assert_eq!(pieces_text(&some, true, "qs").len(), 2);
         let keys = pieces_on(&serde_json::json!({"key_panel": "CTRL ALT, K"}));
         assert!(pieces_text(&keys, true, "qs")[3].contains(r#""CTRL + ALT + K""#));
+    }
+
+    /// Nothing is asked about a drive that is not there, or whose disk cannot be told from the next.
+    #[test]
+    fn format_asks_about_a_disk_that_is_there_or_not_at_all() {
+        let device = |id: &str, kind: &str, disks: &[(u64, u64)]| -> api::Device {
+            let disks: Vec<_> = (disks.iter())
+                .map(|(seq, size)| serde_json::json!({"seq": seq, "size": size}))
+                .collect();
+            serde_json::from_value(serde_json::json!({"id": id, "name": "Test", "seat": "tv",
+                "removable": "removable", "selectable": true, "hub": kind == "hub",
+                "present": id != "3-9:0951:1666", "kinds": [kind], "disks": disks}))
+            .unwrap()
+        };
+        let devices = vec![
+            device("3-1:05e3:0610", "hub", &[]),
+            device("3-1.1:0951:1666", "storage", &[(7, 64)]),
+            device("3-1.2:0951:1666", "storage", &[]),
+            device("3-3:05e3:0749", "storage", &[(8, 0), (9, 32)]),
+            device("3-4:05e3:0749", "storage", &[(10, 0)]),
+            device("3-5:05e3:0749", "storage", &[(11, 64), (12, 32)]),
+            device("3-6:1532:0098", "pointer", &[]),
+            device("4-2:0951:1666", "storage", &[(13, 64)]),
+            device("3-9:0951:1666", "storage", &[(14, 64)]),
+        ];
+        // (3-2 and 4-2 are the two halves of one USB 3 connector)
+        let root = std::env::temp_dir().join(format!("hyprseat-to-format-{}", std::process::id()));
+        let port = |b: u32| {
+            let usb = root.join(format!("sys/bus/usb/devices/usb{b}"));
+            let p = usb.join(format!("{b}-0:1.0/usb{b}-port2"));
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        };
+        let _ = std::os::unix::fs::symlink(port(4), port(3).join("peer"));
+        let host = input::Host {
+            sys: root.join("sys"),
+            ..input::Host::real()
+        };
+        for (named, found) in [
+            ("3-1.1:0951:1666", Ok(("3-1.1:0951:1666", 7))),
+            ("3-1.1", Ok(("3-1.1:0951:1666", 7))),
+            ("3-2", Ok(("4-2:0951:1666", 13))),
+            // a slot without a card is no disk
+            ("3-3", Ok(("3-3:05e3:0749", 9))),
+            ("3-1", Err("is a hub: name the stick on it")),
+            ("3-1.2", Err("is not ready yet")),
+            ("3-1.3", Err("is not plugged in")),
+            ("3-1.1:0951:1667", Err("is not plugged in")),
+            ("3-9:0951:1666", Err("is not plugged in")),
+            ("3-4", Err("there is no card in 3-4")),
+            ("3-5", Err("has several disks")),
+            ("3-6", Err("has no disk")),
+            ("3-2/sda", Err("bad device")),
+        ] {
+            let got = to_format(&host, devices.clone(), named);
+            match (&got, found) {
+                (Ok((d, disk)), Ok((id, seq))) => {
+                    assert_eq!((d.id.as_str(), disk.seq), (id, seq), "{named}")
+                }
+                (Err(e), Err(said)) => assert!(e.contains(said), "{named}: {e}"),
+                _ => panic!("{named}: {got:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

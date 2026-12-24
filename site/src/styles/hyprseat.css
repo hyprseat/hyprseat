@@ -30,3 +30,8 @@
 .sl-markdown-content table { display: table; width: 100%; }
 .sl-markdown-content code { border-radius: 6px; }
 .card { border-radius: var(--sl-border-radius); }
+/* the pictures of the interface: the panel and the start screen at their own size, not the page's */
+.sl-markdown-content img[src*='/panel.'],
+.sl-markdown-content img[src*='/at-a-seat.'] { width: min(100%, 22rem); }
+.sl-markdown-content img[src*='/starting.'],
+.sl-markdown-content img[src*='/launcher.'] { width: min(100%, 34rem); }

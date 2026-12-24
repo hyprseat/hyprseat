@@ -19,7 +19,7 @@
 #   END
 # or a program in that session instead of the commands, whose exit code is then this one's:
 #   tests/ui/shot.sh <out dir> -- <program> ...                 (as tests/ui/test.sh does)
-# SHOT_SIZE (1600x1000), SHOT_SCALE (1), SHOT_APP_SIZE (1120x780, the window's), SHOT_CARD (1; 2: the
+# SHOT_SIZE (1600x1000), SHOT_SCALE (1), SHOT_APP_SIZE (what the window asks for), SHOT_CARD (1; 2: the
 # second test card, for two runs side by side), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
 # for (the stand-in answers as them); SHOT_ADMIN: another name for the admin than yours;
@@ -130,13 +130,15 @@ LUA
 else
     # the outputs of the second test card are numbered after the first's
     if [[ ${SHOT_CARD:-1} == 2 ]]; then outputs=(Virtual-5 Virtual-6); else outputs=(Virtual-1 Virtual-2); fi
-    app=${SHOT_APP_SIZE:-1120x780}
+    # Hyprseat's window: as large as it asks to be, or as SHOT_APP_SIZE says
+    app=""
+    [[ -z ${SHOT_APP_SIZE:-} ]] || app=", size = { ${SHOT_APP_SIZE%x*}, ${SHOT_APP_SIZE#*x} }"
     cat >"$run/hl.lua" <<LUA
 hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true }, animations = { enabled = false },
             cursor = { invisible = true } })
 hl.monitor({ output = "${outputs[0]}", mode = "$size@60", position = "0x0", scale = "${SHOT_SCALE:-1}" })
 hl.monitor({ output = "${outputs[1]}", disabled = true })
-hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true, size = { ${app%x*}, ${app#*x} } })
+hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true$app })
 LUA
     python3 "$here/supervise.py" "$hyprland" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
 fi
@@ -160,6 +162,12 @@ if [[ -n ${SHOT_PIPEWIRE:-} ]]; then
     pw-metadata -n default 0 default.audio.sink '{ "name": "hdmi_tv" }' Spa:String:JSON >/dev/null
 fi
 config=$root/quickshell/hyprseat
+# what the interface starts and would reach this desktop (its lock, its compositor, the browser,
+# notifications, units): stand-ins that write down what they are asked (tests/ui/programs.py)
+for p in hyprlock loginctl systemctl notify-send busctl xdg-open xdg-terminal-exec household-app household-hyprctl; do
+    ln -s "$here/programs.py" "$run/bin/$p"
+done
+export HYPRSEAT_HYPRCTL=$run/bin/household-hyprctl
 # what a screen reader would see of it, on the test's bus: tests/ui/atspi.py reads it
 if [[ -n ${SHOT_A11Y:-} ]]; then
     export AT_SPI_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1

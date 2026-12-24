@@ -7,15 +7,17 @@ description: Una prima postazione, dalla riga di comando o dall'app.
 
 ```sh
 hyprseat doctor                     # 1. cosa manca (non cambia nulla)
-hyprseat devices                    # 2. i dispositivi USB e le porte che puoi dare via
-hyprseat lend HDMI-A-1              # 3. togli un monitor dal tuo desktop, per le postazioni
-hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 4. una postazione
+hyprseat policy add user alice      # 2. un account che può sedersi a una postazione (non un admin)
+hyprseat devices                    # 3. i dispositivi USB e le porte che puoi dare via
+hyprseat lend HDMI-A-1              # 4. togli un monitor dal tuo desktop, per le postazioni
+hyprseat start tv --output HDMI-A-1 --device 3-7:1532:0098 --device 3-10   # 5. una postazione
 hyprseat status
 ```
 
 Ora la TV mostra una schermata d'accesso. Il mouse sulla porta `3-7`, e qualunque cosa sia
-collegata alla porta `3-10`, funzionano lì e da nessun'altra parte. Qualcuno accede e ha il suo
-desktop Hyprland.
+collegata alla porta `3-10`, funzionano lì e da nessun'altra parte. `alice` accede con la password
+del suo account e ha il suo desktop Hyprland. Un account che non hai aggiunto viene rifiutato, anche
+il tuo: un admin non si siede a una postazione.
 
 ```sh
 hyprseat stop tv
@@ -31,15 +33,24 @@ arrivato. Non legge cosa premi.
 
 ## Dall'app
 
-Aprila con `hyprseat-app`, con la sua icona nel tray della barra, o con **Super+Alt+H**.
+Aprila con `hyprseat-app`, con la sua icona nel tray della barra, o con **Super+Alt+H**. Prima di'
+chi può sedersi a una postazione: in **Persone** scrivi il nome utente di un account di questo
+computer, o sceglilo sotto, lascia scelto **Utente** e premi **Aggiungi**. Poi **Nuova postazione**:
 
-1. **Nuova postazione**: dalle un nome.
-2. Scegli i suoi schermi.
-3. Scegli tastiera e mouse usandoli: premi un tasto sulla tastiera, muovi il mouse.
-4. Avvia. Lo schermo della postazione mostra numero, nome e colore mentre parte, poi la schermata
-   d'accesso.
+1. **Schermi**: uno o più. Uno che è ancora sul tuo desktop viene prestato quando la postazione
+   parte.
+2. **Tastiera e mouse**: sceglili usandoli, premi un tasto sulla tastiera e muovi il mouse, oppure
+   da un elenco.
+3. **Chi**: chi arriva, da una schermata d'accesso (uno qualsiasi degli utenti delle postazioni), o
+   uno di loro che entra subito, senza password.
+4. **Nome e altro**: il nome, il colore, dove va il suo audio, il setup di cui fa parte.
+5. **Riepilogo**: controlla e **Avvia**. Lo schermo della postazione mostra numero, nome e colore
+   mentre parte, poi la schermata d'accesso o il desktop di quella persona.
 
-La scheda della postazione in **Postazioni** la ferma, le sposta dispositivi o apre la sua pagina.
+![Nuova postazione, il primo passo: quali schermi](../../../../assets/shots/it/new-seat.webp)
+
+La postazione ora è nella stanza, nella pagina **Postazioni**: la freccia apre la sua pagina, per
+fermarla, riavviarla o cambiarne schermi e dispositivi.
 
 ## E poi
 

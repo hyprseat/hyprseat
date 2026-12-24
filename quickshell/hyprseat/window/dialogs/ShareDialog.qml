@@ -12,7 +12,7 @@ import qs.components
 Dialog {
     id: root
 
-    readonly property var ds: (Nav.dialogArgs.devices || [Nav.dialogArgs.device]).map(id => Model.device(id)).filter(x => !!x)
+    readonly property var ds: (Nav.dialogArgs.devices || [Nav.dialogArgs.device]).map(id => Model.sharedAs(Model.device(id))).filter((x, i, all) => !!x && all.indexOf(x) === i)
     readonly property var d: ds.length === 1 ? ds[0] : null
     readonly property bool drive: ds.some(x => (x.kinds || []).includes("storage"))
     readonly property var m: d ? Service.media.find(x => x.device === d.id) || null : null
@@ -112,6 +112,7 @@ Dialog {
                             size: "s"
                             number: r.modelData.number
                             colour: r.modelData.colour
+                            Accessible.ignored: true
                         }
                     }
                     Seg {
@@ -158,11 +159,11 @@ Dialog {
                     done();
                 if (ds.length === 1) {
                     const dev = ds[0];
-                    Service.act("share", { device: dev.id, with: ws[0] }, () => Notify.show(on ? T.f("{device} shared", { device: Model.name(dev) }) : T.f("{device} is no longer shared", { device: Model.name(dev) })));
+                    Service.act("share", { device: Model.claimOf(dev), with: ws[0] }, () => Notify.show(on ? T.f("{device} shared", { device: Model.name(dev) }) : T.f("{device} is no longer shared", { device: Model.name(dev) })));
                     return;
                 }
                 let left = ds.length;
-                ds.forEach((x, i) => Service.act("share", { device: x.id, with: ws[i] }, () => {
+                ds.forEach((x, i) => Service.act("share", { device: Model.claimOf(x), with: ws[i] }, () => {
                     if (--left === 0)
                         Notify.show(on ? T.n("{n} device shared", "{n} devices shared", ds.length) : T.n("{n} device no longer shared", "{n} devices no longer shared", ds.length));
                 }));

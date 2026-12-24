@@ -6,7 +6,7 @@
 # fails), as `msgctxt "service"`: the app translates a message by the one it matches, its `{…}`
 # holes filled with what they held (`i18n::service`). Messages only a developer would read
 # (protocol errors, udev rules, log lines) are left out by TECHNICAL below.
-#   scripts/po-update.sh          then translate what is new, and `cargo test -p hyprseat-app`
+#   scripts/po-update.sh          then translate what is new, and `cargo test -p hyprseatd`
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -17,7 +17,7 @@ LIT = r'"((?:[^"\\]|\\.)*)"'
 pat = re.compile(r'\b(?:tr|n_)\(\s*' + LIT + r'|\btrf!\(\s*' + LIT + r'|\btrn\(\s*' + LIT + r'\s*,\s*' + LIT)
 seen, out = {}, []
 for f in sorted(list(Path('gui/src').rglob('*.rs')) + list(Path('overlay/src').rglob('*.rs'))):
-    if f.name in ('i18n.rs', 'words.rs'):
+    if f.name == 'words.rs':
         continue
     text = f.read_text()
     for m in pat.finditer(text):
@@ -86,9 +86,11 @@ def literals(text):
         else:
             i += 1
 NOT_SHOWN = re.compile(r'(\blog\(|eprintln!\(|println!\(|write!\(|writeln!\(|\.arg\(|\.args\(|\.env\(|Command::new\(|assert)\s*(format!\(\s*)?$')
-TECHNICAL = re.compile(r"""ENV\{\{|ATTRS|SUBSYSTEMS?==|^bt:\{address\} did not|^bad (NOTIFY_SOCKET|claim \{c:\?\})$|^bad seat name \{:\?\}$|^\{\}: (not a file of root|no layout version)|^its (pidfd|compositor ended|supervisor channel|login screen.s socket)|^no account \{account\}$|^no user \{n\}$|^named twice$|^Secret\(|^bad (magic|agent magic|UTF-16|confdir|service name|environment|node path|socket path|request)|^expected |^unexpected |^malformed |^strings serialize|^string of|^short send|^poll:|^udevadm|^setfacl|^pam_start|^hyprctl|^hyprlock:|^greeter (socket|config)|^compositor log|descriptors|^unknown (message|requester)|^message too large|^unsupported version|user namespace|^no agent channel|^watching the|^starting the session helper|^a compositor to give input|^the agent$|^not used$|^line \{\}|^\{p\}: |^\{\}: (port outside|no device nodes|still assigned|must be root|not a regular)|^\{what\}: |^no reply|^no \{\} yet|^bridge of|^\{output\} \(Hyprseat\)|^\{\} \(|^\{name\} \(|^ \(|^follows its monitor$|^just mounted$|^with a login screen$|^SDDM's own$|^its (owner|outputs)|^the greeter command|^\{c\} did not|^stop requested$|^A secondary seat cannot|^, now |^ transition |^ notices |^ countdown |^ hue |^signed out$|^time is up$|^Not charging$|^starts \{s|^j/monitors|^\{socket\} answers as uid|factory\.name = |^\{\} audio$|^desktop config$|^ terminal \{v:\?\}$|^(cryptsetup|sfdisk): \{|^\{name\}: \{|^start=2048""")
+TECHNICAL = re.compile(r"""ENV\{\{|ATTRS|SUBSYSTEMS?==|^bt:\{address\} did not|^bad (NOTIFY_SOCKET|claim \{c:\?\})$|^bad seat name \{:\?\}$|^\{\} is not a socket of theirs$|^\{\}: (not a file of root|no layout version)|^its (pidfd|compositor ended|supervisor channel|login screen.s socket)|^no account \{account\}$|^no user \{n\}$|^named twice$|^Secret\(|^bad (magic|agent magic|UTF-16|confdir|service name|environment|node path|socket path|request)|^expected |^unexpected |^malformed |^strings serialize|^string of|^short send|^poll:|^udevadm|^setfacl|^pam_start|^hyprctl|^hyprlock:|^greeter (socket|config)|^compositor log|descriptors|^unknown (message|request)|^message too large|^unsupported version|user namespace|^no agent channel|^watching the|^starting the session helper|^a compositor to give input|^the agent$|^a kept map$|^a seat that ended$|^and the desktop there ends$|^left behind there by|^not used$|^line \{\}|^\{p\}: |^\{\}: (port outside|no device nodes|still assigned|must be root|not a regular)|^\{what\}: |^no reply|^an answer to |^got \{|^no \{\} yet|^bridge of|^\{output\} \(Hyprseat\)|^\{\} \(|^\{name\} \(|^ \(|^follows its monitor$|^just mounted$|^with a login screen$|^SDDM's own$|^its (owner|outputs)|^the greeter command|^\{c\} did not|^stop requested$|^, now |^ transition |^ notices |^ countdown |^ hue |^signed out$|^time is up$|^Not charging$|^starts \{s|^it does not end its answer$|^(told|refused): $|^j/monitors|^\{socket\} answers as uid|factory\.name = |^\{\} audio$|^desktop config$|^ terminal \{v:\?\}$|^(cryptsetup|sfdisk): \{|^\{name\}: \{|^start=2048|^a key of it is down$|^another program holds it|^not held for|^\{what\} \(|^holding its input|^held for the seat|^\{path\}: \{e|^the compositor refused \{path""")
 service, where = [], {}
 for f in sorted(Path('daemon/src').glob('*.rs')):
+    if f.name == 'i18n.rs':
+        continue
     text = f.read_text()
     cut = text.find('#[cfg(test)]')
     text = text if cut < 0 else text[:cut]

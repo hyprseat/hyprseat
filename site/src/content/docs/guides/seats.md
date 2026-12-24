@@ -19,11 +19,18 @@ NVIDIA) the ports are split between them, and a seat can have one of each. One c
 one with most of the seat's screens, and the others show its picture through a copy (`hyprseat
 outputs` shows which port is on which card).
 
+In the app, **New seat** does the same [in five steps](/hyprseat/start/quick-start/#from-the-app), and a
+seat has a page of its own:
+
+![The page of the seat tv: who is there, its screen and sound, its devices, its stick](../../../assets/shots/en/seat.webp)
+
 ## While it starts and ends
 
 Instead of black, a seat's screens show its number, name and colour while its desktop starts and
 ends, and at its login screen. Admins can turn this off: **Settings → A screen with the name during
 the passages**, or `hyprseat settings transition off`.
+
+![A seat's screen while it starts: the number 2 in its colour, tv, Starting, giulia](../../../assets/shots/en/starting.webp)
 
 `hyprseat show <output>` puts the name of the seat holding a screen on it for a few seconds: which
 screen is which. On a free screen, one nobody uses yet, it lights it for a moment with its name
@@ -43,6 +50,9 @@ be turned off: `hyprseat settings countdown off`.
 
 When a seat stops, its devices come back to you and its screens stay free for the next seat.
 
+Only the admin who started a seat, or root, may stop it: another admin's needs `sudo hyprseat stop
+tv` ([who may do what](/hyprseat/start/concepts/#the-policy)).
+
 ## At a seat
 
 ```sh
@@ -51,6 +61,11 @@ hyprseat sign-out   # end the desktop; the seat shows its login screen again
 ```
 
 The seat's panel has both as buttons.
+
+A session here has what one from the computer's own login screen has: what the person's shell sets at
+login (`/etc/profile`, `~/.profile` and the like: `PATH`, `umask`, `ulimit`), and their language.
+Whoever wants another language than the computer's writes it in `~/.config/locale.conf`
+(`LANG=fr_FR.UTF-8`, one of those `locale -a` lists).
 
 ### Someone without a desktop of their own
 
@@ -67,9 +82,19 @@ barebone on purpose, with the computer's keyboard layout:
 | <kbd>Super</kbd> <kbd>L</kbd> | lock the screen (`hyprseat lock`: with hyprlock installed) |
 | <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | sign out |
 
+![The apps of Hyprseat's desktop, with its shortcuts below](../../../assets/shots/en/launcher.webp)
+
 To have a desktop of their own, they write `~/.config/hypr/hyprland.lua`: from the next sign-in it
 is used instead, and Hyprseat's is not touched again. Hyprland's own example configuration is never
 written in their home.
+
+Whoever keeps their passwords in KDE's wallet needs a line of Hyprseat's desktop in theirs too: with
+it the wallet opens with the login (`kwallet-pam` must be installed, and the wallet have the same
+password).
+
+```lua
+hl.on("hyprland.start", function() hl.exec_cmd("/usr/lib/pam_kwallet_init") end)
+```
 
 ## Where its screens go
 
@@ -87,6 +112,8 @@ hyprseat layout studio DP-3 --at 2560x-240 --rotate 90 --scale 1.25
 hyprseat layout studio DP-3 --forget                          # Hyprland places it again
 ```
 
+![The layout of the seat studio: a screen in the middle, one on its side to its right, one unplugged](../../../assets/shots/en/layout.webp)
+
 Admins and whoever is signed in at the seat may change it. A screen the user's own Hyprland
 configuration places (an `hl.monitor` rule that names it) is theirs: Hyprseat leaves it alone, and
 the page shows it locked. A rule for every screen (`output = ""`) does not count. This needs the
@@ -96,7 +123,7 @@ Hyprland Hyprseat installs; another one gets the whole layout.
 
 At its login screen and in [Hyprseat's desktop](#someone-without-a-desktop-of-their-own) a seat
 types with the computer's keyboard layout (`localectl`). For a guest with another keyboard, give
-the seat its own: **Keyboard…** under its devices, or
+the seat its own: **Keyboard layout…** under its devices, or
 
 ```sh
 hyprseat keyboard tv us intl     # an XKB layout and, if you like, a variant of it
@@ -109,7 +136,7 @@ keeps the keyboard it says. Admins and whoever is signed in at the seat may chan
 ## Number and colour
 
 Each seat has a number and one of 16 colours, kept between runs. An admin changes the colour with
-`hyprseat colour <seat> <1-16>`, or from the seat's page.
+`hyprseat colour <seat> <1-16>`.
 
 ## Suspend, lock, switching console
 

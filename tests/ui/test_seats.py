@@ -20,6 +20,14 @@ class Seats(Interface):
         ui.click("Ask and stop")
         self.assertEqual(ui.will_ask("stop", seat="tv")["grace"], 60)
 
+    def test_a_seat_that_did_not_start_by_itself_is_told_whatever_the_seats_are(self):
+        # (the notices to the seats are off: this one is for who set it up)
+        self.ui.household("settings", notices=False)
+        self.ui.household("notice", kind="shared", name="WD")
+        self.ui.household("notice", kind="not-started", seat="tv", name="Evening", reason="HDMI-A-1 is not connected")
+        self.ui.will_ask("notify", title="tv did not start by itself", body="Setup Evening: HDMI-A-1 is not connected")
+        self.assertEqual(len(self.ui.asked("notify")), 1)
+
     def test_everything_a_person_can_use_has_a_name(self):
         nameless = []
         for page in ("seats", "screens", "devices", "drives", "setups", "people", "system", "settings"):

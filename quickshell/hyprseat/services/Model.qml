@@ -478,15 +478,37 @@ Singleton {
         return n.replace(/^(Logitech|Razer|Microsoft|Corsair|SteelSeries|HyperX)\s+/i, "");
     }
 
-    // the port it is on: "USB 3-1"; internal ones say so
+    // the port it is on: "USB 3-1"; internal ones say so. A Bluetooth device is on none: its address
+    // tells it from another of the same name
     function port(d: var): string {
         if (!d)
             return "";
         if (d.removable === "fixed")
             return ["keyboard", "webcam"].includes(kind(d)) ? T.p("feminine", "internal") : T.tr("internal");
         if (d.id.startsWith("bt:"))
-            return "Bluetooth";
+            return Service.devices.some(o => o.id !== d.id && o.id.startsWith("bt:") && root.name(o) === root.name(d)) ? "Bluetooth " + d.id.slice(3).toUpperCase() : "Bluetooth";
         return "USB " + (d.ports || [d.id.split(":")[0]]).join(" · ");
+    }
+    // a Bluetooth device that is not connected is off, not unplugged. The service lists to admins
+    // the paired keyboards and mice that are, nobody's too: one can go to a seat before it is on
+    function off(d: var): bool {
+        return !!d && !d.present && !d.unpaired && d.id.startsWith("bt:");
+    }
+    // why a device is not here now, in a word; "" when it is. A seat's that is paired no more
+    // (`unpaired`) does not come back by being turned on
+    function away(d: var): string {
+        return !d || d.present ? "" : d.unpaired ? T.tr("not paired") : root.off(d) ? T.tr("off") : T.tr("unplugged");
+    }
+    // the same as a tag: label, icon, colour kind
+    function awayTag(d: var): var {
+        if (root.off(d))
+            return { label: T.tr("Off"), icon: "power_settings_new", kind: "" };
+        return d && d.unpaired ? { label: T.tr("Not paired"), icon: "bluetooth_disabled", kind: "warn" } : { label: T.tr("Not plugged in"), icon: "power_off", kind: "warn" };
+    }
+    // its short name, and why it is not here now: "K380 (off)"
+    function nameNow(d: var): string {
+        const why = root.away(d);
+        return root.shortName(d) + (why ? " (" + why + ")" : "");
     }
 
     // the devices a seat holds (its claims, present or not), hubs before what hangs from them
@@ -504,6 +526,25 @@ Singleton {
     }
     function hubOf(d: var): var {
         return Service.devices.find(h => h.hub && hangs(h, d)) || null;
+    }
+
+    // what `share` goes by, for a device shared with the hub or port it is on: the hub, or the device
+    // itself for its port (`claimOf`), which has no name of its own
+    function sharedAs(d: var): var {
+        return d && (d.shared || []).length && d.claim && device(d.claim) || d;
+    }
+    function claimOf(d: var): string {
+        return (d.shared || []).length && d.claim || d.id;
+    }
+
+    // the disk that formatting a drive erases: its only one. A slot of a card reader with no card in
+    // it (size 0) is none
+    function disk(d: var): var {
+        const cards = (d && d.disks || []).filter(x => x.size > 0);
+        return cards.length === 1 ? cards[0] : null;
+    }
+    function empty(d: var): bool {
+        return !!d && (d.disks || []).length > 0 && d.disks.every(x => !x.size);
     }
 
     // a seat's devices as a tree: each hub with what hangs from it, then the rest, the unplugged
@@ -601,6 +642,53 @@ Singleton {
 
     function minutesSince(t: int): int {
         return Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    }
+
+    // a drive in a line: who has it open, or why nobody has
+    function driveState(m: var): string {
+        const users = (m.doors || []).map(x => x.user);
+        if (users.length)
+            return T.f("Open for {users}", { users: T.list(users) });
+        if (m.locked)
+            return T.tr("Encrypted, locked");
+        if (m.problem)
+            return T.tr("It does not open");
+        return (m.ejected || []).length ? T.tr("Ejected: it can be unplugged") : "";
+    }
+
+    // which volume of its stick, when the stick has others ("": it is the only one)
+    function volume(m: var): string {
+        const others = Service.media.some(x => x.device === m.device && x.dev !== m.dev);
+        return others && m.device ? m.label || String(m.dev).split("/").pop() : "";
+    }
+
+    // what keeps a drive from opening as it should, and what one can do ("": nothing)
+    function driveTrouble(m: var): string {
+        const why = trouble(m);
+        // (it was unlocked, and is locked again)
+        return why && m.locked ? T.tr("The passphrase was right.") + " " + why : why;
+    }
+
+    function trouble(m: var): string {
+        switch (m.problem) {
+        case "unclean":
+            return T.tr("Read only: it was not ejected where it was used last, or it needs a repair.") + " " + (m.fstype === "ntfs" ? T.tr("To write on it, check it on Windows (Properties, Tools, Check), or on Linux with “ntfsfix -d”, while it is not at a seat.") : T.tr("To write on it, repair it on the computer it comes from, or on Linux with “fsck”, while it is not at a seat."));
+        case "failed":
+            return T.tr("It does not open: it may need a repair, on the computer it comes from.");
+        case "held":
+            return T.tr("It does not open: a program still has it open from before. Close that program, or unplug the drive and plug it in again.");
+        case "missing":
+            return T.tr("It does not open: it is on several disks, and not all of them are plugged in.");
+        case "protected":
+            return T.tr("It does not open while it is write-protected: move its lock switch, then plug it in again.");
+        case "restart":
+            return T.tr("Hyprseat cannot open it now: the computer’s system was upgraded. Restart the computer.");
+        case "unrecognised":
+            return T.tr("Hyprseat recognises nothing on it: it may be new, encrypted or damaged.");
+        case "unknown":
+            return T.f("Hyprseat does not open this kind of drive ({kind}): plug it into a computer that does.", { kind: m.inside || m.fstype });
+        }
+        return m.problem ? T.tr("It does not open") : "";
     }
 
     // a size: 32 GB, never broken over two lines (a no-break space)

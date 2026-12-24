@@ -4,12 +4,15 @@
 //!
 //! The broker's sockets live in its runtime directory (0700): nothing but the broker reaches it. A
 //! bridge is a PipeWire client process running as the broker, connected to the user's PipeWire
-//! (which the broker may reach through an ACL while the user is on a seat); its pulse tunnels each
-//! send to one node of the broker, named in its config. hyprseatd keeps every process running.
+//! (which the broker may reach through an ACL while the user is on a seat: `user_pipewire.rs`); its
+//! pulse tunnels each send to one node of the broker, named in its config. hyprseatd keeps every
+//! process running, and starts a bridge again when the user's PipeWire has started over.
 
 use crate::audio::SharedOutput;
 use crate::input::Host;
 use crate::seat::User;
+use crate::unix;
+use crate::user_pipewire::UserPipeWire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
@@ -90,7 +93,9 @@ impl Config {
 /// exits soon after starting.
 struct Kept {
     stop: Arc<AtomicBool>,
+    /// What runs now, and since when.
     child: Arc<Mutex<Option<Child>>>,
+    since: Arc<Mutex<Instant>>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -98,14 +103,25 @@ impl Kept {
     fn start(name: String, make: impl Fn() -> io::Result<Command> + Send + 'static) -> Kept {
         let stop = Arc::new(AtomicBool::new(false));
         let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
-        let (s, c) = (Arc::clone(&stop), Arc::clone(&child));
+        let since = Arc::new(Mutex::new(Instant::now()));
+        let (s, c, at) = (Arc::clone(&stop), Arc::clone(&child), Arc::clone(&since));
         let thread = thread::spawn(move || {
             let mut backoff = Duration::from_millis(200);
+            let mut said = String::new();
             while !s.load(Ordering::SeqCst) {
                 let started = Instant::now();
+                *at.lock().unwrap() = started;
                 match make().and_then(|mut c| c.spawn()) {
-                    Ok(ch) => *c.lock().unwrap() = Some(ch),
-                    Err(e) => eprintln!("hyprseatd: audio: {name}: {e}"),
+                    Ok(ch) => {
+                        *c.lock().unwrap() = Some(ch);
+                        said.clear();
+                    }
+                    // once: it is tried for as long as it takes
+                    Err(e) if said == e.to_string() => {}
+                    Err(e) => {
+                        said = e.to_string();
+                        eprintln!("hyprseatd: audio: {name}: {said}");
+                    }
                 }
                 // wait for it without holding the lock for long; told to stop, it ends it (a child
                 // spawned while `stop` ran is ended too, never left behind)
@@ -146,7 +162,35 @@ impl Kept {
         Kept {
             stop,
             child,
+            since,
             thread: Some(thread),
+        }
+    }
+
+    /// Whether it runs and is connected to nobody (its stderr aside), some seconds after it started:
+    /// a bridge whose user's PipeWire has gone. Its tunnels end then, their connections to the broker
+    /// too, and the process stays.
+    fn cut_off(&self, proc_: &Path) -> bool {
+        if self.since.lock().unwrap().elapsed() < Duration::from_secs(5) {
+            return false;
+        }
+        let Some(pid) = self.child.lock().unwrap().as_ref().map(Child::id) else {
+            return false;
+        };
+        fs::read_dir(proc_.join(pid.to_string()).join("fd")).is_ok_and(|fds| {
+            !fds.flatten().any(|fd| {
+                fd.file_name() != "2"
+                    && fs::read_link(fd.path())
+                        .is_ok_and(|to| to.to_string_lossy().starts_with("socket:"))
+            })
+        })
+    }
+
+    /// Ends what runs: another takes its place.
+    fn again(&self) {
+        if let Some(ch) = &*self.child.lock().unwrap() {
+            // SAFETY: signalling our own unreaped child.
+            unsafe { libc::kill(ch.id() as libc::pid_t, libc::SIGTERM) };
         }
     }
 
@@ -251,6 +295,9 @@ fn command(cfg: &Config, user: &User, bin: &Path) -> Command {
         .env("PIPEWIRE_CONFIG_DIR", &cfg.config_dir)
         .env("XDG_CONFIG_HOME", &cfg.config_dir)
         .env("DISABLE_RTKIT", "1")
+        // what it says goes where `log` says, once; and a connection of its own to the journal
+        // would hide that a bridge has lost the others (`Kept::cut_off`)
+        .env("PIPEWIRE_LOG_SYSTEMD", "false")
         .current_dir(&cfg.run_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -260,13 +307,25 @@ fn command(cfg: &Config, user: &User, bin: &Path) -> Command {
     c
 }
 
-fn log(path: &Path) -> Stdio {
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map(Stdio::from)
-        .unwrap_or_else(|_| Stdio::null())
+/// What the broker's programs say goes to the journal, each one's under a name of its own
+/// (`hyprseat-audio-pipewire`). As debug: should one say too much, the journal leaves out its lines
+/// and not the daemon's.
+fn log(name: &str) -> Stdio {
+    unix::journal(&format!("hyprseat-audio-{name}"), 7).map_or_else(|_| Stdio::null(), Stdio::from)
+}
+
+/// Writes a file in the broker's directory: a new one, put in its place. What is there already may
+/// be a link the broker's account made.
+fn write_new(path: &Path, text: &str) -> io::Result<()> {
+    let tmp = path.with_extension("new");
+    let _ = fs::remove_file(&tmp);
+    let mut f = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.set_permissions(fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, path)
 }
 
 /// The broker, running.
@@ -304,7 +363,7 @@ struct Taken {
 
 /// Whether `path`'s ACL lets `uid` read and write (an entry of its own: `system.posix_acl_access`,
 /// version 2, then 8-byte entries: tag, permissions, id).
-fn acl_has(path: &Path, uid: u32) -> bool {
+pub(crate) fn acl_has(path: &Path, uid: u32) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
@@ -365,6 +424,8 @@ fn sink(output: &str, node: String) -> Endpoint {
 struct Bridge {
     uid: u32,
     endpoints: Vec<Endpoint>,
+    /// The PipeWire it was let into last.
+    into: Arc<Mutex<Option<UserPipeWire>>>,
     kept: Kept,
 }
 
@@ -386,10 +447,6 @@ impl Broker {
 
     fn base_command(&self, bin: &Path) -> Command {
         command(&self.cfg, &self.user, bin)
-    }
-
-    fn log(&self, name: &str) -> Stdio {
-        log(&self.cfg.run_dir.join(format!("{name}.log")))
     }
 
     /// Starts the broker: takes the HDMI cards, then runs PipeWire, WirePlumber and pipewire-pulse.
@@ -436,7 +493,7 @@ impl Broker {
             let me = Arc::clone(&b);
             procs.push(Kept::start("pipewire".into(), move || {
                 let mut c = me.base_command(&me.cfg.pipewire);
-                c.arg("-c").arg("pipewire.conf").stderr(me.log("pipewire"));
+                c.arg("-c").arg("pipewire.conf").stderr(log("pipewire"));
                 Ok(c)
             }));
         }
@@ -457,7 +514,7 @@ impl Broker {
                     Some(conf) => c.arg("-c").arg(conf),
                     None => c.args(["-p", "hyprseat-broker"]),
                 };
-                c.env("PIPEWIRE_REMOTE", &socket).stderr(me.log(name));
+                c.env("PIPEWIRE_REMOTE", &socket).stderr(log(name));
                 Ok(c)
             }));
         }
@@ -645,7 +702,7 @@ impl Broker {
             o.id,
             o.pcm
         );
-        let log_path = cfg.run_dir.join(format!("{}.log", o.node()));
+        let node = o.node();
         Kept::start(format!("{} audio", o.connector), move || {
             let mut c = command(&cfg, &user, &cfg.pw_cli);
             // a client: the system's client.conf, not the broker's server configs
@@ -655,7 +712,7 @@ impl Broker {
                 .arg("-m")
                 .args(["create-node", "adapter"])
                 .arg(&props)
-                .stderr(log(&log_path));
+                .stderr(log(&node));
             Ok(c)
         })
     }
@@ -794,13 +851,14 @@ impl Broker {
             .cloned()
             .collect();
         // the same bridge already runs: left alone, not a glitch in the user's audio
-        if self
-            .bridges
-            .lock()
-            .unwrap()
-            .get(seat)
-            .is_some_and(|b| b.uid == uid && b.endpoints == endpoints)
+        if let Some(b) = (self.bridges.lock().unwrap().get(seat))
+            .filter(|b| b.uid == uid && b.endpoints == endpoints)
         {
+            // unless their PipeWire started over: what it played into went with the one before
+            if b.kept.cut_off(&self.host.proc_) {
+                eprintln!("hyprseatd: {seat}: audio: their PipeWire started over");
+                b.kept.again();
+            }
             return Ok(());
         }
         self.unbridge_locked(seat);
@@ -808,31 +866,25 @@ impl Broker {
             return Ok(());
         }
         let runtime = self.cfg.user_runtime.join(uid.to_string());
-        let socket = runtime.join("pipewire-0");
         let conf = self.cfg.run_dir.join(format!("bridge-{seat}.conf"));
-        fs::write(&conf, bridge_config(&self.pulse(), &endpoints))?;
-        std::os::unix::fs::chown(&conf, Some(self.user.uid), Some(self.user.gid))?;
+        write_new(&conf, &bridge_config(&self.pulse(), &endpoints))?;
         let (cfg, user) = (self.cfg.clone(), self.user.clone());
-        let log_path = self.cfg.run_dir.join(format!("bridge-{seat}.log"));
+        let name = format!("bridge-{seat}");
+        let into: Arc<Mutex<Option<UserPipeWire>>> = Arc::default();
+        let last = Arc::clone(&into);
         let kept = Kept::start(format!("bridge of {seat}"), move || {
             // the broker may reach the user's PipeWire while they are on the seat (again each
             // time: their PipeWire may come up after the bridge, or start over)
-            for (spec, path) in [("x", &runtime), ("rw", &socket)] {
-                let st = Command::new(&cfg.setfacl)
-                    .arg("-m")
-                    .arg(format!("u:{}:{spec}", user.uid))
-                    .arg(path)
-                    .stderr(Stdio::null())
-                    .status()?;
-                if !st.success() {
-                    return Err(io::Error::other(format!("no {} yet", path.display())));
-                }
-            }
+            let theirs = UserPipeWire::open(&runtime, uid)?;
+            theirs.admit(&cfg.setfacl, user.uid, true)?;
             let mut c = command(&cfg, &user, &cfg.pipewire);
             c.arg("-c")
                 .arg(&conf)
-                .env("PIPEWIRE_REMOTE", &socket)
-                .stderr(log(&log_path));
+                .env("PIPEWIRE_REMOTE", theirs.path())
+                .stderr(log(&name));
+            theirs.give(&mut c);
+            // open for as long as the command needs it, and to take the permission back
+            *last.lock().unwrap() = Some(theirs);
             Ok(c)
         });
         self.bridges.lock().unwrap().insert(
@@ -840,6 +892,7 @@ impl Broker {
             Bridge {
                 uid,
                 endpoints,
+                into,
                 kept,
             },
         );
@@ -929,21 +982,13 @@ impl Broker {
     }
 
     fn unbridge_locked(&self, seat: &str) {
-        let Some(Bridge { uid, mut kept, .. }) = self.bridges.lock().unwrap().remove(seat) else {
+        let Some(mut b) = self.bridges.lock().unwrap().remove(seat) else {
             return;
         };
-        kept.stop();
-        let still = self.bridges.lock().unwrap().values().any(|b| b.uid == uid);
-        if !still {
-            let runtime = self.cfg.user_runtime.join(uid.to_string());
-            for p in [runtime.join("pipewire-0"), runtime] {
-                let _ = Command::new(&self.cfg.setfacl)
-                    .arg("-x")
-                    .arg(format!("u:{}", self.user.uid))
-                    .arg(&p)
-                    .stderr(Stdio::null())
-                    .status();
-            }
+        b.kept.stop();
+        let still = (self.bridges.lock().unwrap().values()).any(|o| o.uid == b.uid);
+        if let Some(theirs) = b.into.lock().unwrap().take().filter(|_| !still) {
+            let _ = theirs.admit(&self.cfg.setfacl, self.user.uid, false);
         }
         let _ = fs::remove_file(self.cfg.run_dir.join(format!("bridge-{seat}.conf")));
     }

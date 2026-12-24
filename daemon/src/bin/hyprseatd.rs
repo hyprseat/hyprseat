@@ -7,8 +7,10 @@
 //!             [--audio-output OUTPUT=NODE]... [--audio-device PORT=NODE[,NODE]...]...
 //!             [--audio-no-cards] [--audio-user-runtime DIR]
 //!             [--user-media DIR] [--setups PATH|none] [--memory PATH|none] [--overlay PATH]
-//!             [--panel PATH|none]
+//!             [--panel PATH|none] [--guard none] [--bluetooth-dir DIR|none]
+//!             [--bluetooth-adapter ADDRESS]...
 //!             [--login-screen PATH|none] [--login-screen-user NAME] [--login-screen-compositor PATH]
+//!             [--login-screen-manager PATH]
 //!
 //! `--polkit-rules` (/etc/polkit-1/rules.d/50-hyprseat.rules) and `--bus-policy`
 //! (/etc/dbus-1/system.d/hyprseat.conf) keep seat users off the whole computer; `none`: neither
@@ -21,14 +23,21 @@
 //! Filesystems of seats and shares are mounted in RUN-DIR/media, root's only, and shown to their
 //! users in `--user-media` (/run/media) as udisks would. Setups are kept in `--setups`
 //! (/var/lib/hyprseat/setups.json); what it remembers between runs (devices seen, seats' numbers and
-//! colours, settings for the whole computer) in `--memory` (/var/lib/hyprseat/memory.json). `--overlay` is hyprseat-overlay (next to the daemon), which seats'
+//! colours, settings for the whole computer) in `--memory` (/var/lib/hyprseat/memory.json).
+//! `--bluetooth-dir` is BlueZ's (/var/lib/bluetooth; `none`: not read): the keyboards and mice
+//! paired there, through an adapter the computer has, that are off are listed to admins; of each
+//! the name and the kind are taken, never the keys. `--bluetooth-adapter` names the adapters there
+//! are instead of asking the kernel. Tests give both: they leave the computer's own alone.
+//! `--overlay` is hyprseat-overlay (next to the daemon), which seats'
 //! users run to show a seat's name on its screens. `--panel` is hyprseat-app (next to the daemon, if
 //! there), which starts Hyprseat's interface in the desktop of whoever signs in at a seat. `--login-screen` is
 //! the SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
 //! asks (/etc/sddm.conf.d/hyprseat.conf; `none`: never), for SDDM's account (`sddm`), running
-//! hyprseat-login-compositor (next to the daemon).
+//! hyprseat-login-compositor (next to the daemon), where the display manager's link
+//! (/etc/systemd/system/display-manager.service) is to SDDM.
+//! `--guard none`: nothing in the kernel keeps the seats from the other screens' pictures (guard.rs).
 
-use hyprseatd::{api, broker, handover, policy, server, storage, unix};
+use hyprseatd::{api, broker, handover, input, policy, server, storage, unix};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
@@ -54,14 +63,19 @@ fn signals() -> std::io::Result<OwnedFd> {
 }
 
 fn run() -> Result<(), String> {
+    // sixteen seats, their sticks and who asks about them: a service is given 1024
+    if let Err(e) = unix::limit_files(16384) {
+        eprintln!("hyprseatd: the limit of open files: {e}");
+    }
     // what systemd kept of the seats a previous daemon handed over: ours before anything is started
-    let passed = handover::take_passed();
+    let mut passed = handover::take_passed();
     let mut cfg = server::default_config();
     let mut socket = PathBuf::from(api::SOCKET);
     let mut policy_path = PathBuf::from(policy::PATH);
     let mut audio = Some(broker::Config::system("hyprseat-audio"));
     let mut audio_asked = false;
     let mut user_media = None;
+    let mut guard = true;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -85,8 +99,8 @@ fn run() -> Result<(), String> {
                 cfg.panel = (v != "none").then(|| v.into());
             }
             "--pam-confdir" => cfg.pam_confdir = Some(value()?.into()),
-            // the login screen's drop-in, or none (the daemon leaves SDDM alone); its account
-            // and compositor
+            // the login screen's drop-in, or none (the daemon leaves SDDM alone); its account,
+            // its compositor, and the link that says whether SDDM is the display manager
             "--login-screen" => {
                 let v = value()?;
                 cfg.login_screen = match (v.as_str(), cfg.login_screen.take()) {
@@ -98,15 +112,15 @@ fn run() -> Result<(), String> {
                     (_, None) => return Err(format!("{a} after --login-screen none")),
                 };
             }
-            "--login-screen-user" | "--login-screen-compositor" => {
+            "--login-screen-user" | "--login-screen-compositor" | "--login-screen-manager" => {
                 let v = value()?;
                 let Some(l) = cfg.login_screen.as_mut() else {
                     return Err(format!("{a} after --login-screen none"));
                 };
-                if a == "--login-screen-user" {
-                    l.user = v;
-                } else {
-                    l.compositor = v.into();
+                match a.as_str() {
+                    "--login-screen-user" => l.user = v,
+                    "--login-screen-compositor" => l.compositor = v.into(),
+                    _ => l.manager = v.into(),
                 }
             }
             "--greeter" => cfg.greeter = value()?.into(),
@@ -119,6 +133,17 @@ fn run() -> Result<(), String> {
                 let v = value()?;
                 cfg.memory = (v != "none").then(|| v.into());
             }
+            "--bluetooth-dir" => {
+                let v = value()?;
+                cfg.bluetooth = (v != "none").then(|| v.into());
+            }
+            "--bluetooth-adapter" => {
+                let v = value()?;
+                let address = input::Claim::parse(&format!("bt:{v}"))
+                    .and_then(|c| c.bluetooth().map(String::from))
+                    .ok_or(format!("{a} {v}: an address, as 00:11:22:33:44:55"))?;
+                cfg.bluetooth_adapters.get_or_insert_default().push(address);
+            }
             "--polkit-rules" => {
                 let v = value()?;
                 cfg.polkit_rules = (v != "none").then(|| v.into());
@@ -127,6 +152,7 @@ fn run() -> Result<(), String> {
                 let v = value()?;
                 cfg.bus_policy = (v != "none").then(|| v.into());
             }
+            "--guard" => guard = value()? != "none",
             "--audio" => {
                 let v = value()?;
                 audio_asked = true;
@@ -215,9 +241,16 @@ fn run() -> Result<(), String> {
         Some(storage::Storage::new(sc, cfg.host.clone()).map_err(|e| format!("storage: {e}"))?);
 
     let daemon = server::Daemon::new(cfg, policy, Some(policy_path));
-    daemon.sync_polkit(&daemon.policy());
+    // before any seat gets a lease
+    let guard = match guard {
+        true => hyprseatd::guard::start(&mut passed).map_err(|e| e.to_string()),
+        false => Err("turned off (--guard none)".into()),
+    };
     // the seats a previous daemon handed over, then what no seat holds any more
     daemon.take_over(passed);
+    daemon.sync_polkit();
+    // with those back: what the guard has to tell may be about one of them
+    daemon.guarded(guard);
     // anyone may connect: what they may do is the policy's business
     let listener =
         unix::listen(&socket, 0o666).map_err(|e| format!("{}: {e}", socket.display()))?;
@@ -236,6 +269,11 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // Login passwords and sticks' passphrases pass through: never into a core dump
+    if let Err(e) = hyprseatd::secret::undumpable() {
+        eprintln!("hyprseatd: PR_SET_DUMPABLE: {e}");
+        return ExitCode::FAILURE;
+    }
     // A thread that panics may leave a lock poisoned and the service half working, refusing
     // everything while systemd sees it running. The whole service ends instead, and systemd starts
     // it again (Restart=on-failure): it recovers from the real state (docs/design/hyprseatd.md).

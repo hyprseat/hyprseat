@@ -26,6 +26,10 @@ PanelWindow {
         return all.filter(e => !q || hit(e)).sort((a, b) => starts(a) - starts(b) || String(a.name).localeCompare(String(b.name)));
     }
 
+    // the apps shown at once: as many as a small screen has room for, eight at most
+    readonly property real rest: search.implicitHeight + keys.implicitHeight + Theme.px(44)
+    readonly property int rows: Math.max(2, Math.min(8, Math.floor((height - Theme.px(32) - rest) / Theme.px(48))))
+
     function run(e: var): void {
         if (!e)
             return;
@@ -64,8 +68,9 @@ PanelWindow {
         id: box
 
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.22
-        width: Theme.px(560)
+        // (where it is does not depend on how many apps there are: it stays there while one types)
+        y: Math.min(parent.height * 0.22, (parent.height - win.rest - win.rows * Theme.px(48)) / 2)
+        width: Math.min(Theme.px(560), parent.width - Theme.px(32))
         height: col.implicitHeight + Theme.px(24)
         radius: Theme.px(28)
         color: Theme.alpha(Theme.c1, 0.96)
@@ -115,7 +120,7 @@ PanelWindow {
                 id: list
 
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(count, 8) * Theme.px(48)
+                Layout.preferredHeight: Math.min(count, win.rows) * Theme.px(48)
                 visible: count > 0
                 clip: true
                 model: win.apps
@@ -189,6 +194,8 @@ PanelWindow {
 
             // the desktop's other keys
             Flow {
+                id: keys
+
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.px(8)
                 Layout.topMargin: Theme.px(4)

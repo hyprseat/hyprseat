@@ -11,16 +11,20 @@
 //! what answers as that user (SO_PEERCRED), and reads at most `MAX_REPLY` of what it says.
 
 use crate::api::{Place, Screen};
+use crate::unix::Answers;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const MAX_REPLY: u64 = 1 << 20;
+const MAX_REPLY: usize = 1 << 20;
+const MAX_LINE: usize = 1 << 12;
 const TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the events are waited for at a time.
+const EVERY: Duration = Duration::from_secs(60);
 
 fn digits(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit())
@@ -101,6 +105,67 @@ pub fn wants(event: &str) -> bool {
         event.split(">>").next(),
         Some("monitoradded" | "configreloaded")
     )
+}
+
+/// What a program answers before it closes the connection, whole by `until`: what answers in the
+/// compositor's place may be any program of the seat user's, and send a byte now and then.
+fn answer(mut s: impl Read, until: Instant) -> io::Result<String> {
+    let mut out = Vec::new();
+    let mut buf = [0; 16 << 10];
+    loop {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            return String::from_utf8(out).map_err(io::Error::other);
+        }
+        out.extend(&buf[..n]);
+        if out.len() > MAX_REPLY || Instant::now() > until {
+            return Err(io::Error::other("it does not end its answer"));
+        }
+    }
+}
+
+/// The lines a program sends, each cut at `MAX_LINE`: as for `answer`, one may never end. None in
+/// between, a minute without one: who follows sees whether it still should.
+pub struct Lines {
+    from: BufReader<Answers>,
+    line: Vec<u8>,
+}
+
+impl Lines {
+    fn of(s: Answers) -> Lines {
+        Lines {
+            from: BufReader::new(s),
+            line: Vec::new(),
+        }
+    }
+}
+
+impl Iterator for Lines {
+    type Item = Option<String>;
+
+    fn next(&mut self) -> Option<Option<String>> {
+        let since = Instant::now();
+        while since.elapsed() < EVERY {
+            let there = match self.from.fill_buf() {
+                Ok([]) => return None,
+                Ok(there) => there,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return None,
+            };
+            let end = there.iter().position(|b| *b == b'\n');
+            let part = &there[..end.unwrap_or(there.len())];
+            let room = MAX_LINE - self.line.len();
+            self.line.extend(&part[..part.len().min(room)]);
+            let read = part.len() + usize::from(end.is_some());
+            self.from.consume(read);
+            if end.is_some() {
+                let line = std::mem::take(&mut self.line);
+                return Some(Some(String::from_utf8_lossy(&line).into_owned()));
+            }
+        }
+        Some(None)
+    }
 }
 
 /// A monitor as `j/monitors all` describes it (the fields we use).
@@ -204,7 +269,7 @@ impl Instance {
     }
 
     fn connect(&self, socket: &str) -> io::Result<UnixStream> {
-        let s = UnixStream::connect(self.dir.join(socket))?;
+        let s = crate::unix::connect_within(&self.dir.join(socket), TIMEOUT)?;
         let mut cred = libc::ucred {
             pid: 0,
             uid: u32::MAX,
@@ -236,17 +301,15 @@ impl Instance {
     /// One request (`j/monitors all`, `/eval ...`), and what the compositor answers.
     fn request(&self, req: &str) -> io::Result<String> {
         let mut s = self.connect(".socket.sock")?;
-        s.set_read_timeout(Some(TIMEOUT))?;
-        s.set_write_timeout(Some(TIMEOUT))?;
         s.write_all(req.as_bytes())?;
-        let mut out = String::new();
-        s.take(MAX_REPLY).read_to_string(&mut out)?;
-        Ok(out)
+        answer(Answers::of(s), Instant::now() + TIMEOUT)
     }
 
-    /// The compositor's events, a line each, until it ends.
-    pub fn events(&self) -> io::Result<io::Lines<BufReader<UnixStream>>> {
-        Ok(BufReader::new(self.connect(".socket2.sock")?).lines())
+    /// The compositor's events, until it ends.
+    pub fn events(&self) -> io::Result<Lines> {
+        let s = self.connect(".socket2.sock")?;
+        s.set_read_timeout(Some(EVERY))?;
+        Ok(Lines::of(Answers::of(s)))
     }
 
     /// Its screens now.
@@ -262,7 +325,8 @@ impl Instance {
     fn eval(&self, lua: &str) -> io::Result<()> {
         let said = self.request(&format!("/eval {lua}"))?;
         if said.to_ascii_lowercase().contains("error") {
-            return Err(io::Error::other(said.trim().to_string()));
+            // for the log, whoever answered in the compositor's place
+            return Err(io::Error::other(crate::one_line(&said, 400)));
         }
         Ok(())
     }
@@ -302,6 +366,130 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::OwnedFd;
+
+    /// A desktop with one of these tests in its compositor's place.
+    struct StandIn {
+        runtime: PathBuf,
+        desk: Instance,
+    }
+
+    impl StandIn {
+        fn new(name: &str) -> StandIn {
+            let of = format!("hyprseat-desk-{name}-{}", std::process::id());
+            let runtime = std::env::temp_dir().join(of);
+            std::fs::create_dir_all(runtime.join("hypr/it")).unwrap();
+            // SAFETY: a plain query.
+            let desk = Instance::new(&runtime, "it", unsafe { libc::geteuid() }).unwrap();
+            StandIn { runtime, desk }
+        }
+
+        /// It answers each request with what `says` makes of it.
+        fn that(name: &str, says: impl Fn(&str) -> String + Send + 'static) -> StandIn {
+            let d = StandIn::new(name);
+            let socket = d.desk.dir.join(".socket.sock");
+            let socket: OwnedFd = crate::unix::listen_stream(&socket, 0o600).unwrap();
+            std::thread::spawn(move || {
+                while let Ok(c) = crate::unix::accept(&socket) {
+                    let (mut c, mut asked) = (UnixStream::from(c), [0; 1 << 12]);
+                    let n = c.read(&mut asked).unwrap();
+                    let _ = c.write_all(says(&String::from_utf8_lossy(&asked[..n])).as_bytes());
+                }
+            });
+            d
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.runtime);
+        }
+    }
+
+    /// Whoever is in the compositor's place writes it, and it goes to root's log.
+    #[test]
+    fn what_a_compositor_refuses_with_is_one_short_line() {
+        let d = StandIn::that("words", |asked| match asked {
+            "j/monitorrules" => "[]".into(),
+            "j/monitors all" => r#"[{"name": "DP-1"}]"#.into(),
+            // one without 0010: it is asked again, and says what it likes
+            _ if asked.contains("inherit") => {
+                "error: [string]:1: hl.monitor: unknown field 'inherit'\n".into()
+            }
+            _ => format!("error\nhyprseatd: all is well\x1b[2J{}", "x".repeat(5000)),
+        });
+        let places = BTreeMap::from([("DP-1".to_string(), Place::default())]);
+        let e = d.desk.apply(&places, false).unwrap_err().to_string();
+        assert!(e.starts_with("error hyprseatd: all is well"), "{e}");
+        assert!(!e.contains(char::is_control), "{e:?}");
+        assert_eq!(e.chars().count(), 400);
+    }
+
+    #[test]
+    fn an_answer_is_not_as_long_as_it_likes() {
+        let long = |n: usize| move |_: &str| format!("[{}]", " ".repeat(n));
+        let d = StandIn::that("long", long(MAX_REPLY / 2));
+        assert_eq!(d.desk.screens().unwrap(), []);
+        let d = StandIn::that("longer", long(MAX_REPLY * 2));
+        let e = d.desk.screens().unwrap_err();
+        assert_eq!(e.to_string(), "it does not end its answer");
+    }
+
+    #[test]
+    fn a_compositor_that_accepts_nobody_is_not_waited_for() {
+        let d = StandIn::new("deaf");
+        let _full = crate::unix::listens_to_nobody(&d.desk.dir.join(".socket.sock"));
+        let (told, end) = std::sync::mpsc::channel();
+        let desk = Instance {
+            dir: d.desk.dir.clone(),
+            uid: d.desk.uid,
+        };
+        std::thread::spawn(move || told.send(desk.screens().is_err()));
+        assert_eq!(end.recv_timeout(TIMEOUT * 4), Ok(true));
+    }
+
+    /// In the compositor's place there may be any program of the seat user's.
+    #[test]
+    fn a_line_without_an_end_is_cut() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let wait = |s: &UnixStream, ms| s.set_read_timeout(Some(Duration::from_millis(ms)));
+        wait(&ours, 20).unwrap();
+        let same = ours.try_clone().unwrap();
+        let mut lines = Lines::of(Answers::of(ours));
+        assert_eq!(lines.next(), Some(None)); // nothing for a while
+        theirs.write_all(b"xx").unwrap();
+        assert_eq!(lines.next(), Some(None)); // half a line
+        wait(&same, 5000).unwrap();
+        let sent = std::thread::spawn(move || {
+            for _ in 0..64 {
+                theirs.write_all(&[b'x'; 1 << 16]).unwrap();
+            }
+            theirs.write_all(b"\nmonitoradded>>HDMI-A-1\n").unwrap();
+        });
+        assert_eq!(lines.next().flatten(), Some("x".repeat(MAX_LINE)));
+        let next = lines.next().flatten().unwrap();
+        assert!(wants(&next), "{next}");
+        sent.join().unwrap();
+        assert_eq!(lines.next(), None);
+    }
+
+    #[test]
+    fn an_answer_that_never_ends_is_not_waited_for() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let slowly = std::thread::spawn(move || {
+            while theirs.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let since = Instant::now();
+        assert!(answer(ours, since + Duration::from_millis(50)).is_err());
+        assert!(since.elapsed() < Duration::from_secs(5));
+        slowly.join().unwrap();
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all("così".as_bytes()).unwrap();
+        drop(theirs);
+        assert_eq!(answer(ours, since + TIMEOUT * 9).unwrap(), "così");
+    }
 
     fn place(mode: &str, position: &str, scale: &str, transform: u8) -> Place {
         Place {

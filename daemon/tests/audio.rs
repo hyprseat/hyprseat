@@ -300,3 +300,14 @@ fn an_integrated_gpus_hdmi_pcms_by_monitor_on_any_card() {
     let outs = shared_outputs(&f.host(), |_, _| Some(eld("C34H89x"))).unwrap();
     assert!(outs.is_empty(), "{outs:?}");
 }
+
+/// The kernel makes /sys/class/sound with its first card: the service starts without.
+#[test]
+fn a_computer_without_any_sound_card_has_no_outputs() {
+    let f = Fixture::new("none");
+    fs::remove_dir(f.root.join("sys/class/sound")).unwrap();
+    let h = f.host();
+    assert!(hdmi_cards(&h).unwrap().is_empty());
+    assert!(hdmi_outputs(&h, |_, _| None).unwrap().is_empty());
+    assert!(shared_outputs(&h, |_, _| None).unwrap().is_empty());
+}

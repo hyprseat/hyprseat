@@ -62,6 +62,7 @@ Rectangle {
 
         anchors.centerIn: parent
         text: root.text
+        textFormat: Text.PlainText
         color: Theme.bg
         font.family: Theme.font
         font.pixelSize: Theme.px(12)

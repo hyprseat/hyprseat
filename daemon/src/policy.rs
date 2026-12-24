@@ -206,9 +206,17 @@ impl Policy {
 
     /// Reads the policy, refusing a file or directory anyone but root could have written.
     pub fn load(path: &Path) -> io::Result<Self> {
+        let root = if cfg!(test) {
+            // the service's own unit tests write theirs as whoever runs them (daemon/tests/policy.rs
+            // tries the rule itself)
+            // SAFETY: plain query.
+            unsafe { libc::geteuid() }
+        } else {
+            0
+        };
         for p in [path.parent().unwrap_or(Path::new("/")), path] {
             let m = fs::symlink_metadata(p)?;
-            if m.file_type().is_symlink() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+            if m.file_type().is_symlink() || m.uid() != root || m.mode() & 0o022 != 0 {
                 return Err(invalid(format!(
                     "{}: must be root's, not a symlink, writable by root only",
                     p.display()

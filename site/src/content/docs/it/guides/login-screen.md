@@ -15,8 +15,14 @@ sudo hyprseat login-screen on    # o dall'app: Impostazioni → La schermata di 
 sudo hyprseat login-screen off
 ```
 
-Vale dalla prossima volta che parte la schermata d'accesso: dopo un'uscita, o con
-`sudo systemctl restart sddm` (che chiude le sessioni aperte).
+Vale da quando SDDM o il computer si riavvia: `sudo systemctl restart sddm` lo fa subito, e chiude
+le sessioni aperte. Se esci e basta, vale dalla seconda uscita: SDDM sceglie come avviare la sua
+schermata d'accesso prima di rileggere la configurazione. Lo stesso vale per `off`.
+
+SDDM dev'essere il gestore degli accessi del computer. Con un altro (GDM, greetd, ly) `on` viene
+rifiutato, e dice come usare SDDM dal prossimo avvio del computer. Se un altro prende il posto di
+SDDM mentre è attiva, la schermata d'accesso non presta niente: lo dicono `hyprseat login-screen`,
+`hyprseat doctor` e le Impostazioni.
 
 ## Cosa cambia
 
@@ -40,11 +46,15 @@ lì accanto viene letto lo stesso.
 
 ## Dopo un aggiornamento del sistema
 
-L'Hyprland di Hyprseat è compilato con le librerie del sistema. Quando un aggiornamento porta una
-nuova versione maggiore di una di queste (per esempio `libdisplay-info`), i pacchetti dalla 0.3.3
-dipendono dalla versione esatta con cui sono stati compilati, e pacman lo dice invece di
-aggiornare: ricompila `hyprseat-compositor-git` insieme all'aggiornamento. Se l'aggiornamento è
-passato lo stesso, `hyprseat doctor` dice quale libreria manca, e finché Hyprseat non è
-ricompilato la schermata d'accesso compare comunque, sull'Hyprland del sistema (o sul weston di
-SDDM), senza prestare gli schermi alle postazioni. La sessione **Hyprland (Hyprseat)** fa lo stesso:
-il tuo desktop parte sull'Hyprland del sistema, con la tua configurazione, e non presta niente.
+L'Hyprland di Hyprseat è compilato con le librerie del sistema, e i pacchetti dipendono dalle
+versioni esatte con cui sono stati compilati. Quando un aggiornamento ne porta una nuova (per esempio
+di `hyprutils`), pacman rifiuta tutto l'aggiornamento:
+[due comandi lo fanno passare](/hyprseat/it/help/troubleshooting/#pacman-rifiuta-laggiornamento-del-sistema).
+
+Sotto un'installazione dai sorgenti nulla ferma l'aggiornamento: `hyprseat doctor` dice quale
+libreria manca, e il compositor va
+[compilato di nuovo](/hyprseat/it/start/install/#aggiornare-dai-sorgenti). Finché Hyprseat non è
+ricompilato la schermata d'accesso compare comunque, sull'Hyprland del sistema o su weston se uno dei
+due è installato, senza prestare gli schermi alle postazioni. La sessione **Hyprland (Hyprseat)** fa lo
+stesso: il tuo desktop parte sull'Hyprland del sistema, se è installato, con la tua configurazione, e
+non presta niente.

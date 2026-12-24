@@ -176,15 +176,6 @@ pub fn lua_string(s: &str) -> String {
     o
 }
 
-/// Whether `home` has a Hyprland configuration of its own (`~/.config/hypr/hyprland.lua`, or an
-/// older `hyprland.conf`): then the user's desktop is theirs.
-pub fn has_own_config(home: &Path) -> bool {
-    let d = home.join(".config/hypr");
-    ["hyprland.lua", "hyprland.conf"]
-        .iter()
-        .any(|f| d.join(f).symlink_metadata().is_ok())
-}
-
 /// Hyprseat's desktop (Lua): `app` is hyprseat-app's path.
 pub fn desktop_config(app: &Path, keyboard: &Keyboard) -> String {
     // the command line next to it
@@ -230,8 +221,11 @@ hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), {{ locked = true, repeating = true }})
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), {{ locked = true }})
 
--- the apps at the start: what is here, and the keys
 hl.on("hyprland.start", function()
+    -- KDE's wallet has the password since the login: it opens once this has given it the session's
+    -- environment (kwallet-pam)
+    hl.exec_cmd("[ ! -x /usr/lib/pam_kwallet_init ] || exec /usr/lib/pam_kwallet_init")
+    -- the apps: what is here, and the keys
     hl.exec_cmd(app .. " --launcher")
 end)
 "#,

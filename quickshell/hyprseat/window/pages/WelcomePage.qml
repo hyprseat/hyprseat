@@ -417,7 +417,7 @@ Item {
 
                     readonly property var free: Service.outputs.filter(o => o.connected && !o.seat && !o.enabled)
                     readonly property var lendable: Service.outputs.filter(o => o.connected && !o.seat && o.enabled && Model.outputKind(o) !== "laptop")
-                    readonly property var input: Service.devices.filter(d => d.present && d.selectable && !d.hub && !d.seat && !(d.shared || []).length && d.removable !== "fixed" && ["keyboard", "pointer"].includes(Model.kind(d)))
+                    readonly property var input: Service.devices.filter(d => (d.present || Model.off(d)) && d.selectable && !d.hub && !d.seat && !(d.shared || []).length && d.removable !== "fixed" && ["keyboard", "pointer"].includes(Model.kind(d)))
 
                     Heading {
                         title: T.tr("Ready")
@@ -448,14 +448,19 @@ Item {
                             title: T.tr("Keyboard or mouse")
                             ok: ready.input.length > 0
                             tag: ok ? T.n("{n} free", "{n} free", ready.input.length) : T.tr("To plug in")
-                            text: ok ? T.f("{devices}: you press or move them while making the seat.", { devices: T.list(ready.input.map(d => Model.shortName(d))) }) : T.tr("Plug in a USB one. While making the seat press a key and Hyprseat recognises it.")
+                            text: {
+                                const devices = T.list(ready.input.map(d => Model.nameNow(d)));
+                                if (ready.input.some(d => !d.present))
+                                    return T.f("{devices}: you press or move them while making the seat, or choose them from a list.", { devices: devices });
+                                return ok ? T.f("{devices}: you press or move them while making the seat.", { devices: devices }) : T.tr("Plug in a USB one. While making the seat press a key and Hyprseat recognises it.");
+                            }
                         }
                         Need {
                             icon: "group"
                             title: T.tr("A person")
                             ok: page.users.length > 0
                             tag: ok ? T.n("{n} ready", "{n} ready", page.users.length) : T.tr("Nobody")
-                            text: ok ? T.f("{people}, with their account.", { people: T.list(page.users) }) : T.tr("Nobody chosen: go back and choose at least one account. Or let whoever comes sign in with the login screen.")
+                            text: ok ? T.f("{people}, with their account.", { people: T.list(page.users) }) : T.tr("Nobody chosen: go back and choose at least one account. Without one, nobody can sign in at the login screen either.")
                         }
                     }
 
@@ -604,7 +609,8 @@ Item {
         required property var modelData
         readonly property var c: modelData
         readonly property bool ok: c.status === "ok"
-        readonly property string fix: c.id === "service" && !ok ? "sudo systemctl enable --now hyprseatd" : ""
+        // (one that says why it does not answer is running)
+        readonly property string fix: c.id === "service" && !ok && !Service.why ? "sudo systemctl enable --now hyprseatd" : ""
 
         Layout.margins: Theme.px(9)
         Layout.leftMargin: Theme.px(12)
@@ -630,13 +636,13 @@ Item {
                     const c = ck.c;
                     switch (c.id) {
                     case "service":
-                        return ck.ok ? T.tr("The service answers") : T.tr("The hyprseatd service is not running");
+                        return ck.ok ? T.tr("The service answers") : Service.why ? T.tr("Hyprseat’s service does not answer") : T.tr("The hyprseatd service is not running");
                     case "admin":
                         return ck.ok ? T.tr("You are an admin") : T.tr("You are not an admin");
                     case "greeter":
                         return ck.ok ? T.tr("Login screen for the seats") : T.tr("No login screen for the seats");
                     case "compositor":
-                        return ck.ok ? T.tr("Hyprland for the seats") : T.tr("Hyprland for the seats is missing");
+                        return ck.ok ? T.tr("Hyprland for the seats") : T.tr("Hyprland for the seats does not start");
                     case "outputs":
                         return T.n("{n} screen connected", "{n} screens connected", Service.outputs.filter(o => o.connected).length);
                     case "free-input":
@@ -653,7 +659,7 @@ Item {
                 text: {
                     const c = ck.c;
                     if (c.id === "service" && !ck.ok)
-                        return T.tr("Without the service no seat starts. It is turned on once, then it starts by itself at boot.");
+                        return Service.why || T.tr("Without the service no seat starts. It is turned on once, then it starts by itself at boot.");
                     if (c.id === "free-input" && !ck.ok)
                         return T.tr("Each seat needs at least one. Plug them in when you like: it is not needed to go on.");
                     if (c.id === "outputs" && !ck.ok)

@@ -47,9 +47,10 @@ received.
 
 ### Startup
 1. Aquamarine sends `HELLO`.
-2. The supervisor must send `DRM_DEVICE` within 5 seconds. Aquamarine checks that the fd is a KMS
-   node, then replies `ACK` with 0. If the check fails it replies with an error, and the session
-   fails to start.
+2. The supervisor sends `DRM_DEVICE`, when it has one: the screen may be off now. Aquamarine waits
+   for it as long as the channel is open, and reads nothing else (a signal does not end it:
+   closing the channel does, and the process exits with 0). It checks that the fd is a KMS node, then
+   replies `ACK` with 0. If the check fails it replies with an error, and the session fails to start.
 3. The compositor opens the render node matching the DRM device by itself, since render nodes are
    normally world-accessible. If there is none (e.g. on VKMS), the KMS fd is also used for
    allocation.
@@ -65,8 +66,8 @@ GPUs). A lease is one card's, so the supervisor hands over one per card.
   is a replacement, which must be the same card as before (`-EXDEV` otherwise). A card already in
   another slot is refused with `-EEXIST`; `DRM_REVOKED` of an unknown slot with `-ENODEV`.
 - **Startup.** Bit 31 (`DRM_MORE`) of the first `DRM_DEVICE` says another card follows before the
-  session starts; the compositor reads `DRM_DEVICE`s (each within 5 seconds, each acknowledged)
-  until one without it. A card that comes later is added like a hotplugged GPU.
+  session starts; the compositor reads `DRM_DEVICE`s (each acknowledged) until one without it. A card
+  that comes later is added like a hotplugged GPU.
 - **Who draws.** The first card renders. The others show what it draws through a copy (Aquamarine's
   multi-GPU path), which needs an EGL device for each of them (every real GPU has one; VKMS has
   not).
@@ -82,7 +83,14 @@ device, and the supervisor may simply go on with the others.
 libinput's path backend needs that node to look up udev properties. In this mode Aquamarine never
 opens input devices by itself. The supervisor keeps its own copy of each fd and may revoke it
 (`EVIOCREVOKE`) at any time. It must still send `INPUT_REMOVE` to drop the device from the
-compositor.
+compositor, also of a device that is gone: until then an `INPUT_ADD` of the same node, which another
+device may get, is refused with `-EEXIST`. When `INPUT_ADD` fails, whatever the status, the supervisor
+revokes the fd: code of the user's in the compositor (a plugin) could have kept a copy.
+
+The supervisor may hold the device (`EVIOCGRAB`) on the fd, before it sends it or later. The hold is
+the open file description's, which every copy of the fd shares and any of them can end: the
+compositor alone then gets what the device sends (the kernel's text console does not), and may still
+set its lights. Aquamarine never grabs an input fd nor lets one go.
 
 ### Losing and regaining the display
 On `DRM_REVOKED`, Aquamarine removes every output of the device, so clients see the monitor go

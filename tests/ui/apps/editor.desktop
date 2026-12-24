@@ -5,4 +5,4 @@ Name[it]=Editor di testo
 Comment=Write and edit text
 Comment[it]=Scrivi e modifica testi
 Icon=accessories-text-editor
-Exec=true
+Exec=household-app editor

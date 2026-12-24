@@ -5,8 +5,8 @@
 //! your desktop and seats can lease it. Where it was (mode, position, scale, transform) is kept in
 //! `$XDG_STATE_HOME/hyprseat/lent.json` with the workspaces it had, so that taking it back puts it
 //! where it was and moves them back to it (Hyprland itself leaves them where they went, and gives
-//! the screen a new empty one). Your configuration file is not touched: reloading it applies what
-//! it says again.
+//! the screen a new empty one). Your configuration file is not touched, and reading it again (a
+//! reload) leaves lent what is lent (Hyprland 0011).
 //!
 //! And for whoever sits at a seat: locking their screen, signing out (their compositor exits, and
 //! the seat shows the login screen again).
@@ -285,8 +285,21 @@ pub fn move_rule(workspace: &str, output: &str) -> String {
     )
 }
 
-fn hyprctl() -> Command {
-    Command::new(std::env::var_os("HYPRSEAT_HYPRCTL").unwrap_or_else(|| "hyprctl".into()))
+/// Your compositor's `hyprctl`: $HYPRSEAT_HYPRCTL, else the one in PATH, else the one beside this
+/// program. Hyprseat's compositor brings its own, and without the stock Hyprland there is no other.
+pub fn hyprctl() -> Command {
+    let find = || {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let me = std::env::current_exe().unwrap_or_default();
+        std::env::split_paths(&path)
+            .chain(me.parent().map(PathBuf::from))
+            // never the current directory's
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join("hyprctl"))
+            .find(|p| p.is_file())
+    };
+    let asked = std::env::var_os("HYPRSEAT_HYPRCTL").map(PathBuf::from);
+    Command::new(asked.or_else(find).unwrap_or_else(|| "hyprctl".into()))
 }
 
 /// Your compositor's monitors, desktop or not.
@@ -373,6 +386,12 @@ pub fn lend_rule(output: &str) -> String {
     format!("hl.monitor({{ output = \"{output}\", leasable = true }})")
 }
 
+/// The rule that ends the lending of `output`, which is off. It comes on, one day, as the configuration
+/// says.
+pub fn unlend_rule(output: &str) -> String {
+    format!("hl.monitor({{ output = \"{output}\", leasable = false }})")
+}
+
 /// The rule that puts a screen of the desktop at `p`, as `p` says all of it.
 pub fn place_rule(output: &str, p: &Placement) -> String {
     format!(
@@ -395,9 +414,9 @@ pub fn pin_rule(output: &str, m: &Monitor) -> String {
     )
 }
 
-/// The rule that puts `output` back on the desktop, where it was (or where the compositor likes).
-/// A rule given at runtime is merged into the one the output has: `leasable` and `disabled` are
-/// said, or those of the configuration stay.
+/// The rule that puts `output` back on the desktop, where it was (or where the compositor likes: see
+/// `reclaim`). A rule given at runtime is merged into the one the output has: `leasable` and `disabled`
+/// are said, or those of the configuration stay.
 pub fn back_rule(output: &str, at: Option<&Placement>) -> String {
     match at {
         Some(p) => format!(
@@ -453,26 +472,47 @@ fn shows(m: &Monitor) -> bool {
     !m.disabled && !m.name.starts_with("HEADLESS-")
 }
 
-/// Whether lending `output` would leave the desktop with no screen it is shown on.
-fn last(mons: &[Monitor], output: &str) -> bool {
-    !mons.iter().any(|o| o.name != output && shows(o))
+/// Whether lending `outputs` would leave the desktop with no screen it is shown on.
+fn last(mons: &[Monitor], outputs: &[String]) -> bool {
+    !mons.iter().any(|o| !outputs.contains(&o.name) && shows(o))
+}
+
+/// Those of `outputs` the desktop is shown on now: lending them takes them off it.
+fn taken<'a>(mons: &'a [Monitor], outputs: &[String]) -> Vec<&'a Monitor> {
+    mons.iter()
+        .filter(|m| !m.disabled && outputs.contains(&m.name))
+        .collect()
 }
 
 fn valid(output: &str) -> Result<(), String> {
     crate::seat::check_outputs(&[output.to_string()])
 }
 
+/// Whether your compositor can lend its screens: Hyprseat's can, the stock Hyprland cannot, and the
+/// error says what to do. Asked with a question that changes nothing and only Hyprseat's knows
+/// (Hyprland 0009); one that does not answer has not said no.
+pub fn can_lend() -> Result<(), String> {
+    match hyprctl().arg("monitorrules").output() {
+        Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "unknown request" => Err(
+            "this session's Hyprland cannot lend its screens: sign out, and pick Hyprland (Hyprseat) at the login screen"
+                .into(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// Takes `output` off your desktop, for the seats. Refused for the last screen of your desktop:
 /// you would be left without one.
 pub fn lend(output: &str) -> Result<(), String> {
     valid(output)?;
+    can_lend()?;
     let mons = monitors()?;
     let m = mons
         .iter()
         .find(|m| m.name == output)
         .ok_or_else(|| format!("your desktop has no {output}"))?;
     if !m.disabled {
-        if last(&mons, output) {
+        if last(&mons, &[output.to_string()]) {
             return Err(format!(
                 "{output} is the only screen of your desktop: it stays"
             ));
@@ -484,28 +524,53 @@ pub fn lend(output: &str) -> Result<(), String> {
     lend_among(output, &mons)
 }
 
-/// Makes `output` leasable because a seat holds it and asks for it (the daemon's request to this
-/// session's provider): as `lend`, except that an output already off the desktop, or not this
-/// compositor's, is no error (the lease agent tells), and where it was is remembered only when it
-/// can be (the login screen's account may have nowhere to keep it).
-pub fn lend_for_seat(output: &str) -> Result<(), String> {
-    valid(output)?;
+/// Makes `outputs` leasable because a seat holds them and asks for them (the daemon's request to
+/// this session's provider): as `lend`, except that an output already off the desktop is no error, nor
+/// one that is switched off, or not this compositor's (it is the seat's once it comes on), and where
+/// it was is remembered only when it can be (the login screen's account may have nowhere to keep it).
+/// All of them or none: one that must stay, or cannot be lent, leaves the others where they are.
+pub fn lend_for_seat(outputs: &[String]) -> Result<(), String> {
+    crate::seat::check_outputs(outputs)?;
+    can_lend()?;
     let mons = monitors()?;
-    let Some(m) = mons.iter().find(|m| m.name == output) else {
-        return Ok(());
-    };
-    if !m.disabled {
-        if last(&mons, output) {
-            return Err(format!(
-                "{output} is the only screen of this session: it stays"
-            ));
-        }
-        let mut all = placements();
-        remember(&mut all, output, m, &mons);
-        let _ = keep(&all);
-        return lend_among(output, &mons);
+    let off = taken(&mons, outputs);
+    if !off.is_empty() && last(&mons, outputs) {
+        let names: Vec<&str> = off.iter().map(|m| m.name.as_str()).collect();
+        return Err(if let [output] = names[..] {
+            format!("{output} is the only screen of this session: it stays")
+        } else {
+            let outputs = names.join(", ");
+            format!("{outputs} are all the screens of this session: one stays")
+        });
     }
-    put(&lend_rule(output))
+    // those to take back if one cannot be lent: not what was lent before, or is kept off the desktop
+    let mut lent: Vec<&str> = Vec::new();
+    for output in outputs {
+        // as they are now: those lent already are off, and others may have moved up
+        let mons = monitors()?;
+        let r = match mons.iter().find(|m| m.name == *output) {
+            // the desktop would take it as it comes on
+            None => {
+                lent.push(output);
+                put(&lend_rule(output))
+            }
+            Some(m) if m.disabled => put(&lend_rule(output)),
+            Some(m) => {
+                let mut all = placements();
+                remember(&mut all, output, m, &mons);
+                let _ = keep(&all);
+                lent.push(output);
+                lend_among(output, &mons)
+            }
+        };
+        if let Err(e) = r {
+            for o in lent.iter().rev() {
+                let _ = reclaim(o);
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 /// Puts `output` back on your desktop, where it was before it was lent, with the workspaces it
@@ -516,6 +581,10 @@ pub fn reclaim(output: &str) -> Result<(), String> {
     // where it was: the screens that moved up into its place go back first; if it still would
     // cover one, where the compositor likes
     let mons = monitors().unwrap_or_default();
+    // it is off, and was as it was lent
+    if !all.contains_key(output) && !mons.iter().any(|m| m.name == output) {
+        return put(&unlend_rule(output));
+    }
     let (at, moves) = match all.get(output) {
         Some(p) => {
             let (at, moves) = p.back_among(output, &mons);
@@ -528,7 +597,13 @@ pub fn reclaim(output: &str) -> Result<(), String> {
         // the other screens stay where they are, those that moved up go back, all in one change
         let mut rules = pins(&mons, output, &moves);
         rules.extend(moves.iter().map(|(o, p)| inheriting(&place_rule(o, p))));
-        rules.push(inheriting(&back_rule(output, at.as_ref())));
+        rules.push(inheriting(&match &at {
+            Some(_) => back_rule(output, at.as_ref()),
+            // it was never on the desktop: where the configuration has it
+            None => format!(
+                "hl.monitor({{ output = \"{output}\", leasable = false, disabled = false }})"
+            ),
+        }));
         eval(&rules.join("\n"))?;
     } else {
         for (other, place) in &moves {
@@ -691,9 +766,25 @@ mod tests {
         let tv = mon(r#"{"name":"HDMI-A-1","disabled":false}"#);
         let headless = mon(r#"{"name":"HEADLESS-2","disabled":false}"#);
         let off = mon(r#"{"name":"DP-1","disabled":true}"#);
-        assert!(last(std::slice::from_ref(&laptop), "eDP-1"));
-        assert!(last(&[laptop.clone(), headless, off], "eDP-1"));
-        assert!(!last(&[laptop, tv], "eDP-1"));
+        let last = |mons: &[Monitor], o: &[&str]| {
+            last(mons, &o.iter().map(|o| o.to_string()).collect::<Vec<_>>())
+        };
+        assert!(last(std::slice::from_ref(&laptop), &["eDP-1"]));
+        assert!(last(
+            &[laptop.clone(), headless.clone(), off.clone()],
+            &["eDP-1"]
+        ));
+        assert!(!last(&[laptop.clone(), tv.clone()], &["eDP-1"]));
+        // several asked for at once: one of them has to stay, whichever comes first
+        let all = [laptop, tv, headless, off];
+        assert!(last(&all, &["HDMI-A-1", "eDP-1"]));
+        assert!(!last(&all, &["HDMI-A-1", "DP-1"]));
+        let names = |o: &[&str]| -> Vec<String> {
+            let o: Vec<String> = o.iter().map(|o| o.to_string()).collect();
+            taken(&all, &o).iter().map(|m| m.name.clone()).collect()
+        };
+        assert_eq!(names(&["DP-1", "HDMI-A-1", "DP-9"]), ["HDMI-A-1"]);
+        assert!(names(&["DP-1"]).is_empty(), "it is lent already");
     }
 
     #[test]

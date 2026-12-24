@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import qs.services
 import qs.components
 
@@ -10,10 +11,15 @@ import qs.components
 FloatingWindow {
     id: win
 
+    // Hyprland leaves a floating window as large as it asks to be, over a small screen's edges too: this
+    // one leaves room around it, and for a bar, on the screen it opens on
+    readonly property var on: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
+    readonly property size room: Qt.size((on?.width ?? 1920) - 2 * 48, (on?.height ?? 1080) - 2 * 48)
+
     title: "Hyprseat"
-    implicitWidth: 1120
-    implicitHeight: 780
-    minimumSize: Qt.size(880, 600)
+    implicitWidth: Math.min(1120, room.width)
+    implicitHeight: Math.min(780, room.height)
+    minimumSize: Qt.size(Math.min(880, room.width), Math.min(600, room.height))
     color: Theme.alpha(Theme.bg, Theme.dark ? 0.84 : 0.9)
     onVisibleChanged: if (!visible) Nav.windowOpen = false
 
@@ -29,7 +35,7 @@ FloatingWindow {
         sequence: "Escape"
         onActivated: {
             if (Nav.dialog !== "")
-                Nav.dialog = "";
+                Nav.dismiss();
             else if (Nav.page === "seat")
                 Nav.page = "seats";
             else if (Nav.page === "layout")
@@ -86,14 +92,14 @@ FloatingWindow {
                 id: page
 
                 anchors.fill: parent
-                // the page takes the keys (PageDown, End…) when nothing in it does, and again
-                // when a dialog over it closes
+                // the page takes the keys (PageDown, End…) when nothing in it does; a dialog that
+                // closes gives them back to what had them
                 focus: Nav.page !== "welcome"
                 Connections {
                     target: Nav
 
                     function onDialogChanged(): void {
-                        if (Nav.dialog === "")
+                        if (Nav.dialog === "" && !dialogs.giveBack())
                             page.forceActiveFocus();
                     }
                 }
@@ -141,6 +147,8 @@ FloatingWindow {
     }
 
     Dialogs {
+        id: dialogs
+
         anchors.fill: parent
     }
 

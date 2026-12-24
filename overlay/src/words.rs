@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../../gui/po/it.po"))];
 
 /// The language: the one the person chose in Hyprseat (`language` in their app.json, where the
-/// interface keeps it: the splash runs as them), else LC_ALL, LC_MESSAGES or LANG, else the
-/// system's (`/etc/locale.conf`); "it" of "it_IT.UTF-8".
+/// interface keeps it: the splash runs as them), else LANGUAGE (the first it names), LC_ALL,
+/// LC_MESSAGES or LANG, else the system's (`/etc/locale.conf`); "it" of "it_IT.UTF-8".
 fn language() -> String {
     if let Some(l) = settings()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -15,7 +15,7 @@ fn language() -> String {
     {
         return l;
     }
-    let env = ["LC_ALL", "LC_MESSAGES", "LANG"]
+    let env = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
     let v = env.or_else(|| {
@@ -25,7 +25,7 @@ fn language() -> String {
             .map(|v| v.trim_matches('"').to_string())
     });
     v.unwrap_or_default()
-        .split(['_', '.', '@'])
+        .split(['_', '.', '@', ':'])
         .next()
         .unwrap_or_default()
         .to_string()

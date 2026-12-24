@@ -19,6 +19,7 @@ Rectangle {
     Text {
         anchors.centerIn: parent
         text: (root.name || root.user || "?").charAt(0).toUpperCase()
+        textFormat: Text.PlainText
         color: root.colour > 0 ? Theme.bg : Theme.onv
         font.family: Theme.font
         font.weight: Font.DemiBold

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import qs.components
 import qs.services
 
@@ -278,39 +279,54 @@ Page {
         onClicked: Nav.open("seat", page.seat)
     }
 
-    // ---- header ----
-    RowLayout {
+    // ---- header: the seat's, with the button beside it or (in a narrow window) under it ----
+    GridLayout {
         Layout.fillWidth: true
-        spacing: Theme.px(16)
+        columns: chip.width + titled.implicitWidth + names.implicitWidth + Theme.px(48) > page.width - Theme.px(64) ? 1 : 2
+        columnSpacing: Theme.px(16)
+        rowSpacing: Theme.px(14)
 
-        SeatChip {
-            size: "xl"
-            number: page.s ? page.s.number : 1
-            colour: page.s ? page.s.colour : 1
-        }
-        ColumnLayout {
+        RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.px(4)
-            Txt {
-                style: "t1"
-                text: T.tr("Screen layout")
+            spacing: Theme.px(16)
+
+            SeatChip {
+                id: chip
+
+                size: "xl"
+                number: page.s ? page.s.number : 1
+                colour: page.s ? page.s.colour : 1
             }
-            Txt {
+            ColumnLayout {
                 Layout.fillWidth: true
-                style: "sub"
-                size: 13.5
-                text: {
-                    const on = page.list.filter(x => !x.unplugged).length, off = page.list.length - on;
-                    const parts = [page.seat];
-                    if (page.user)
-                        parts.push(page.user);
-                    if (page.lay && page.lay.live)
-                        parts.push(off ? T.f("{on} connected, {off} unplugged", { on: on, off: off }) : T.n("{n} screen", "{n} screens", on));
-                    return parts.join(" · ");
+                spacing: Theme.px(4)
+                Txt {
+                    id: titled
+
+                    Layout.fillWidth: true
+                    style: "t1"
+                    text: T.tr("Screen layout")
+                }
+                Txt {
+                    Layout.fillWidth: true
+                    style: "sub"
+                    size: 13.5
+                    wrapMode: Text.Wrap
+                    text: {
+                        const on = page.list.filter(x => !x.unplugged).length, off = page.list.length - on;
+                        const parts = [page.seat];
+                        if (page.user)
+                            parts.push(page.user);
+                        if (page.lay && page.lay.live)
+                            parts.push(off ? T.n("{n} connected", "{n} connected", on) + ", " + T.n("{n} unplugged", "{n} unplugged", off) : T.n("{n} screen", "{n} screens", on));
+                        return parts.join(" · ");
+                    }
                 }
             }
         }
         Btn {
+            id: names
+
             kind: "out"
             icon: "visibility"
             text: T.tr("Show the names")
@@ -389,7 +405,11 @@ Page {
         }
 
         Repeater {
-            model: page.list
+            // by their names: the one held, or with the keyboard, stays the same as it moves
+            model: ScriptModel {
+                values: page.list
+                objectProp: "id"
+            }
 
             delegate: Rectangle {
                 id: box
@@ -414,6 +434,8 @@ Page {
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.name: T.f("{name}, {port}, x {x} y {y}", { name: modelData.name, port: modelData.id, x: modelData.x, y: modelData.y })
+                Accessible.description: modelData.unplugged ? T.tr("unplugged") : box.d[0] + "×" + box.d[1]
+                Accessible.onPressAction: page.sel = modelData.id
                 Keys.onPressed: e => {
                     if (box.fixed)
                         return;
@@ -473,6 +495,8 @@ Page {
 
                 // its face, turned as the screen is: the stand at its bottom edge
                 Item {
+                    id: face
+
                     anchors.centerIn: parent
                     width: box.f[0] * page.view.k
                     height: box.f[1] * page.view.k
@@ -488,45 +512,59 @@ Page {
 
                     ColumnLayout {
                         anchors.centerIn: parent
-                        anchors.verticalCenterOffset: -Theme.px(4)
+                        anchors.verticalCenterOffset: stand.visible ? -Theme.px(4) : 0
                         width: parent.width - Theme.px(12)
                         spacing: Theme.px(1)
+                        // (in a small one there is room for its words only)
                         Icon {
                             Layout.alignment: Qt.AlignHCenter
+                            visible: words.implicitHeight + Theme.px(24 + 18) <= face.height
                             name: box.modelData.locked ? "lock" : box.modelData.kind
                             size: 22
                             color: box.fg
                         }
-                        Txt {
+                        ColumnLayout {
+                            id: words
+
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            font.weight: Font.DemiBold
-                            color: box.fg
-                            text: box.modelData.name
-                        }
-                        Txt {
-                            Layout.fillWidth: true
-                            visible: box.modelData.name !== box.modelData.id
-                            horizontalAlignment: Text.AlignHCenter
-                            style: "mono"
-                            color: box.fg
-                            opacity: 0.8
-                            text: box.modelData.id
-                        }
-                        Txt {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            style: "sub"
-                            color: box.fg
-                            opacity: 0.8
-                            text: box.modelData.unplugged ? T.tr("unplugged") : box.d[0] + "×" + box.d[1]
+                            spacing: Theme.px(1)
+                            Txt {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                font.weight: Font.DemiBold
+                                color: box.fg
+                                text: box.modelData.name
+                                Accessible.ignored: true
+                            }
+                            Txt {
+                                Layout.fillWidth: true
+                                visible: box.modelData.name !== box.modelData.id
+                                horizontalAlignment: Text.AlignHCenter
+                                style: "mono"
+                                color: box.fg
+                                opacity: 0.8
+                                text: box.modelData.id
+                                Accessible.ignored: true
+                            }
+                            Txt {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                style: "sub"
+                                color: box.fg
+                                opacity: 0.8
+                                text: box.modelData.unplugged ? T.tr("unplugged") : box.d[0] + "×" + box.d[1]
+                                Accessible.ignored: true
+                            }
                         }
                     }
                     Rectangle {
+                        id: stand
+
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: Theme.px(5)
+                        visible: words.implicitHeight + Theme.px(18) <= face.height
                         width: Theme.px(34)
                         height: Theme.px(4)
                         radius: height / 2
@@ -542,6 +580,8 @@ Page {
                     property real oy: 0
 
                     anchors.fill: parent
+                    // up and down too: the page does not scroll instead
+                    preventStealing: true
                     cursorShape: box.fixed ? Qt.PointingHandCursor : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                     onPressed: m => {
                         page.sel = box.modelData.id;
@@ -735,6 +775,7 @@ Page {
                                 Txt {
                                     style: "sub"
                                     text: axis.modelData
+                                    Accessible.ignored: true
                                 }
                                 Field {
                                     id: num
@@ -744,7 +785,7 @@ Page {
                                     enabled: !detail.fixed
                                     opacity: enabled ? 1 : 0.5
                                     mono: true
-                                    label: axis.modelData
+                                    label: T.tr("Position") + " " + axis.modelData
                                     input.validator: IntValidator {
                                         bottom: -99999
                                         top: 99999
@@ -795,8 +836,13 @@ Page {
                         text: T.tr("Rotation: where the screen’s bottom edge is")
                     }
                     RowLayout {
+                        id: rots
+
                         Layout.fillWidth: true
                         spacing: Theme.px(8)
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: T.tr("Rotation: where the screen’s bottom edge is")
+                        Keys.onPressed: e => Radio.arrows(e, rots)
                         Repeater {
                             model: [[0, T.tr("Bottom · normal")], [90, T.tr("Left")], [180, T.tr("Top · upside down")], [270, T.tr("Right")]]
                             delegate: Tile {
@@ -863,10 +909,15 @@ Page {
                         text: T.tr("Resolution")
                     }
                     GridLayout {
+                        id: ress
+
                         Layout.fillWidth: true
                         columns: 3
                         columnSpacing: Theme.px(8)
                         rowSpacing: Theme.px(8)
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: T.tr("Resolution")
+                        Keys.onPressed: e => Radio.arrows(e, ress)
                         Repeater {
                             model: detail.c ? detail.c.order : []
                             delegate: Tile {
@@ -986,7 +1037,11 @@ Page {
         activeFocusOnTab: enabled
         Accessible.role: Accessible.RadioButton
         Accessible.name: text + (sub ? ", " + sub : "")
+        Accessible.description: best ? T.tr("recommended") : ""
+        Accessible.checkable: true
         Accessible.checked: on
+        Accessible.onPressAction: picked()
+        Accessible.onToggleAction: picked()
         Keys.onSpacePressed: picked()
         Keys.onReturnPressed: picked()
 
@@ -1032,11 +1087,13 @@ Page {
                     size: tile.wide ? 15 : 13
                     color: tile.fg
                     text: tile.text
+                    Accessible.ignored: true
                 }
                 Tag {
                     visible: tile.best
                     kind: "p"
                     text: T.tr("recommended")
+                    Accessible.ignored: true
                 }
             }
             Txt {
@@ -1046,6 +1103,7 @@ Page {
                 color: tile.fg
                 opacity: 0.8
                 text: tile.sub
+                Accessible.ignored: true
             }
         }
 

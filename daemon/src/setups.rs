@@ -95,11 +95,6 @@ fn key(s: &SetupSeat) -> (String, Vec<String>, Vec<String>, Option<String>) {
     (s.seat.clone(), o, d, s.user.clone())
 }
 
-/// Whether two seats are the same seat: name, outputs, devices and user.
-pub fn same_seat(a: &SetupSeat, b: &SetupSeat) -> bool {
-    key(a) == key(b)
-}
-
 /// The setup whose seats are exactly those running (`running`), if any; shares and audio are
 /// not compared (they change by hand more often than seats do).
 pub fn current<'a>(list: &'a [Setup], running: &[SetupSeat]) -> Option<&'a Setup> {
@@ -112,20 +107,73 @@ pub fn current<'a>(list: &'a [Setup], running: &[SetupSeat]) -> Option<&'a Setup
     })
 }
 
-/// What applying `setup` does to `running`: the seats to stop (by name), and those to start.
-pub fn plan(setup: &Setup, running: &[SetupSeat]) -> (Vec<String>, Vec<SetupSeat>) {
-    let stop = running
+/// The seats a setup has after an edit that names `want`: of its own (`have`) those named, as it has
+/// them; then those it has not, as they run now.
+pub fn edited(have: &[SetupSeat], want: &[String], running: &[SetupSeat]) -> Vec<SetupSeat> {
+    let mut out: Vec<SetupSeat> = have
         .iter()
-        .filter(|r| !setup.seats.iter().any(|s| same_seat(s, r)))
-        .map(|r| r.seat.clone())
-        .collect();
-    let start = setup
-        .seats
-        .iter()
-        .filter(|s| !running.iter().any(|r| same_seat(s, r)))
+        .filter(|s| want.contains(&s.seat))
         .cloned()
         .collect();
-    (stop, start)
+    for r in running {
+        if want.contains(&r.seat) && !have.iter().any(|s| s.seat == r.seat) {
+            out.push(r.clone());
+        }
+    }
+    out
+}
+
+/// What applying a setup does to what runs, in this order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// The seats to stop, and whether each starts again: those not in the setup, and those that
+    /// have other screens there, or another person.
+    pub stop: Vec<(String, bool)>,
+    /// The devices that change seat while it runs, and the seat each goes to (None: its owner's
+    /// own). A device is no reason to end somebody's work.
+    pub moves: Vec<(String, Option<String>)>,
+    pub start: Vec<SetupSeat>,
+}
+
+/// What applying `setup` does to `running`.
+pub fn plan(setup: &Setup, running: &[SetupSeat]) -> Plan {
+    let mut plan = Plan::default();
+    // the seats that stay: as they run, and as the setup has them
+    let mut stay = Vec::new();
+    for r in running {
+        let same_but_for_devices = |s: &SetupSeat| {
+            let devices = r.devices.clone();
+            key(&SetupSeat {
+                devices,
+                ..s.clone()
+            }) == key(r)
+        };
+        match setup.seats.iter().find(|s| s.seat == r.seat) {
+            Some(s) if same_but_for_devices(s) => stay.push((r, s)),
+            s => plan.stop.push((r.seat.clone(), s.is_some())),
+        }
+    }
+    for s in &setup.seats {
+        if !stay.iter().any(|(r, _)| r.seat == s.seat) {
+            plan.start.push(s.clone());
+        }
+        for (r, _) in stay.iter().filter(|(r, _)| r.seat == s.seat) {
+            let gets = s.devices.iter().filter(|d| !r.devices.contains(d));
+            plan.moves
+                .extend(gets.map(|d| (d.clone(), Some(s.seat.clone()))));
+        }
+    }
+    // first what no other seat gets: it may be in the way (a port, and the device on it)
+    let mut given = Vec::new();
+    for (r, s) in &stay {
+        for d in r.devices.iter().filter(|d| !s.devices.contains(d)) {
+            if !plan.moves.iter().any(|(m, _)| m == d) {
+                given.push((d.clone(), None));
+            }
+        }
+    }
+    plan.moves.splice(0..0, given);
+    plan
 }
 
 #[cfg(test)]
@@ -179,14 +227,85 @@ mod tests {
         assert_eq!(current(&list, std::slice::from_ref(&study)), None);
 
         // Evening from Full: study stops, tv stays
-        let (stop, start) = plan(&list[1], &[tv.clone(), study.clone()]);
-        assert_eq!(stop, ["study"]);
-        assert!(start.is_empty());
+        let p = plan(&list[1], &[tv.clone(), study.clone()]);
+        assert_eq!(p.stop, [("study".to_string(), false)]);
+        assert!(p.start.is_empty() && p.moves.is_empty(), "{p:?}");
         // Full from Evening, with tv on another output: tv starts again, study starts
         let tv_elsewhere = seat("tv", &["HDMI-A-2"], None);
-        let (stop, start) = plan(&list[0], &[tv_elsewhere]);
-        assert_eq!(stop, ["tv"]);
-        assert_eq!(start, [tv, study]);
+        let p = plan(&list[0], &[tv_elsewhere]);
+        assert_eq!(p.stop, [("tv".to_string(), true)]);
+        assert_eq!(p.start, [tv.clone(), study.clone()]);
+        assert!(p.moves.is_empty(), "{p:?}");
+        // or with someone else there
+        let theirs = seat("tv", &["HDMI-A-1"], Some("anna"));
+        let p = plan(&list[1], &[theirs]);
+        assert_eq!(p.stop, [("tv".to_string(), true)]);
+        assert_eq!(p.start, [tv]);
+    }
+
+    #[test]
+    fn devices_change_seat_while_it_runs() {
+        let with = |name: &str, outputs: &[&str], devices: &[&str]| SetupSeat {
+            devices: devices.iter().map(|d| d.to_string()).collect(),
+            ..seat(name, outputs, None)
+        };
+        let (keyboard, mouse, pad) = ("3-5:046d:c31c", "3-7:1532:0098", "3-9:045e:028e");
+        let full = setup(
+            "Full",
+            vec![
+                with("tv", &["HDMI-A-1"], &[mouse, keyboard]),
+                with("study", &["DP-2"], &["3-10"]),
+            ],
+        );
+        // the same devices, in any order
+        let tv = with("tv", &["HDMI-A-1"], &[keyboard, mouse]);
+        let study = with("study", &["DP-2"], &["3-10"]);
+        assert_eq!(plan(&full, &[study.clone(), tv]), Plan::default());
+        // tv was given a pad and lent its mouse to the study, which gave its port away: the pad
+        // goes back to the main seat, the mouse straight to tv, the port's to the study
+        let tv = with("tv", &["HDMI-A-1"], &[keyboard, pad]);
+        let other = with("study", &["DP-2"], &[mouse]);
+        let to = |d: &str, seat: Option<&str>| (d.to_string(), seat.map(String::from));
+        assert_eq!(
+            plan(&full, &[other, tv]),
+            Plan {
+                moves: vec![
+                    to(pad, None),
+                    to(mouse, Some("tv")),
+                    to("3-10", Some("study"))
+                ],
+                ..Plan::default()
+            }
+        );
+        // what a seat that stops holds is free by then: the mouse comes from the main seat
+        let tv = with("tv", &["HDMI-A-1"], &[keyboard]);
+        let elsewhere = with("study", &["DP-6"], &[mouse]);
+        assert_eq!(
+            plan(&full, &[tv, elsewhere]),
+            Plan {
+                stop: vec![("study".to_string(), true)],
+                moves: vec![to(mouse, Some("tv"))],
+                start: vec![study],
+            }
+        );
+    }
+
+    #[test]
+    fn an_edit_drops_seats_and_takes_those_that_run() {
+        let tv = seat("tv", &["HDMI-A-1"], None);
+        let study = seat("study", &["DP-2"], Some("bob"));
+        let lab = seat("lab", &["DP-4"], None);
+        // tv runs elsewhere now: the setup keeps it as it has it
+        let running = [seat("tv", &["HDMI-A-2"], None), lab.clone()];
+        let have = [tv.clone(), study];
+        let named =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        assert_eq!(
+            edited(&have, &named(&["tv"]), &running),
+            std::slice::from_ref(&tv)
+        );
+        assert_eq!(edited(&have, &named(&["lab", "tv"]), &running), [tv, lab]);
+        assert!(edited(&have, &named(&["kids"]), &running).is_empty());
     }
 
     #[test]

@@ -32,6 +32,7 @@ impl Fixture {
             udevadm: None,
             allow_ports: Vec::new(),
             broker: None,
+            halves: Default::default(),
         }
     }
 
@@ -137,6 +138,7 @@ fn this_computer() {
         udevadm: None,
         allow_ports: Vec::new(),
         broker: None,
+        halves: Default::default(),
     };
     for c in outputs::list(&host) {
         println!("{c:?}");

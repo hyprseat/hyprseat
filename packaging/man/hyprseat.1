@@ -50,7 +50,12 @@ of the others only the name, the number and colour, and whether someone is in
 .B devices
 USB devices, hubs and ports, and the Bluetooth keyboards and mice connected now: what each is
 (keyboard, pointer, touchpad, controller, audio, webcam, storage, hub), and who holds it. A seat's device that is unplugged is listed too, with the name it
-had. The last field is what the kernel tells of it, when it tells: its battery and charging, its
+had. So is, to admins, a paired Bluetooth keyboard or mouse that is
+.BR off :
+it can go to a seat before it is turned on. A seat's that is not paired with the computer any more is
+.BR unpaired :
+it comes back once it is paired again. The last field is what the kernel tells of it, when it
+tells: its battery and charging, its
 speed and the power it asks for, what else it offers (photos, files, network, apple: an Apple
 device's sync) and an iPhone's chip. The serial number is not shown. Who is not an admin sees
 the devices of their seat, those shared with it and those no seat holds.
@@ -63,14 +68,17 @@ belongs to. Who is not an admin sees those of their seat and those no seat holds
 .IR n "] [" \-\-exclude
 .IR claim "]... [" \-\-held ]
 Waits for a key, a button or a movement on a device a seat could take and nobody holds, and names
-it with its kind: use the keyboard you mean, and it is named. What you press is not read.
+it with its kind: use the keyboard you mean, and it is named; a Bluetooth one that is off can be
+turned on meanwhile. What you press is not read.
 .B \-\-held
 also listens to the devices of seats and shares (they keep them) and says whose it is.
 .TP
 .B notices
 What you were told in the last ten minutes: a drive you can unplug, an admin who wants to eject
-one of yours, your seat about to stop, a device that came or went, a drive shared with you. The
-seat panel shows them as notifications.
+one of yours, your seat about to stop, a device that came or went (or is yours and not here yet), a
+drive shared with you. An admin also: a seat that did not start by itself, with why, and, for a day, a
+program at one of their seats that showed another screen's picture. The interface shows them as
+notifications.
 .TP
 .BI show " output " "\fR[\fB\-\-seconds \fIn\fR]"
 The name of the seat holding
@@ -82,8 +90,10 @@ A line each time what the other commands report changes, until interrupted.
 .SS Screens
 .TP
 .BI lend " output"
-Takes a screen off your desktop, for the seats (through your compositor, as you). The last screen
-of your desktop stays.
+Takes a screen off your desktop, for the seats (through your compositor, as you), until
+.B reclaim
+or until you sign out: reloading your Hyprland configuration leaves it lent. The last screen of
+your desktop stays.
 .TP
 .BI reclaim " output"
 Puts it back on your desktop, where it was. A screen a seat uses is not reclaimed: stop the seat
@@ -112,7 +122,8 @@ whoever is signed in there is told and has
 .I n
 seconds (1 to 600) to save; the seat stops when they sign out or the time is up. A plain
 .B stop
-meanwhile stops it at once.
+meanwhile stops it at once. For the admin who started the seat, and root (see
+.BR POLICY ).
 .TP
 .B lock
 At a seat: locks your screen (hyprlock, or logind).
@@ -134,15 +145,17 @@ Shares a device with the seats named, together, and nobody else
 your own session;
 .BR :ro :
 they may only read its storage): its storage mounted for each, its sound card in each one's own
-audio, its webcam open to each. Never its input.
+audio, its webcam open to each, one at a time (while one uses it, the others find it busy). Never
+its input.
 .TP
 .BI unshare " claim"
-Ends the share: the device comes back to you.
+Ends the share: the device comes back to you. What is on a shared hub is shared with the hub: name
+that.
 .SS Storage
 .TP
 .B media
-The filesystems mounted for seats and shares (yours only, unless you are an admin). A seat user
-finds them in
+The filesystems mounted for seats and shares (yours only, unless you are an admin), and those that
+do not open, with why. A seat user finds theirs in
 .IR /run/media/ user / label .
 .TP
 .BR eject " [" \-\-force "] [" \-\-user
@@ -158,22 +171,27 @@ An admin closes someone else's side with
 with
 .B \-\-wait
 they are told which of their files are open, and it is ejected by itself once they close them
-(within ten minutes).
+(within ten minutes). A card is ejected before it is taken out of its reader, as a stick before it is
+pulled out: else what was not written to it yet is lost.
 .TP
 .BI mount " claim"
 Opens again what you ejected, while the device is still yours to use.
 .TP
 .BI unlock " claim" " \fR[\fIvolume\fR]"
 Unlocks an encrypted (LUKS) stick: asks its passphrase at a terminal, without showing it, else
-reads a line from standard input. What is in it then opens as any stick; it locks again when it is
-ejected, when the seat stops, when it moves or is unplugged.
+reads a line from standard input. What is in it then opens as any stick, or it says why not and
+exits with 1; it locks again when it is ejected, when the seat stops, when it moves or is unplugged.
 .TP
 .BI format " claim\fR|\fIpath" " \fR[\fB\-\-fs\fR exfat|vfat|ext4] [\fB\-\-label\fI name\fR] [\fB\-\-yes\fR]"
-Erases a stick and makes one new filesystem on it: exFAT (the default), FAT32 or ext4, named.
-Asks to type yes;
+Erases a stick, or the card in a reader, and makes one new filesystem on it: exFAT (the default),
+FAT32 or ext4, named (up to 11 letters; 16 for ext4, where an accented one counts as two). Says which
+stick it is, how big and what is on it, and asks to type yes;
 .B \-\-yes
-when not at a terminal. Refused while something is open there. A seat's user formats the seat's
-own stick; a shared one, an admin.
+when not at a terminal. The stick is named by itself, not by the hub it is on; if another one is in
+its place by then, nothing is erased. Refused while something is open there, and with more than one
+card in the reader. Until it is ready, neither it nor the hub it is on is moved or shared, and a seat
+that stops waits for it (a minute at most); taken out before that, it is erased, and to be formatted
+again. A seat's user formats the seat's own stick; a shared one, an admin.
 .SS Sound
 .TP
 .BR audio " [\fIoutput\fR \fIseat\fR|" seat0 | follow ]
@@ -182,7 +200,9 @@ admins. With
 .I output
 and a seat, its sound goes there until the seat ends;
 .B follow
-lets it follow its monitor again.
+lets it follow its monitor again. Two monitors that report the same name, as two of the same model
+do, cannot be told apart while both are connected: neither has sound, and they are not listed. Give
+the seat headphones or speakers of its own, or use a different monitor.
 .SS Setups
 .TP
 .B setups
@@ -196,14 +216,21 @@ hand, with your session
 .RB ( login ,
 one setup at most) or when all its screens are connected
 .RB ( outputs );
-starting by itself never stops anything.
+starting by itself never stops anything. A seat whose screen is still off is waited for, up to two
+minutes; then a notice says why it did not start.
 .TP
-.BI "setup apply " name
-Makes what runs what the setup says: other seats stop, other shares and detached sound end.
+.BI "setup apply \fR[\fB\-\-grace\fR " seconds "\fR] " name
+Makes what runs what the setup says: other seats stop, other shares and detached sound end. A seat
+of the setup that has other devices now gets and gives them, and goes on; with other screens, or
+another person, it starts again. It says first which seats stop; whoever is signed in there has
+.B \-\-grace
+seconds to save (1 to 600, 60 if not said). A seat another admin started stays as it is, and the
+command says so.
 .TP
 .BI "setup edit " name "\fR [\fB\-\-rename\fR \fIname\fR] [\fB\-\-starts\fR ...] [\fB\-\-seat\fR \fIseat\fR]... [\fB\-\-share\fR \fIclaim\fR]...|\fB\-\-no\-shares\fR [\fB\-\-audio\fR \fIoutput\fR]...|\fB\-\-no\-audio\fR"
 Changes a saved setup without running it: its name, when it starts, and which of its seats, shares
-and detached sound it keeps (those named; the others are dropped).
+and detached sound it keeps (those named; the others are dropped). A seat named that is not in it
+but runs now joins it, as it runs.
 .TP
 .BI "setup delete " name
 .SS This computer
@@ -223,11 +250,17 @@ edit it (admins and root), and the service writes
 puts this computer's login screen (SDDM's) on Hyprseat's compositor, so that the seats keep their
 screens while nobody is signed in;
 .B off
-gives SDDM its own back. From the next time the login screen starts. Admins and root.
+gives SDDM its own back. Either takes effect once SDDM or the computer restarts; with a sign\-out
+alone, from the second one.
+.B on
+is refused when SDDM is not the computer's display manager. If another one takes SDDM's place while
+it is on, the login screen lends nothing, and this command and
+.B doctor
+say so. Admins and root.
 .TP
 .B recover
 Gives back input no seat holds (left by a service that died) and enables ports a replug left
-disabled.
+disabled. Admins and root.
 .TP
 .BR settings " [" transition " " on | off "] [" notices " " on | off "] [" countdown " " on | off "] [" terminal " \fIprogram\fP|" auto ]
 What holds for the whole computer: the screen with the seat's name while its desktop starts and
@@ -272,9 +305,9 @@ Writes what to attach to a bug report, by default to
 .BR hyprseat\-report.txt :
 the versions, what
 .B doctor
-says, the graphics cards and their connectors, the USB tree and the Bluetooth devices (no serial
-numbers), how many admins, seat users, seats and setups there are, and the service's last log
-lines. Account names, home folders, the computer's name and hardware addresses are replaced.
+says, the graphics cards and their connectors, the USB tree and the Bluetooth devices connected
+(no serial numbers), how many admins, seat users, seats and setups there are, and the service's
+last log lines. Account names, home folders, the computer's name and hardware addresses are replaced.
 Read it before you attach it. Changes nothing.
 .TP
 .BR pieces " [" \-\-conf ]
@@ -301,6 +334,14 @@ created by the install);
 .B lender
 is the account whose session may lend screens without being an admin (SDDM's, with
 .BR "login\-screen on" ).
+.PP
+Every admin sees all the seats, but only the one who started a seat, or root, may stop it, move its
+devices, share with it or send sound to it; a seat a setup started by itself belongs to whoever
+saved the setup. Another admin is told that it belongs to someone else:
+.B sudo hyprseat stop
+.I seat
+stops it all the same, and then they start it as theirs.
+.PP
 Seat users never suspend, power off or reboot the computer.
 .SH EXAMPLES
 .nf
@@ -336,8 +377,7 @@ The saved setups.
 .SH EXIT STATUS
 0 on success; 1 with the service's reason on standard error.
 .SH SEE ALSO
-.BR hyprseatd (8),
-.BR hyprseat\-app (1)
+.BR hyprseatd (8)
 .PP
 The guide: https://hyprseat.github.io/hyprseat/
 .br

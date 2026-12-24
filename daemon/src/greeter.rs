@@ -130,8 +130,9 @@ end)
 
 /// This computer's own login screen on Hyprseat's compositor (`hyprseat login-screen on`): an SDDM
 /// drop-in, plus the greeter's account as a policy `lender`, so that the login screen lends the
-/// seats their screens while nobody is signed in. SDDM reads it the next time the login screen
-/// starts.
+/// seats their screens while nobody is signed in. SDDM reads its configuration as it starts and at
+/// each new login screen, but chooses X11 or Wayland before that (Seat.cpp, 0.21): a drop-in that
+/// comes or goes counts when SDDM restarts, or from the second sign-out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginScreen {
     /// The drop-in: `/etc/sddm.conf.d/hyprseat.conf`.
@@ -140,18 +141,22 @@ pub struct LoginScreen {
     pub user: String,
     /// What SDDM runs as its compositor: hyprseat-login-compositor.
     pub compositor: PathBuf,
+    /// The display manager's unit, as `systemctl enable` links it.
+    pub manager: PathBuf,
 }
 
 impl LoginScreen {
     pub const DROPIN: &str = "/etc/sddm.conf.d/hyprseat.conf";
+    pub const MANAGER: &str = "/etc/systemd/system/display-manager.service";
 
     /// The drop-in as Hyprseat writes it.
     pub fn text(&self) -> String {
         format!(
             "# Hyprseat: this computer's login screen runs on Hyprseat's compositor, which lends the seats\n\
              # their screens while nobody is signed in. Written by `hyprseat login-screen on` (or the app's\n\
-             # Settings); `hyprseat login-screen off` removes it, and SDDM's own login screen is back the\n\
-             # next time it starts. By hand, from a text console: remove this file.\n\
+             # Settings); `hyprseat login-screen off` removes it. By hand, from a text console: remove this\n\
+             # file. SDDM goes by it, or by its absence, once it or the computer restarts; with a sign-out\n\
+             # alone, from the second one.\n\
              [General]\n\
              DisplayServer=wayland\n\
              \n\
@@ -161,9 +166,29 @@ impl LoginScreen {
         )
     }
 
-    /// Whether the drop-in is there, as Hyprseat writes it.
+    /// Whether the drop-in is there, as Hyprseat writes it: the settings, since the comments may be
+    /// another version's.
     pub fn is_on(&self) -> bool {
-        fs::read_to_string(&self.dropin).is_ok_and(|t| t == self.text())
+        let settings = |t: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(String::from)
+                .collect()
+        };
+        fs::read_to_string(&self.dropin).is_ok_and(|t| settings(&t) == settings(&self.text()))
+    }
+
+    /// Why the drop-in would lend nothing on this computer: no display manager but SDDM reads it.
+    pub fn problem(&self) -> Option<String> {
+        let unit = fs::read_link(&self.manager).unwrap_or_default();
+        let sddms = unit
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("sddm"));
+        (!sddms).then(|| {
+            "this computer's display manager is not SDDM, and only SDDM can do this: to use it from \
+             the computer's next start, sudo systemctl enable --force sddm"
+                .into()
+        })
     }
 
     /// Writes the drop-in (the policy is the caller's).
@@ -173,6 +198,9 @@ impl LoginScreen {
                 "{} is missing: install Hyprseat again",
                 self.compositor.display()
             ));
+        }
+        if let Some(why) = self.problem() {
+            return Err(why);
         }
         if self.dropin.exists() && !self.is_on() {
             return Err(format!(

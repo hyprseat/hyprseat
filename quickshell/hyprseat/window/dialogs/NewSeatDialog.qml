@@ -84,17 +84,9 @@ Rectangle {
     }
     // what a screen cannot be chosen for, if anything: another seat's, the last screen of your
     // desktop (the Main seat keeps at least one; the laptop's own too, with another plugged in)
-    // a seat's screens are on one graphics card (its lease is one card's): once one is chosen,
-    // those of another card cannot be
-    function otherCard(o: var): bool {
-        const first = root.picked.find(p => p.name !== o.name);
-        return !!first && !root.outs.includes(o.name) && !!first.card && !!o.card && first.card !== o.card;
-    }
     function locked(o: var): string {
         if (o.seat)
             return o.seat;
-        if (otherCard(o))
-            return T.tr("Other graphics card");
         if (Model.desktopScreens.some(x => x.name === o.name) && !outs.includes(o.name) && staying.length <= 1)
             return T.tr("Your only screen");
         return "";
@@ -118,8 +110,9 @@ Rectangle {
     }
     // built-in keyboards and touchpads (a laptop's): with them, the Main seat always has a way back in
     readonly property bool builtInInput: Service.devices.some(d => d.removable === "fixed" && !d.selectable && ["keyboard", "pointer", "touchpad"].includes(Model.kind(d)))
-    // the devices free to take: present, nobody's but the computer's, not the laptop's own
-    readonly property var freeDevices: Service.devices.filter(d => d.present && d.selectable && !d.hub && !d.seat && !(d.shared || []).length && !(d.kinds || []).includes("port") && !(d.kinds || []).includes("storage"))
+    // the devices free to take: here (or Bluetooth ones that are off), nobody's but the computer's,
+    // not the laptop's own
+    readonly property var freeDevices: Service.devices.filter(d => (d.present || Model.off(d)) && d.selectable && !d.hub && !d.seat && !(d.shared || []).length && !(d.kinds || []).includes("port") && !(d.kinds || []).includes("storage"))
     function has(id: string): bool {
         return root.found.some(f => f.device === id);
     }
@@ -144,8 +137,16 @@ Rectangle {
             if (a.ok && a.identified && root.step === 1)
                 root.add({ device: a.identified.device, name: a.identified.name, kind: a.identified.kind, how: a.identified.kind === "pointer" ? "moved" : "pressed", whole: false });
             if (root.step === 1 && Nav.dialog === "new-seat")
-                Qt.callLater(root.listen);
+                a.ok ? Qt.callLater(root.listen) : relisten.restart();
         });
+    }
+    // the service did not listen (it is starting again?): asked again in a moment, not at once
+    Timer {
+        id: relisten
+
+        interval: 1000
+        onTriggered: if (root.step === 1)
+            root.listen()
     }
 
     // the name it is given, until it is changed by hand: the one it had last time on one of
@@ -258,11 +259,17 @@ Rectangle {
             root.step === 4 ? root.start() : root.go(root.step + 1);
     }
 
+    // each step from its top; what had the keyboard in the one before is not there any more
+    onStepChanged: {
+        flick.contentY = 0;
+        root.forceActiveFocus();
+    }
+
     focus: true
     Keys.onReturnPressed: root.enter()
     Keys.onEnterPressed: root.enter()
-    width: Theme.px(720)
-    height: Theme.px(640)
+    width: Math.min(Theme.px(720), (Window.width || Theme.px(760)) - Theme.px(32))
+    height: Math.min(Theme.px(640), (Window.height || Theme.px(680)) - Theme.px(40))
     radius: Theme.px(28)
     color: Theme.c1
     border.width: 1
@@ -339,6 +346,8 @@ Rectangle {
 
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
+                        // the dots stay in line when a name takes two
+                        Layout.alignment: Qt.AlignTop
                         implicitHeight: dot.height + Theme.px(6) + label.implicitHeight
                         Accessible.role: Accessible.StaticText
                         Accessible.name: modelData + (done ? ", " + T.tr("done") : cur ? ", " + T.tr("current step") : "")
@@ -387,6 +396,7 @@ Rectangle {
                                 font.weight: Font.DemiBold
                                 color: st.cur ? Theme.p : Theme.onv
                                 text: st.index + 1
+                                Accessible.ignored: true
                             }
                         }
                         Txt {
@@ -403,6 +413,7 @@ Rectangle {
                             font.weight: st.cur ? Font.DemiBold : Font.Normal
                             color: st.cur ? Theme.on : Theme.onv
                             text: st.modelData
+                            Accessible.ignored: true
                         }
                     }
                 }
@@ -410,6 +421,9 @@ Rectangle {
         }
 
         // ---- the step ----
+        InSight {
+            view: flick
+        }
         Flickable {
             id: flick
 
@@ -498,19 +512,23 @@ Rectangle {
                                     readonly property bool held: !!s || lock !== ""
                                     readonly property string lock: root.locked(o)
                                     readonly property bool on: root.outs.includes(o.name)
-                                    readonly property bool open: (root.free(o) || (root.mine(o) && !lock)) && !root.otherCard(o)
+                                    readonly property bool open: root.free(o) || (root.mine(o) && !lock)
                                     readonly property color k: s ? Theme.seat(s.colour) : Theme.seat(1)
-                                    readonly property string whoText: o.seat ? o.seat : root.otherCard(o) ? T.tr("Other graphics card") : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
+                                    readonly property string whoText: o.seat ? o.seat : root.mine(o) ? (lock ? T.tr("Your only screen") : T.tr("Of the Main seat")) : T.tr("Free")
 
                                     width: sz[0] + Theme.px(10)
                                     height: tiles.tallest + Theme.px(52)
                                     radius: Theme.px(16)
                                     color: on ? Theme.alpha(Theme.p, 0.14) : tileHover.hovered && open ? Theme.alpha(Theme.on, 0.05) : "transparent"
-                                    opacity: open || on ? 1 : 0.45
-                                    activeFocusOnTab: open
+                                    enabled: open || on
+                                    opacity: enabled ? 1 : 0.45
+                                    activeFocusOnTab: enabled
                                     Accessible.role: Accessible.CheckBox
                                     Accessible.name: Model.outputName(o) + ", " + whoText
+                                    Accessible.checkable: true
                                     Accessible.checked: on
+                                    Accessible.onPressAction: root.toggleOut(o.name)
+                                    Accessible.onToggleAction: root.toggleOut(o.name)
                                     Keys.onSpacePressed: if (open)
                                         root.toggleOut(o.name)
 
@@ -522,6 +540,9 @@ Rectangle {
                                     TapHandler {
                                         enabled: tile.open
                                         onTapped: root.toggleOut(tile.o.name)
+                                    }
+                                    Ring {
+                                        radius: Theme.px(20)
                                     }
 
                                     Rectangle {
@@ -563,6 +584,7 @@ Rectangle {
                                             size: "s"
                                             number: tile.s ? tile.s.number : 1
                                             colour: tile.s ? tile.s.colour : 1
+                                            Accessible.ignored: true
                                         }
                                         Icon {
                                             anchors.right: parent.right
@@ -584,6 +606,7 @@ Rectangle {
                                         size: 12
                                         font.weight: Font.Medium
                                         text: Model.outputKind(tile.o) === "laptop" ? T.tr("Laptop") : Model.outputName(tile.o)
+                                        Accessible.ignored: true
                                     }
                                     Txt {
                                         anchors.bottom: parent.bottom
@@ -595,6 +618,7 @@ Rectangle {
                                         style: "sub"
                                         size: 11.5
                                         text: tile.whoText
+                                        Accessible.ignored: true
                                     }
                                 }
                             }
@@ -634,13 +658,6 @@ Rectangle {
                         style: "sub"
                         wrapMode: Text.Wrap
                         text: T.tr("The other seats’ screens cannot be taken here: first stop the seat, or take the screen off on its page.")
-                    }
-                    Txt {
-                        Layout.fillWidth: true
-                        visible: root.screens.some(o => root.otherCard(o))
-                        style: "sub"
-                        wrapMode: Text.Wrap
-                        text: T.tr("A seat’s screens are all on one graphics card: those on the other card can make a seat of their own.")
                     }
                 }
 
@@ -752,7 +769,11 @@ Rectangle {
                         spacing: Theme.px(6)
 
                         Repeater {
-                            model: root.found
+                            // by their ids: each stays the same when another comes, or it changes
+                            model: ScriptModel {
+                                values: root.found
+                                objectProp: "device"
+                            }
 
                             delegate: Rectangle {
                                 id: fd
@@ -790,12 +811,18 @@ Rectangle {
                                         Txt {
                                             Layout.fillWidth: true
                                             style: "sub"
+                                            readonly property string port: Model.port(fd.d || { id: fd.modelData.device })
+                                            readonly property string how: ({ pressed: T.tr("you pressed a key"), moved: T.tr("you moved it"), list: T.tr("chosen from the list") })[fd.modelData.how] + (Model.off(fd.d) ? " · " + T.tr("off") : "")
                                             textFormat: Text.RichText
-                                            text: "<span style=\"font-family:'" + Theme.mono + "'\">" + (fd.d ? Model.port(fd.d) : fd.modelData.device.split(":")[0]) + "</span> · " + ({ pressed: T.tr("you pressed a key"), moved: T.tr("you moved it"), list: T.tr("chosen from the list") })[fd.modelData.how]
+                                            text: "<span style=\"font-family:'" + Theme.mono + "'\">" + port + "</span> · " + how
+                                            Accessible.name: port + " · " + how
                                         }
                                     }
                                     Check {
+                                        // a Bluetooth device is on none
+                                        visible: !fd.modelData.device.startsWith("bt:")
                                         label: T.tr("Whole port")
+                                        Accessible.name: T.f("Whole port: {device}", { device: fd.d ? Model.name(fd.d) : fd.modelData.name })
                                         checked: fd.modelData.whole
                                         onToggled: root.flipWhole(fd.modelData.device)
                                     }
@@ -865,14 +892,17 @@ Rectangle {
                                 text: root.extra === "input" ? T.tr("No keyboard or mouse is free") : T.tr("Nothing else is free")
                             }
                             Repeater {
-                                model: pick.rows
+                                model: ScriptModel {
+                                    values: pick.rows
+                                    objectProp: "id"
+                                }
 
                                 delegate: Check {
                                     required property var modelData
 
                                     Layout.fillWidth: true
                                     label: Model.name(modelData)
-                                    hint: Model.port(modelData)
+                                    hint: [Model.port(modelData), Model.away(modelData)].filter(x => x).join(" · ")
                                     checked: root.has(modelData.id)
                                     onToggled: root.has(modelData.id) ? root.drop(modelData.id) : root.add({ device: modelData.id, name: Model.name(modelData), kind: root.kindOf(modelData), how: "list", whole: false })
                                 }
@@ -906,9 +936,14 @@ Rectangle {
 
                 // 3 · who
                 ColumnLayout {
+                    id: whoCol
+
                     Layout.fillWidth: true
                     visible: root.step === 2
                     spacing: Theme.px(10)
+                    Accessible.role: Accessible.Grouping
+                    Accessible.name: T.tr("Who sits there?")
+                    Keys.onPressed: e => Radio.arrows(e, whoCol)
 
                     Txt {
                         style: "t3"
@@ -916,7 +951,12 @@ Rectangle {
                     }
 
                     Opt {
+                        id: whoever
+
                         Layout.fillWidth: true
+                        label: T.tr("Whoever comes, with their account")
+                        hint: T.tr("Whoever sits there signs in with their account")
+                        Accessible.description: T.tr("Recommended") + ". " + hint
                         checked: root.who === "" && !root.other
                         onPicked: {
                             root.who = "";
@@ -934,18 +974,21 @@ Rectangle {
                                 spacing: Theme.px(8)
                                 Txt {
                                     font.weight: Font.Medium
-                                    text: T.tr("Whoever comes, with their account")
+                                    text: whoever.label
+                                    Accessible.ignored: true
                                 }
                                 Tag {
                                     kind: "p"
                                     text: T.tr("Recommended")
+                                    Accessible.ignored: true
                                 }
                             }
                             Txt {
                                 Layout.fillWidth: true
                                 style: "sub"
                                 wrapMode: Text.Wrap
-                                text: T.tr("Whoever sits there signs in with their account")
+                                text: whoever.hint
+                                Accessible.ignored: true
                             }
                         }
                     }
@@ -997,6 +1040,8 @@ Rectangle {
                                         Layout.preferredWidth: 1
                                         compact: true
                                         surface: Theme.c1
+                                        label: modelData
+                                        hint: at ? (at.seat ? T.f("Already at {seat}", { seat: at.seat }) : T.tr("At the Main seat")) : T.tr("Free now")
                                         enabled: !at
                                         checked: root.who === modelData && !root.other
                                         onPicked: {
@@ -1013,13 +1058,15 @@ Rectangle {
                                             spacing: 0
                                             Txt {
                                                 font.weight: Font.Medium
-                                                text: person.modelData
+                                                text: person.label
+                                                Accessible.ignored: true
                                             }
                                             Txt {
                                                 Layout.fillWidth: true
                                                 style: "sub"
                                                 elide: Text.ElideRight
-                                                text: person.at ? (person.at.seat ? T.f("Already at {seat}", { seat: person.at.seat }) : T.tr("At the Main seat")) : T.tr("Free now")
+                                                text: person.hint
+                                                Accessible.ignored: true
                                             }
                                         }
                                     }
@@ -1077,6 +1124,7 @@ Rectangle {
                             id: nameField
 
                             Layout.fillWidth: true
+                            label: T.tr("Name")
                             text: root.name
                             onTextChanged: {
                                 const t = text.toLowerCase().replace(/[^a-z0-9-]/g, "");
@@ -1104,9 +1152,13 @@ Rectangle {
                             text: T.tr("Colour")
                         }
                         Flow {
+                            id: colours
+
                             Layout.fillWidth: true
                             spacing: Theme.px(6)
-                            Accessible.role: Accessible.RadioButton
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: T.tr("Colour")
+                            Keys.onPressed: e => Radio.arrows(e, colours)
 
                             Repeater {
                                 model: 16
@@ -1131,15 +1183,23 @@ Rectangle {
                                     activeFocusOnTab: true
                                     Accessible.role: Accessible.RadioButton
                                     Accessible.name: used ? T.f("Colour {n}, already in use", { n: n }) : T.f("Colour {n}", { n: n })
+                                    Accessible.checkable: true
                                     Accessible.checked: sel
+                                    Accessible.onPressAction: root.colour = n
+                                    Accessible.onToggleAction: root.colour = n
                                     Keys.onSpacePressed: root.colour = n
 
+                                    Ring {
+                                        anchors.margins: -Theme.px(3)
+                                        radius: Theme.px(14)
+                                    }
                                     Txt {
                                         anchors.centerIn: parent
                                         size: 12
                                         font.weight: Font.DemiBold
                                         color: sw.k
                                         text: sw.n
+                                        Accessible.ignored: true
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -1229,7 +1289,18 @@ Rectangle {
                                     activeFocusOnTab: true
                                     Accessible.role: Accessible.ComboBox
                                     Accessible.name: T.tr("Put it in a setup too")
-                                    Keys.onSpacePressed: root.setupsOpen = !root.setupsOpen
+                                    Accessible.description: root.setup || T.tr("None")
+                                    Accessible.expandable: true
+                                    Accessible.expanded: root.setupsOpen
+                                    Accessible.onPressAction: flip()
+                                    Keys.onSpacePressed: flip()
+
+                                    // the keyboard goes to the choice there is, and comes back here
+                                    function flip(): void {
+                                        root.setupsOpen = !root.setupsOpen;
+                                        if (root.setupsOpen)
+                                            setupRep.itemAt(setupRep.model.indexOf(root.setup)).forceActiveFocus();
+                                    }
                                 }
                                 RowLayout {
                                     anchors.fill: parent
@@ -1238,6 +1309,7 @@ Rectangle {
                                     Txt {
                                         Layout.fillWidth: true
                                         text: root.setup || T.tr("None")
+                                        Accessible.ignored: true
                                     }
                                     Icon {
                                         name: root.setupsOpen ? "expand_less" : "expand_more"
@@ -1265,8 +1337,13 @@ Rectangle {
                                     anchors.top: parent.top
                                     anchors.margins: Theme.px(4)
                                     spacing: 0
+                                    Accessible.role: Accessible.Grouping
+                                    Accessible.name: T.tr("Put it in a setup too")
+                                    Keys.onPressed: e => Radio.arrows(e, setupCol, true)
 
                                     Repeater {
+                                        id: setupRep
+
                                         model: [""].concat(Service.setups.map(u => u.name))
 
                                         delegate: Check {
@@ -1278,6 +1355,8 @@ Rectangle {
                                             checked: root.setup === modelData
                                             onToggled: {
                                                 root.setup = modelData;
+                                                if (activeFocus)
+                                                    setupFocus.forceActiveFocus();
                                                 root.setupsOpen = false;
                                             }
                                         }
@@ -1315,7 +1394,8 @@ Rectangle {
                                         ["desktop_windows", T.tr("Screens"), T.list(root.picked.map(o => Model.outputName(o))), 0],
                                         ["keyboard", T.tr("Devices"), T.list(root.found.map(f => {
                                             const d = Model.device(f.device);
-                                            return (d ? Model.name(d) : f.name) + (f.whole ? " (" + T.tr("whole port") + ")" : "");
+                                            const note = f.whole ? T.tr("whole port") : Model.away(d);
+                                            return (d ? Model.name(d) : f.name) + (note ? " (" + note + ")" : "");
                                         })), 1],
                                         ["person", T.tr("Who"), root.who ? T.f("{user}, goes in at once", { user: root.who }) : T.tr("Login screen"), 2],
                                         ["label", T.tr("Name"), T.f("{name} · colour {n}", { name: root.name, n: root.colour }), 3]
@@ -1357,6 +1437,7 @@ Rectangle {
                                         kind: "text"
                                         size: "sm"
                                         text: T.tr("Change")
+                                        Accessible.name: T.f("Change: {what}", { what: rr.modelData[1] })
                                         onClicked: root.go(rr.modelData[3])
                                     }
                                 }
@@ -1422,10 +1503,14 @@ Rectangle {
 
                     readonly property var p: NewSeat.plan || ({ name: "", outputs: [], devices: [], user: "" })
                     readonly property string screen: p.outputs.length ? Model.outputNameOf(p.outputs[0]) : ""
+                    // its devices that are off: they do not work yet
+                    readonly property var off: p.devices.map(id => Model.device(id)).filter(d => Model.off(d))
 
                     Rectangle {
                         Layout.fillWidth: true
                         visible: NewSeat.done || NewSeat.error !== ""
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: endTitle.text
                         implicitHeight: endRow.implicitHeight + Theme.px(40)
                         radius: Theme.px(20)
                         color: NewSeat.error ? Theme.errc : Theme.okc
@@ -1449,7 +1534,10 @@ Rectangle {
                                 Layout.fillWidth: true
                                 spacing: Theme.px(2)
                                 Txt {
+                                    id: endTitle
+
                                     style: "t2"
+                                    Accessible.ignored: true
                                     color: NewSeat.error ? Theme.onerrc : Theme.onokc
                                     text: NewSeat.error ? T.f("{name} did not start", { name: startCol.p.name }) : T.f("{name} is ready", { name: startCol.p.name })
                                 }
@@ -1458,7 +1546,14 @@ Rectangle {
                                     size: 13
                                     wrapMode: Text.Wrap
                                     color: NewSeat.error ? Theme.onerrc : Theme.onokc
-                                    text: NewSeat.error ? NewSeat.error : startCol.p.user ? T.f("{user} is in, on the {screen}. Keyboard and mouse already work.", { user: startCol.p.user, screen: startCol.screen }) : T.f("On the {screen}, whoever sits there signs in with their account. Keyboard and mouse already work.", { screen: startCol.screen })
+                                    text: {
+                                        if (NewSeat.error)
+                                            return NewSeat.error;
+                                        const at = { user: startCol.p.user, screen: startCol.screen };
+                                        if (!startCol.off.length)
+                                            return at.user ? T.f("{user} is in, on the {screen}. Keyboard and mouse already work.", at) : T.f("On the {screen}, whoever sits there signs in with their account. Keyboard and mouse already work.", at);
+                                        return (at.user ? T.f("{user} is in, on the {screen}.", at) : T.f("On the {screen}, whoever sits there signs in with their account.", at)) + " " + T.n("{devices} works once it is turned on.", "{devices} work once they are turned on.", startCol.off.length, { devices: T.list(startCol.off.map(d => Model.shortName(d))) });
+                                    }
                                 }
                             }
                         }
@@ -1487,7 +1582,7 @@ Rectangle {
                                     progCol.p.outputs.length > 1 ? T.f("{screens} go to the seat", { screens: T.list(progCol.p.outputs.map(o => Model.outputNameOf(o))) }) : T.f("{screen} goes to the seat", { screen: progCol.screen }),
                                     T.n("Device assigned: {devices}", "Devices assigned: {devices}", progCol.p.devices.length).replace("{devices}", T.list(progCol.p.devices.map(id => {
                                         const d = Model.device(id);
-                                        return d ? Model.shortName(d) : id;
+                                        return d ? Model.nameNow(d) : id;
                                     }))),
                                     T.f("Hyprland starts on the {screen}", { screen: progCol.screen }),
                                     progCol.p.user ? T.f("{user}’s session open", { user: progCol.p.user }) : T.tr("Login screen ready")
@@ -1507,6 +1602,8 @@ Rectangle {
                                     Layout.leftMargin: Theme.px(12)
                                     Layout.rightMargin: Theme.px(12)
                                     spacing: Theme.px(14)
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: modelData + (done ? ", " + T.tr("done") : cur && !bad ? ", " + T.tr("current step") : "")
 
                                     Item {
                                         implicitWidth: Theme.px(22)
@@ -1529,6 +1626,7 @@ Rectangle {
                                         font.weight: ph.done || ph.cur ? Font.Medium : Font.Normal
                                         color: ph.done || ph.cur ? Theme.on : Theme.onv
                                         text: ph.modelData
+                                        Accessible.ignored: true
                                     }
                                     Txt {
                                         style: "sub"
@@ -1609,23 +1707,8 @@ Rectangle {
         }
     }
 
-    // more of the step below: it fades out at the edge instead of looking cut
-    Rectangle {
-        x: flick.x
-        y: flick.y + flick.height - height
-        width: flick.width
-        height: Theme.px(32)
-        visible: flick.contentY + flick.height < flick.contentHeight - Theme.px(2)
-        gradient: Gradient {
-            GradientStop {
-                position: 0
-                color: Theme.alpha(Theme.c1, 0)
-            }
-            GradientStop {
-                position: 1
-                color: Theme.c1
-            }
-        }
+    More {
+        view: flick
     }
 
     function tileSize(o: var): var {
@@ -1641,6 +1724,8 @@ Rectangle {
         property bool checked: false
         property bool compact: false
         property color surface: Theme.c2
+        property string label    // what it is and the words below, for screen readers
+        property string hint
         default property alias content: optRow.data
         signal picked
 
@@ -1652,9 +1737,18 @@ Rectangle {
         opacity: enabled ? 1 : 0.5
         activeFocusOnTab: enabled
         Accessible.role: Accessible.RadioButton
+        Accessible.name: label
+        Accessible.description: hint
+        Accessible.checkable: true
         Accessible.checked: checked
+        Accessible.onPressAction: opt.picked()
+        Accessible.onToggleAction: opt.picked()
         Keys.onSpacePressed: if (enabled)
             opt.picked()
+
+        Ring {
+            radius: parent.radius + Theme.px(4)
+        }
 
         HoverHandler {
             id: optHover

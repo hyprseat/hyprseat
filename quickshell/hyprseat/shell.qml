@@ -15,7 +15,7 @@ ShellRoot {
 
     // what Hyprseat adds to Hyprland (the window's rule, blur, shortcuts): from the start
     readonly property bool piecesKnown: Pieces.known
-    // the service's notices to whoever sits here, as the desktop's notifications
+    // the service's notices to whoever sits here, as the desktop's notifications: from the start
     readonly property bool noticesOn: Notices.on
     // where the desktop has each screen, remembered for the room when one is lent: from the start
     readonly property var roomKnown: Room.desk
@@ -42,6 +42,7 @@ ShellRoot {
 
     ShowOverlay {}
     LeaveOverlay {}
+    NoticeOverlay {}
 
     // the icon in the bar's tray: left click the panel, right click (or its menu) the window
     Connections {
@@ -103,7 +104,7 @@ ShellRoot {
         // back from a dialog, from a seat's page to the seats, from its layout to the seat
         function back(): void {
             if (Nav.dialog)
-                Nav.dialog = "";
+                Nav.dismiss();
             else if (Nav.page === "seat")
                 Nav.open("seats", "");
             else if (Nav.page === "layout")

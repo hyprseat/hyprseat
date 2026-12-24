@@ -36,6 +36,9 @@ Dialog {
                 anchors.top: parent.top
                 anchors.margins: Theme.px(6)
                 spacing: Theme.px(2)
+                Accessible.role: Accessible.Grouping
+                Accessible.name: root.title
+                Keys.onPressed: e => Radio.arrows(e, opts)
 
                 Repeater {
                     model: root.a.options || []
@@ -61,6 +64,7 @@ Dialog {
                             size: "s"
                             number: opt.modelData.number || 1
                             colour: opt.modelData.colour || opt.modelData.number || 1
+                            Accessible.ignored: true
                         }
                         Icon {
                             visible: !opt.modelData.number && !!opt.modelData.icon

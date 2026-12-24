@@ -38,10 +38,16 @@ Item {
     activeFocusOnTab: enabled
     Accessible.role: Accessible.Button
     Accessible.name: text || tip
-    Accessible.onPressAction: clicked()
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
-    Keys.onSpacePressed: clicked()
+    Accessible.onPressAction: press()
+    Keys.onReturnPressed: press()
+    Keys.onEnterPressed: press()
+    Keys.onSpacePressed: press()
+
+    // not while what it does is being done
+    function press(): void {
+        if (!root.busy)
+            root.clicked();
+    }
 
     Rectangle {
         id: bg
@@ -140,6 +146,7 @@ Item {
         Text {
             visible: !root.iconOnly
             text: root.text
+            textFormat: Text.PlainText
             color: root.shownFg
             font.family: Theme.font
             font.weight: Font.Medium

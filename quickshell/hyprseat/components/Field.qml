@@ -38,6 +38,7 @@ Rectangle {
             id: input
 
             Layout.fillWidth: true
+            activeFocusOnTab: true
             color: Theme.on
             selectionColor: Theme.alpha(Theme.p, 0.4)
             selectedTextColor: Theme.on
@@ -53,6 +54,7 @@ Rectangle {
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter
                 text: root.hint
+                textFormat: Text.PlainText
                 color: Theme.onv
                 font: input.font
                 visible: !input.text && !input.preeditText

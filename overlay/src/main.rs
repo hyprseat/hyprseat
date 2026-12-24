@@ -498,7 +498,7 @@ impl Overlay {
             .pool
             .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
             .map_err(|e| e.to_string())?;
-        canvas.copy_from_slice(&pixels);
+        put(&pixels, canvas);
         let p = &self.panels[i];
         let surface = p.layer.wl_surface();
         surface.damage_buffer(0, 0, w, h);
@@ -510,6 +510,12 @@ impl Overlay {
         p.layer.commit();
         Ok(())
     }
+}
+
+/// `pixels` into the memory of a buffer, which comes in pieces of 64 bytes: for most sizes there is
+/// some left over.
+fn put(pixels: &[u8], canvas: &mut [u8]) {
+    canvas[..pixels.len()].copy_from_slice(pixels);
 }
 
 fn err(e: cairo::Error) -> String {
@@ -990,6 +996,24 @@ mod tests {
 
     fn args(a: &[&str]) -> Result<Args, String> {
         parse(a.iter().map(|s| s.to_string()))
+    }
+
+    /// The card on the screens there are, as big as it is on each.
+    #[test]
+    fn a_card_of_any_size_goes_into_its_buffer() {
+        for (w, h) in [
+            (1024, 768),
+            (1366, 768),
+            (1440, 900),
+            (1920, 1080),
+            (2560, 1440),
+        ] {
+            let (w, h) = card_size(w, h);
+            let card = vec![7u8; (w * h * 4) as usize];
+            let mut buffer = vec![0u8; card.len().next_multiple_of(64)];
+            put(&card, &mut buffer);
+            assert!(buffer.starts_with(&card));
+        }
     }
 
     #[test]

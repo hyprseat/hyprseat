@@ -2,6 +2,7 @@
 supervisor protocol (docs/protocol/aq-supervisor-v1.md) and the lease agent channel."""
 
 import array
+import ctypes
 import errno
 import json
 import os
@@ -38,6 +39,8 @@ AGENT = _tool("HYPRSEAT_AGENT", REPO / "agent/build/hyprseat-lease-agent")
 
 
 def wait_for(predicate, timeout=10.0, what="condition", interval=0.05):
+    """What `predicate` returns, once it is true; `what` it waits for is told should it not be in time
+    (a function: what it says then)."""
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
@@ -45,7 +48,64 @@ def wait_for(predicate, timeout=10.0, what="condition", interval=0.05):
         if last:
             return last
         time.sleep(interval)
-    raise TimeoutError(f"timed out after {timeout}s waiting for {what} (last: {last!r})")
+    raise TimeoutError(f"timed out after {timeout}s waiting for {what() if callable(what) else what} (last: {last!r})")
+
+
+def as_user(user, f):
+    """f(), in a process of `user`'s (uid, gid) that has our descriptors: what it returns, or the
+    name of the signal that ended it."""
+    return start_as_user(user, f)()
+
+
+def start_as_user(user, f):
+    """The same meanwhile: what comes back waits for it, half a minute at most."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setresgid(user[1], user[1], user[1])
+            os.setresuid(user[0], user[0], user[0])
+            os.write(w, json.dumps(f()).encode())
+        finally:
+            os._exit(0)
+    os.close(w)
+
+    def result():
+        said, part = b"", None
+        while part != b"":
+            if not select.select([r], [], [], 30)[0]:
+                os.kill(pid, signal.SIGKILL)
+                raise TimeoutError(f"{user} takes more than half a minute")
+            part = os.read(r, 1 << 16)
+            said += part
+        os.close(r)
+        status = os.waitpid(pid, 0)[1]
+        return signal.Signals(os.WTERMSIG(status)).name if os.WIFSIGNALED(status) else json.loads(said)
+
+    return result
+
+
+def guards():
+    """How many guards (daemon/src/guard.bpf.c) are loaded in the kernel now; for root."""
+    bpf = ctypes.CDLL(None, use_errno=True).syscall
+    NEXT_ID, FD_BY_ID, INFO = 11, 13, 15  # of programs
+    n, last = 0, 0
+    while True:
+        attr = (ctypes.c_uint32 * 32)(last)
+        if bpf(321, NEXT_ID, attr, ctypes.sizeof(attr)) != 0:  # the last one
+            return n
+        last = attr[1]
+        attr = (ctypes.c_uint32 * 32)(last)
+        fd = bpf(321, FD_BY_ID, attr, ctypes.sizeof(attr))
+        if fd < 0:
+            continue
+        info = ctypes.create_string_buffer(232)
+        attr = (ctypes.c_uint32 * 32)(fd, len(info))
+        ctypes.c_uint64.from_buffer(attr, 8).value = ctypes.addressof(info)
+        if bpf(321, INFO, attr, ctypes.sizeof(attr)) == 0:
+            n += info.raw[64:80].split(b"\0")[0] == b"guard_use"
+        os.close(fd)
 
 
 def _recv_with_fd(sock, size, timeout):

@@ -136,10 +136,12 @@ Page {
         }
     }
 
-    // ---- the roles ----
-    RowLayout {
+    // ---- the roles, in two columns or (in a narrow window) one ----
+    GridLayout {
         Layout.fillWidth: true
-        spacing: Theme.px(14)
+        columns: page.narrow ? 1 : 2
+        columnSpacing: Theme.px(14)
+        rowSpacing: Theme.px(14)
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -245,7 +247,7 @@ Page {
                 style: "sub"
                 wrapMode: Text.Wrap
                 textFormat: Text.RichText
-                text: T.f("They see this window read only. The rules are in {file}.", { file: "<span style=\"font-family:'" + Theme.mono + "'; color:" + Theme.on + "\">/etc/hyprseat/policy.conf</span>" })
+                text: T.f("In this window they change only what is theirs: their sticks, where their seat’s screens go, its keyboard layout. The rules are in {file}.", { file: "<span style=\"font-family:'" + Theme.mono + "'; color:" + Theme.on + "\">/etc/hyprseat/policy.conf</span>" })
             }
         }
     }

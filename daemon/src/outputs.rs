@@ -54,6 +54,23 @@ pub fn list(host: &Host) -> Vec<Connector> {
     out
 }
 
+/// Those of `outputs` that are on a card with no render node: it has nothing to draw with, or not
+/// for who only holds a lease of it.
+pub fn without_render_node(host: &Host, outputs: &[String]) -> Vec<String> {
+    let draws = |card: &str| {
+        fs::read_dir(host.sys.join("class/drm").join(card).join("device/drm")).is_ok_and(|mut d| {
+            d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with("renderD")))
+        })
+    };
+    let mut out: Vec<String> = list(host)
+        .into_iter()
+        .filter(|c| outputs.contains(&c.name) && !draws(&c.card))
+        .map(|c| c.name)
+        .collect();
+    out.dedup();
+    out
+}
+
 fn read(dir: &Path, card: &str, name: &str) -> Connector {
     let text = |f: &str| {
         fs::read_to_string(dir.join(f))
@@ -181,6 +198,31 @@ mod tests {
         e[54 + 13] = (680 & 0xff) as u8;
         e[54 + 14] = ((1209 >> 8) << 4 | (680 >> 8)) as u8;
         assert_eq!(parse_edid(&e).unwrap().size_mm, Some((1209, 680)));
+    }
+
+    #[test]
+    fn cards_that_only_show_pictures() {
+        let sys = std::env::temp_dir().join(format!("hyprseat-cards-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sys);
+        let drm = sys.join("class/drm");
+        for (card, output, nodes) in [
+            ("card1", "DP-1", &["card1", "renderD128"][..]),
+            ("card2", "DVI-I-1", &["card2"][..]),
+        ] {
+            fs::create_dir_all(drm.join(format!("{card}-{output}"))).unwrap();
+            for n in nodes {
+                fs::create_dir_all(drm.join(card).join("device/drm").join(n)).unwrap();
+            }
+        }
+        let host = Host {
+            sys: sys.clone(),
+            ..Host::real()
+        };
+        let named = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let blind = |names: &[&str]| without_render_node(&host, &named(names));
+        assert_eq!(blind(&["DP-1", "DVI-I-1"]), ["DVI-I-1"]);
+        assert!(blind(&["DP-1"]).is_empty());
+        let _ = fs::remove_dir_all(&sys);
     }
 
     #[test]

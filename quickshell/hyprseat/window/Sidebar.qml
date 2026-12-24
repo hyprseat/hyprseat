@@ -11,6 +11,9 @@ Item {
     id: root
 
     readonly property var mySeat: Service.onMain ? null : Model.seat(Service.mySeat)
+    // in a low window each row gives up some of its height, for the last ones to be in it
+    readonly property int rows: sections.count + 2
+    readonly property real less: Math.max(0, Math.min(Theme.px(12), (Theme.px(194 + 48 * rows) - height) / rows))
 
     ColumnLayout {
         anchors.fill: parent
@@ -77,17 +80,19 @@ Item {
 
                 Icon {
                     visible: !Service.admin
-                    name: "visibility"
+                    name: "info"
                     size: 18
                     color: Theme.onv
                     Accessible.ignored: false
-                    Accessible.name: T.tr("Read only")
+                    Accessible.name: tip.text
 
                     HoverHandler {
                         id: roHover
                     }
                     Tip {
-                        text: T.tr("Read only: only an admin changes things here")
+                        id: tip
+
+                        text: T.tr("You change only what is yours: the rest is the admins’")
                         shown: roHover.hovered
                     }
                 }
@@ -102,6 +107,7 @@ Item {
             label: T.tr("Search")
             plain: true
             boxed: true
+            Accessible.description: "Ctrl K"
             onClicked: Nav.ask("search")
 
             Rectangle {
@@ -121,11 +127,14 @@ Item {
                     size: 11
                     color: Theme.onv
                     text: "Ctrl K"
+                    Accessible.ignored: true
                 }
             }
         }
 
         Repeater {
+            id: sections
+
             // someone at a seat has their seat and their drives; the rest is the admins' (setups
             // and people say who sits where). Only System counts, its problems.
             model: [
@@ -155,7 +164,7 @@ Item {
         }
 
         NavButton {
-            implicitHeight: Theme.px(40)
+            implicitHeight: Theme.px(40) - root.less
             icon: "menu_book"
             label: T.tr("Guide")
             plain: true
@@ -187,11 +196,14 @@ Item {
         signal clicked
 
         Layout.fillWidth: true
-        implicitHeight: Theme.px(44)
+        implicitHeight: Theme.px(44) - root.less
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: label
         Accessible.description: warn && count > 0 ? count : ""
+        Accessible.selectable: true
+        Accessible.selected: current
+        Accessible.onPressAction: clicked()
         Keys.onReturnPressed: clicked()
         Keys.onSpacePressed: clicked()
 

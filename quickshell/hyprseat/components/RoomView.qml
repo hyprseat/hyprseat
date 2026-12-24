@@ -230,6 +230,8 @@ Rectangle {
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: [m.num > 0 ? T.f("Seat {n}", { n: m.num }) : "", label, sub, root.admin || own || m.num === 1 && Service.onMain ? (m.o ? Model.outputName(m.o) : "") : ""].filter(x => x).join(", ")
+            Accessible.checkable: true
+            Accessible.checked: hot
             Accessible.onPressAction: pick()
             Keys.onSpacePressed: pick()
             Keys.onReturnPressed: pick()

@@ -4,6 +4,7 @@ import qs.services
 // A key on the keyboard: Esc, Enter, Ctrl K.
 Rectangle {
     property string text
+    property bool told: true    // to a screen reader
 
     implicitWidth: label.implicitWidth + Theme.px(14)
     implicitHeight: label.implicitHeight + Theme.px(6)
@@ -26,5 +27,6 @@ Rectangle {
         style: "mono"
         font.weight: Font.Medium
         text: parent.text
+        Accessible.ignored: !parent.told
     }
 }

@@ -90,7 +90,13 @@ Seats still go dark for a moment at each handover, and when the desktop crashes.
   hyprseat login-screen on|off` (`scripts/install.sh login-screen` calls it). The daemon writes or
   removes the drop-in `/etc/sddm.conf.d/hyprseat.conf` (`DisplayServer=wayland`, the compositor
   command) and adds or removes `lender = sddm`, together. It never touches a drop-in that is not
-  its own. It takes effect the next time the login screen starts.
+  its own, and refuses `on` where the display manager's link
+  (`/etc/systemd/system/display-manager.service`) is not to SDDM: nothing else reads the drop-in.
+  Where another one came while it was on, `hello` says so (`login_screen_problem`), and with it
+  `hyprseat login-screen`, `doctor` and the app.
+  SDDM reads its configuration as it starts and at each new login screen, but chooses X11 or
+  Wayland before it does (`Seat.cpp`, 0.21). A drop-in that comes or goes counts once SDDM or the
+  computer restarts; with a sign-out alone, from the second one.
 - **E2E.** `test_the_login_screen_lends_while_nobody_is_signed_in`: the login screen lends, the
   admin signs in and the seat passes to the desktop, they sign out and it passes back to the
   login screen. The seat's compositor is the same process throughout.

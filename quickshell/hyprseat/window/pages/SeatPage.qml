@@ -29,8 +29,11 @@ Page {
     readonly property bool admin: Service.admin
     readonly property var tag: s ? Model.stateTag(s.view, s) : ({})
     readonly property var tree: Model.treeOf(main ? "" : Nav.seat)
-    readonly property int plugged: tree.reduce((n, t) => n + (t.device.present ? 1 : 0) + t.children.filter(c => c.present).length, 0)
-    readonly property int unplugged: tree.reduce((n, t) => n + (t.device.present ? 0 : 1) + t.children.filter(c => !c.present).length, 0)
+    readonly property var devices: tree.reduce((all, t) => all.concat(t.device, t.children), [])
+    readonly property int plugged: devices.filter(d => d.present).length
+    readonly property int off: devices.filter(d => Model.off(d)).length
+    readonly property int unpaired: devices.filter(d => d.unpaired).length
+    readonly property int unplugged: devices.length - plugged - off - unpaired
     readonly property var drives: Service.media.filter(m => {
         const d = Model.device(m.device);
         return d && (d.seat || "") === (main ? "" : Nav.seat);
@@ -70,87 +73,113 @@ Page {
         onClicked: Nav.open("seats", "")
     }
 
-    // ---- header ----
-    RowLayout {
+    // ---- header: the seat, then what to do with it, beside it or (in a narrow window) under it ----
+    GridLayout {
         Layout.fillWidth: true
+        columns: chip.width + called.implicitWidth + doing.implicitWidth + Theme.px(48) > page.width - Theme.px(64) ? 1 : 2
+        columnSpacing: Theme.px(16)
+        rowSpacing: Theme.px(14)
         visible: !!page.s
-        spacing: Theme.px(16)
 
-        SeatChip {
-            size: "xl"
-            number: page.s ? page.s.number : 1
-            colour: page.s ? page.s.colour : 1
-        }
-        ColumnLayout {
+        RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.px(4)
+            spacing: Theme.px(16)
 
-            RowLayout {
-                spacing: Theme.px(10)
-                Txt {
-                    style: "t1"
-                    text: page.name
-                }
-                Tag {
-                    kind: page.tag.kind || ""
-                    icon: page.tag.icon || ""
-                    spin: !!page.tag.spin
-                    text: page.tag.label || ""
-                }
-                Tag {
-                    visible: page.main ? Service.onMain : (page.s && page.s.seat === Service.mySeat)
-                    kind: "p"
-                    text: T.tr("you")
-                }
+            SeatChip {
+                id: chip
+
+                size: "xl"
+                number: page.s ? page.s.number : 1
+                colour: page.s ? page.s.colour : 1
             }
-            Txt {
+            ColumnLayout {
                 Layout.fillWidth: true
-                style: "sub"
-                size: 13.5
-                text: {
-                    if (!page.s)
-                        return "";
-                    if (page.main)
-                        return T.tr("This computer’s own desktop: it lends the seats their screens");
-                    const parts = [];
-                    if (page.s.started)
-                        parts.push(T.f("Started at {time}", { time: Model.clock(page.s.started) }));
-                    if (page.setup)
-                        parts.push(T.f("in the setup {name}", { name: page.setup }));
-                    return parts.join(" · ");
+                spacing: Theme.px(4)
+
+                RowLayout {
+                    id: called
+
+                    Layout.fillWidth: true
+                    spacing: Theme.px(10)
+                    Txt {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        style: "t1"
+                        text: page.name
+                    }
+                    Tag {
+                        kind: page.tag.kind || ""
+                        icon: page.tag.icon || ""
+                        spin: !!page.tag.spin
+                        text: page.tag.label || ""
+                    }
+                    Tag {
+                        visible: page.main ? Service.onMain : (page.s && page.s.seat === Service.mySeat)
+                        kind: "p"
+                        text: T.tr("you")
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                    }
+                }
+                Txt {
+                    Layout.fillWidth: true
+                    style: "sub"
+                    size: 13.5
+                    wrapMode: Text.Wrap
+                    text: {
+                        if (!page.s)
+                            return "";
+                        if (page.main)
+                            return T.tr("This computer’s own desktop: it lends the seats their screens");
+                        const parts = [];
+                        if (page.s.started)
+                            parts.push(T.f("Started at {time}", { time: Model.clock(page.s.started) }));
+                        if (page.setup)
+                            parts.push(T.f("in the setup {name}", { name: page.setup }));
+                        return parts.join(" · ");
+                    }
                 }
             }
         }
-        Btn {
-            kind: "out"
-            icon: "visibility"
-            text: T.tr("Show")
-            onClicked: Actions.show(page.main ? null : page.s)
-        }
-        Btn {
-            visible: page.admin && !page.main
-            kind: "tonal"
-            icon: "restart_alt"
-            text: T.tr("Restart")
-            busy: page.s ? !!Actions.busy[page.s.seat] : false
-            enabled: page.s && page.s.view !== "starting"
-            onClicked: Actions.restart(page.s, null)
-        }
-        Btn {
-            visible: page.admin && !page.main
-            kind: "dout"
-            icon: "stop_circle"
-            text: T.tr("Stop")
-            enabled: page.s && page.s.view !== "starting"
-            onClicked: Nav.ask("stop", { seat: page.s.seat })
+        RowLayout {
+            id: doing
+
+            spacing: Theme.px(16)
+
+            Btn {
+                kind: "out"
+                icon: "visibility"
+                text: T.tr("Show")
+                onClicked: Actions.show(page.main ? null : page.s)
+            }
+            Btn {
+                visible: page.admin && !page.main
+                kind: "tonal"
+                icon: "restart_alt"
+                text: T.tr("Restart")
+                busy: page.s ? !!Actions.busy[page.s.seat] : false
+                enabled: page.s && page.s.view !== "starting"
+                onClicked: Actions.restart(page.s, null)
+            }
+            Btn {
+                visible: page.admin && !page.main
+                kind: "dout"
+                icon: "stop_circle"
+                text: T.tr("Stop")
+                enabled: page.s && page.s.view !== "starting"
+                onClicked: Nav.ask("stop", { seat: page.s.seat })
+            }
         }
     }
 
-    // ---- two columns ----
-    RowLayout {
+    // ---- two columns, or one in a narrow window ----
+    GridLayout {
         Layout.fillWidth: true
+        columns: page.narrow ? 1 : 2
+        columnSpacing: Theme.px(14)
+        rowSpacing: Theme.px(14)
         visible: !!page.s
-        spacing: Theme.px(14)
 
         ColumnLayout {
             Layout.alignment: Qt.AlignTop
@@ -299,7 +328,16 @@ Page {
                                     kind: "out"
                                     size: "sm"
                                     text: T.tr("Lend…")
+                                    Accessible.name: T.f("Lend the {screen}", { screen: Model.outputName(scr.o) })
                                     onClicked: Nav.ask("lend", { output: scr.modelData })
+                                }
+                                Btn {
+                                    visible: !page.main && page.admin && page.s.outputs.length > 1
+                                    kind: "ghost"
+                                    size: "sm"
+                                    icon: "remove_from_queue"
+                                    tip: T.f("Take the {screen} off {seat}", { screen: Model.outputName(scr.o), seat: page.s ? page.s.seat : "" })
+                                    onClicked: Actions.askScreenOff(page.s, scr.modelData)
                                 }
                             }
 
@@ -369,7 +407,9 @@ Page {
                                     text: T.f("{screen} lent", { screen: Model.outputName(lent.modelData) })
                                 }
                                 Txt {
+                                    Layout.fillWidth: true
                                     style: "sub"
+                                    wrapMode: Text.Wrap
                                     text: T.tr("Free: no seat uses it")
                                 }
                             }
@@ -378,6 +418,7 @@ Page {
                                 kind: "ghost"
                                 size: "sm"
                                 text: T.tr("Take back")
+                                Accessible.name: T.f("Take back the {screen}", { screen: Model.outputName(lent.modelData) })
                                 onClicked: Actions.reclaim(lent.modelData.name)
                             }
                         }
@@ -420,6 +461,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 0
                             Txt {
+                                Layout.fillWidth: true
                                 font.weight: Font.Medium
                                 text: drive.d ? drive.d.name : drive.modelData.label
                             }
@@ -428,14 +470,12 @@ Page {
                                 style: "sub"
                                 wrapMode: Text.Wrap
                                 text: {
-                                    const m = drive.modelData, parts = [];
-                                    if (drive.users.length)
-                                        parts.push(T.f("Open for {users}", { users: T.list(drive.users) }));
-                                    else if (m.ejected.length)
-                                        parts.push(T.tr("Ejected: it can be unplugged"));
+                                    const m = drive.modelData, parts = [Model.volume(m), Model.driveState(m)];
+                                    if (drive.users.length && m.doors.every(x => x.readonly))
+                                        parts.push(T.tr("Read only"));
                                     if (m.size)
-                                        parts.push(T.f("{used} used of {size}", { used: Model.bytes(m.used || 0), size: Model.bytes(m.size) }));
-                                    return parts.join(" · ");
+                                        parts.push(m.used === undefined ? Model.bytes(m.size) : T.f("{used} used of {size}", { used: Model.bytes(m.used), size: Model.bytes(m.size) }));
+                                    return parts.filter(x => x).join(" · ");
                                 }
                             }
                         }
@@ -444,6 +484,7 @@ Page {
                             kind: "out"
                             size: "sm"
                             text: T.tr("Eject…")
+                            Accessible.name: T.f("Eject {drive}", { drive: drive.d ? drive.d.name : drive.modelData.label })
                             onClicked: Nav.ask("eject", { device: drive.modelData.device, user: drive.users.includes(Service.me) ? null : drive.users[0] })
                         }
                     }
@@ -482,10 +523,7 @@ Page {
                         }
                         Txt {
                             style: "sub"
-                            text: page.unplugged ? T.f("{plugged} · {unplugged}", {
-                                plugged: T.n("{n} plugged in", "{n} plugged in", page.plugged),
-                                unplugged: T.n("{n} unplugged", "{n} unplugged", page.unplugged)
-                            }) : T.n("{n} plugged in", "{n} plugged in", page.plugged)
+                            text: [T.n("{n} plugged in", "{n} plugged in", page.plugged), page.unplugged ? T.n("{n} unplugged", "{n} unplugged", page.unplugged) : "", page.off ? T.n("{n} off", "{n} off", page.off) : "", page.unpaired ? T.n("{n} not paired", "{n} not paired", page.unpaired) : ""].filter(x => x).join(" · ")
                         }
                     }
 
@@ -607,6 +645,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 0
                             Txt {
+                                Layout.fillWidth: true
                                 font.weight: Font.Medium
                                 text: Model.name(sh.d)
                             }
@@ -621,6 +660,7 @@ Page {
                             kind: "ghost"
                             size: "sm"
                             text: T.tr("Unshare")
+                            Accessible.name: T.f("Unshare {device}", { device: Model.name(sh.d) })
                             onClicked: Actions.unshare(sh.d, Nav.seat)
                         }
                         Btn {
@@ -628,6 +668,7 @@ Page {
                             kind: "ghost"
                             size: "sm"
                             text: T.tr("Change…")
+                            Accessible.name: T.f("Change who uses {device}", { device: Model.name(sh.d) })
                             onClicked: Nav.ask("share", { device: sh.d.id })
                         }
                     }
@@ -667,6 +708,9 @@ Page {
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.name: T.tr("Technical details")
+                Accessible.expandable: true
+                Accessible.expanded: tech.open
+                Accessible.onPressAction: tech.open = !tech.open
                 Keys.onSpacePressed: tech.open = !tech.open
                 Keys.onReturnPressed: tech.open = !tech.open
 
@@ -681,8 +725,10 @@ Page {
                         color: Theme.onv
                         font.weight: Font.Medium
                         text: T.tr("Technical details")
+                        Accessible.ignored: true
                     }
                 }
+                Ring {}
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
@@ -724,7 +770,8 @@ Page {
         if (!s)
             return [];
         const sess = s.session;
-        const compositor = (Doctor.checks.find(c => c.id === "compositor") || {}).detail || "Hyprland";
+        // its path, when it starts: else the check says why it does not
+        const compositor = (Doctor.checks.find(c => c.id === "compositor" && c.status === "ok") || {}).detail || "Hyprland";
         const rows = [];
         if (page.main) {
             rows.push(T.tr("logind seat"), "seat0" + (sess ? " · " + T.f("session {id} of {user}", { id: sess.session, user: sess.user }) : ""));
@@ -813,31 +860,44 @@ Page {
                     font.weight: Font.Medium
                     text: Model.name(row.device)
                 }
-                RowLayout {
+                // its port, and what is to know: beside it, or under it where there is no room
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.px(8)
+                    columns: width - port.implicitWidth - columnSpacing < Math.min(note.implicitWidth, Theme.px(120)) ? 1 : 2
+                    columnSpacing: Theme.px(8)
+                    rowSpacing: 0
                     Txt {
+                        id: port
+
                         Layout.alignment: Qt.AlignTop
                         style: "mono"
                         color: Theme.onv
                         text: Model.port(row.device)
                     }
                     Txt {
+                        id: note
+
                         Layout.fillWidth: true
+                        visible: text !== ""
                         style: "sub"
                         wrapMode: Text.Wrap
-                        text: !row.device ? "" : !row.device.present ? (page.main ? "" : T.tr("comes back here when you plug it in again")) : row.device.hub && !page.main ? T.tr("also what you plug into it later") : row.device.removable === "fixed" ? T.tr("it always stays here") : ""
+                        text: !row.device ? "" : !row.device.present ? (page.main ? "" : Model.off(row.device) ? T.tr("comes here when you turn it on") : row.device.unpaired ? T.tr("comes back here once it is paired again") : T.tr("comes back here when you plug it in again")) : row.device.hub && !page.main ? T.tr("also what you plug into it later") : row.device.removable === "fixed" ? T.tr("it always stays here") : ""
                     }
                 }
             }
             Tag {
+                readonly property var why: Model.awayTag(row.device)
+
                 visible: row.device && !row.device.present
-                kind: "warn"
-                icon: "power_off"
-                text: T.tr("Not plugged in")
+                kind: why.kind
+                icon: why.icon
+                text: why.label
             }
             Btn {
-                visible: page.admin && row.device && row.device.selectable && row.device.removable !== "fixed" && (row.device.hub || row.hovered)
+                // (what hangs from a seat's hub goes where the hub goes)
+                visible: page.admin && row.device && row.device.selectable && row.device.removable !== "fixed" && !(Model.hubOf(row.device) || {}).seat
+                // on a hub, and on the row the pointer or the keyboard is at
+                opacity: row.device && row.device.hub || row.hovered || activeFocus ? 1 : 0
                 kind: "ghost"
                 size: "sm"
                 icon: row.device && row.device.hub ? "more_vert" : "swap_horiz"

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use gio::prelude::*;
 
-use crate::i18n::tr;
+use hyprseatd::i18n::tr;
 
 /// What the icon asks the interface for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

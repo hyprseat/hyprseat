@@ -1,6 +1,7 @@
 //! `hyprseat report`: what to attach to a bug report, with nothing in it that tells who uses the
 //! computer. Kept out: people's account names and home directories, the host name, serial numbers
-//! (never read), Bluetooth and other hardware addresses, the screens' EDID (never read).
+//! (never read), Bluetooth and other hardware addresses, the paired Bluetooth devices that are off,
+//! the screens' EDID (never read).
 
 use std::fs;
 use std::path::Path;
@@ -203,8 +204,9 @@ pub fn gpus(sys: &Path) -> String {
     out
 }
 
-/// The USB tree and the Bluetooth input devices, as hyprseatd sees them: port (or address, which
-/// `Scrub` hides), ids, kinds, whether removable; never a serial number.
+/// The USB tree and the Bluetooth input devices connected now, as hyprseatd sees them: port (or
+/// address, which `Scrub` hides), ids, kinds, whether removable; never a serial number. The paired
+/// ones that are off are not asked of the service: they say what its owner has.
 pub fn devices(host: &Host) -> String {
     let Ok(list) = input::list(host) else {
         return "no USB devices readable\n".into();

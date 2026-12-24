@@ -9,5 +9,7 @@ admin = @ADMIN@
 # the account seats' login screens run as (a system account: no password, no groups, no other
 # role); without it a seat starts only with a user named on the command line
 greeter = hyprseat-greeter
-# ports allowed although the firmware does not report them removable (never fixed ones)
+# ports allowed although the firmware does not report them removable (never fixed ones); by hand,
+# here, and then `systemctl restart hyprseatd`, which reads this file when it starts (the seats keep
+# running)
 #allow-port = 5-1

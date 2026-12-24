@@ -43,6 +43,7 @@ Rectangle {
 
         Text {
             text: root.text
+            textFormat: Text.PlainText
             color: root.fg
             font.family: root.mono ? Theme.mono : Theme.font
             font.weight: Font.Medium

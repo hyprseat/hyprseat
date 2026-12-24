@@ -20,8 +20,12 @@ supported.
   (their compositor gets descriptors from the service; other nodes are opened to them by ACL, and
   closed again when the device moves).
 - A seat's input is isolated from every other session (udev rules and a software replug, so that
-  nothing opened before keeps working); a device moved to another seat is revoked
-  (`EVIOCREVOKE`) before the new seat gets it.
+  nothing opened before keeps working); what is typed at it stays out of the computer's text console
+  too (`EVIOCGRAB`; `docs/design/security.md` says within which limits); a device moved to another
+  seat is revoked (`EVIOCREVOKE`) before the new seat gets it.
+- A seat's desktop reaches the pictures of its own screens, not those of the others: a program in
+  the kernel (BPF) refuses the reading, and ends a desktop that shows another's, where the kernel has
+  BPF's security module (`hyprseat doctor` says).
 - Built-in keyboards and touchpads, power buttons and devices on ports the firmware calls fixed are
   never taken.
 - Seat users cannot suspend, power off or reboot the computer (polkit and logind).

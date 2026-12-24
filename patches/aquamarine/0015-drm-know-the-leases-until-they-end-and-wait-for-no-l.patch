@@ -1,0 +1,396 @@
+From a18a2288c85f87b136c7818828507533d40b6ab2 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:03:51 +0100
+Subject: [PATCH] drm: know the leases until they end, and wait for no lessee
+
+What was known of a lease hung on its outputs, which go with their monitor. Now a lease is known
+from the kernel's yes until its end, with its connectors and CRTCs by id:
+
+- one that the kernel refuses is none. Its outputs had it already, and dropping it revoked a lease of
+  no backend: a crash;
+- a screen whose monitor was unplugged and plugged back is still its lessee's: the end of any other
+  lease turned it off;
+- its CRTC goes to no other output while its monitor is away, plugged out or gone with its hub;
+- a lease that ends while we are away on another VT is revoked, and its end heard of, when we are
+  back: the kernel lets only the card's master do either. Its screens were never given back.
+
+What a lease leaves on its screens goes without waiting. A flip that a lessee asked for is pending for
+as long as its picture takes to be drawn, and the commit that turns its screen off waited for it, with
+everything here: now it fails instead, and is tried again every second. A lessee that is still there
+when we revoke has a second to go on with another lease, its picture where it is; its screen lost its
+signal each time a seat's agent asked for one more screen.
+
+A headset's output, which nobody ever lights here, can be leased again: it was refused as enabled.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ include/aquamarine/backend/DRM.hpp |  16 ++-
+ src/backend/drm/DRM.cpp            | 153 +++++++++++++++++++----------
+ 2 files changed, 117 insertions(+), 52 deletions(-)
+
+diff --git a/include/aquamarine/backend/DRM.hpp b/include/aquamarine/backend/DRM.hpp
+index 8a05ce1..39633e8 100644
+--- a/include/aquamarine/backend/DRM.hpp
++++ b/include/aquamarine/backend/DRM.hpp
+@@ -61,7 +61,7 @@ namespace Aquamarine {
+         uint32_t                                                 lesseeID = 0;
+         Hyprutils::Memory::CWeakPointer<CDRMBackend>             backend;
+         std::vector<Hyprutils::Memory::CWeakPointer<CDRMOutput>> outputs;
+-        bool                                                     active = true;
++        bool                                                     active = false; // from the kernel's yes until it ends
+ 
+         struct {
+             Hyprutils::Signal::CSignalT<> destroy;
+@@ -72,6 +72,10 @@ namespace Aquamarine {
+ 
+         void destroy();
+ 
++        // the connectors it was made of, each with its CRTC, by id: it has them until it ends, also
++        // while a monitor is unplugged, when its output here is gone
++        std::vector<std::pair<uint32_t, uint32_t>> pipes;
++
+         friend class CDRMBackend;
+     };
+ 
+@@ -519,7 +523,8 @@ namespace Aquamarine {
+         void     restoreAfterVT();
+         void     untangleAfterVT();
+         void     turnOffUnused();
+-        bool     turnOff(const std::vector<Hyprutils::Memory::CSharedPointer<SDRMConnector>>& detach, const std::vector<Hyprutils::Memory::CSharedPointer<SDRMCRTC>>& off);
++        void     turnOffUnusedLater();
++        bool     turnOff(const std::vector<Hyprutils::Memory::CSharedPointer<SDRMConnector>>&, const std::vector<Hyprutils::Memory::CSharedPointer<SDRMCRTC>>&, bool wait);
+         void     recheckOutputs();
+         void     recheckCRTCs();
+         void     markRedundantTiles();
+@@ -567,6 +572,13 @@ namespace Aquamarine {
+         bool                                                              kmsRevoked = false;
+         void                                                              onKMSRevoked();
+         void                                                              onKMSReplaced();
++
++        std::vector<Hyprutils::Memory::CWeakPointer<CDRMLease>>           leases;    // until they end
++        std::vector<uint32_t>                                             unrevoked; // lessees the kernel did not let us revoke: we were away
++        Hyprutils::Memory::CSharedPointer<Hyprutils::OS::CFileDescriptor> leftoversTimer;
++        int                                                               leftoversTries = 0;
++        Hyprutils::Memory::CSharedPointer<CDRMLease>                      leaseOf(uint32_t connectorOrCrtc);
++
+         bool                                                          cpuCopyFallback  = false;
+ 
+         bool                                                          atomic = false;
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index cd79070..6e3e334 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -20,6 +20,7 @@
+ #include <system_error>
+ #include <utility>
+ #include <sys/mman.h>
++#include <sys/timerfd.h>
+ #include <fcntl.h>
+ #include <unistd.h>
+ extern "C" {
+@@ -630,8 +631,10 @@ static uint64_t currentValue(int fd, uint32_t obj, uint32_t type, uint32_t prop)
+     return value;
+ }
+ 
+-// Unbinds the connectors and turns the CRTCs off, with the planes on them, in one commit.
+-bool Aquamarine::CDRMBackend::turnOff(const std::vector<SP<SDRMConnector>>& detach, const std::vector<SP<SDRMCRTC>>& off) {
++// Unbinds the connectors and turns the CRTCs off, with the planes on them, in one commit. Without
++// `wait` it fails while a flip is pending there: it is a lessee's, and lasts for as long as its picture
++// takes to be drawn.
++bool Aquamarine::CDRMBackend::turnOff(const std::vector<SP<SDRMConnector>>& detach, const std::vector<SP<SDRMCRTC>>& off, bool wait) {
+     CDRMAtomicRequest request(self);
+     for (auto const& c : detach) {
+         request.add(c->id, c->props.values.crtc_id, 0);
+@@ -646,7 +649,7 @@ bool Aquamarine::CDRMBackend::turnOff(const std::vector<SP<SDRMConnector>>& deta
+             request.planeProps(plane, nullptr, 0, {});
+     }
+ 
+-    if (!request.commit(DRM_MODE_ATOMIC_ALLOW_MODESET))
++    if (!request.commit(DRM_MODE_ATOMIC_ALLOW_MODESET | (wait ? 0 : DRM_MODE_ATOMIC_NONBLOCK)))
+         return false;
+ 
+     for (auto const& crtc : off) {
+@@ -669,8 +672,7 @@ void Aquamarine::CDRMBackend::turnOffUnused() {
+     std::vector<SP<SDRMCRTC>> off;
+     std::string               what;
+     for (auto const& crtc : crtcs) {
+-        if (std::ranges::any_of(connectors,
+-                                [&crtc](const auto& c) { return c->crtc == crtc && c->output && (c->output->enabledState || (c->output->lease && c->output->lease->active)); }))
++        if (leaseOf(crtc->id) || std::ranges::any_of(connectors, [&crtc](const auto& c) { return c->crtc == crtc && c->output && c->output->enabledState; }))
+             continue;
+         const auto now = drmModeGetCrtc(fd, crtc->id);
+         if (now && now->mode_valid) {
+@@ -680,10 +682,13 @@ void Aquamarine::CDRMBackend::turnOffUnused() {
+         drmModeFreeCrtc(now);
+     }
+ 
+-    if (off.empty())
++    if (off.empty()) {
++        leftoversTries = 0;
+         return;
++    }
+ 
+-    backend->log(AQ_LOG_DEBUG, std::format("drm: turning off what is left on unused crtcs:{}", what));
++    if (!leftoversTries)
++        backend->log(AQ_LOG_DEBUG, std::format("drm: turning off what is left on unused crtcs:{}", what));
+ 
+     if (!atomic) {
+         for (auto const& crtc : off) {
+@@ -701,8 +706,30 @@ void Aquamarine::CDRMBackend::turnOffUnused() {
+             detach.emplace_back(c);
+     }
+ 
+-    if (!turnOff(detach, off))
+-        backend->log(AQ_LOG_ERROR, "drm: turning them off failed");
++    // no waiting for a lessee's flip; what is pending there after so long is ours, and soon over
++    const bool LAST = leftoversTries == 30;
++    if (turnOff(detach, off, LAST) || LAST)
++        leftoversTries = 0;
++    else {
++        leftoversTries++;
++        turnOffUnusedLater();
++    }
++}
++
++// In a second, those that nobody has taken by then.
++void Aquamarine::CDRMBackend::turnOffUnusedLater() {
++    const itimerspec IN = {.it_value = {.tv_sec = 1}};
++    if (timerfd_settime(leftoversTimer->get(), 0, &IN, nullptr))
++        backend->log(AQ_LOG_ERROR, std::format("drm: failed to arm a timer: {}", strerror(errno)));
++}
++
++// The lease that has this connector or CRTC, if one has.
++SP<CDRMLease> Aquamarine::CDRMBackend::leaseOf(uint32_t id) {
++    for (auto const& l : leases) {
++        if (l && l->active && std::ranges::any_of(l->pipes, [id](const auto& p) { return p.first == id || p.second == id; }))
++            return l.lock();
++    }
++    return nullptr;
+ }
+ 
+ // While we were away (a VT switch, a suspend's), whoever had the screens, the console usually,
+@@ -750,7 +777,7 @@ void Aquamarine::CDRMBackend::untangleAfterVT() {
+     }
+ 
+     backend->log(AQ_LOG_WARNING, std::format("drm: connectors on other CRTCs than ours after the VT switch, unbinding:{}", what));
+-    if (!turnOff(detach, off))
++    if (!turnOff(detach, off, true))
+         backend->log(AQ_LOG_ERROR, "drm: unbinding them failed");
+ }
+ 
+@@ -776,6 +803,12 @@ void Aquamarine::CDRMBackend::restoreAfterVT() {
+         }
+     }
+ 
++    // the kernel lets only the card's master revoke leases, or hear which are left: both waited for us
++    for (auto const& id : std::exchange(unrevoked, {})) {
++        drmModeRevokeLease(gpu->fd, id);
++    }
++    scanLeases();
++
+     recheckOutputs();
+ 
+     backend->log(AQ_LOG_DEBUG, "drm: Rescanned connectors");
+@@ -1158,10 +1191,15 @@ void Aquamarine::CDRMBackend::recheckCRTCs() {
+             continue;
+         }
+ 
+-        // a leased output's CRTC belongs to the lessee until the lease ends
+-        if (c->crtc && c->output && c->output->lease && c->output->lease->active) {
+-            backend->log(AQ_LOG_DEBUG, std::format("drm: Skipping connector {}, crtc {} is leased", c->szName, c->crtc->id));
+-            continue;
++        // a leased connector has the lease's CRTC until the lease ends, plugged in or not
++        if (const auto LEASE = leaseOf(c->id); LEASE) {
++            const auto PIPE = std::ranges::find_if(LEASE->pipes, [&c](const auto& p) { return p.first == c->id; });
++            if (PIPE != LEASE->pipes.end()) {
++                if (!c->crtc || c->crtc->id != PIPE->second)
++                    c->setCRTC(crtcByID(PIPE->second));
++                backend->log(AQ_LOG_DEBUG, std::format("drm: Skipping connector {}, crtc {} is leased", c->szName, PIPE->second));
++                continue;
++            }
+         }
+ 
+         // disabled outputs release their CRTCs so active outputs get priority
+@@ -1181,7 +1219,7 @@ void Aquamarine::CDRMBackend::recheckCRTCs() {
+ 
+     for (size_t i = 0; i < crtcs.size(); ++i) {
+         const auto& crtc  = crtcs.at(i);
+-        bool        taken = false;
++        bool        taken = !!leaseOf(crtc->id); // also once its connector is gone, with a hub
+         for (auto const& c : connectors) {
+             if (c->crtc != crtc)
+                 continue;
+@@ -1235,7 +1273,7 @@ void Aquamarine::CDRMBackend::recheckCRTCs() {
+ 
+     // Pass 2: assign remaining CRTCs to disabled connectors as backup slots
+     for (size_t i = 0; i < crtcs.size(); ++i) {
+-        bool taken = false;
++        bool taken = !!leaseOf(crtcs.at(i)->id);
+         for (auto const& c : connectors) {
+             if (c->crtc == crtcs.at(i)) {
+                 taken = true;
+@@ -1261,7 +1299,7 @@ void Aquamarine::CDRMBackend::recheckCRTCs() {
+     }
+ 
+     for (auto const& c : connectors) {
+-        if (c->status == DRM_MODE_CONNECTED || c->tilingRedundant)
++        if (c->status == DRM_MODE_CONNECTED || c->tilingRedundant || leaseOf(c->id))
+             continue;
+ 
+         if (c->crtc)
+@@ -1291,6 +1329,8 @@ bool Aquamarine::CDRMBackend::registerGPU(SP<CSessionDevice> gpu_, SP<CDRMBacken
+         return false;
+     }
+ 
++    leftoversTimer = makeShared<Hyprutils::OS::CFileDescriptor>(timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK));
++
+     auto driverFromName = [](const std::string_view name) {
+         if (name == "i915" || name == "xe")
+             return AQ_BACKEND_GPU_DRIVER_INTEL;
+@@ -1521,38 +1561,26 @@ void Aquamarine::CDRMBackend::scanLeases() {
+         return;
+     }
+ 
+-    for (auto const& c : connectors) {
+-        if (!c->output || !c->output->lease)
+-            continue;
+-
+-        bool has = false;
+-        for (size_t i = 0; i < lessees->count; ++i) {
+-            if (lessees->lessees[i] == c->output->lease->lesseeID) {
+-                has = true;
+-                break;
+-            }
+-        }
+-
+-        if (has)
+-            continue;
++    std::vector<SP<CDRMLease>> gone;
++    for (auto const& l : leases) {
++        if (l && l->active && std::ranges::find(lessees->lessees, lessees->lessees + lessees->count, l->lesseeID) == lessees->lessees + lessees->count)
++            gone.emplace_back(l.lock());
++    }
+ 
+-        backend->log(AQ_LOG_DEBUG, std::format("lessee {} gone, removing", c->output->lease->lesseeID));
++    for (auto const& l : gone) {
++        backend->log(AQ_LOG_DEBUG, std::format("lessee {} gone, removing", l->lesseeID));
+ 
+         // don't terminate
+-        c->output->lease->active = false;
+-
+-        auto l = c->output->lease;
+-
+-        for (auto const& c2 : connectors) {
+-            if (!c2->output || c2->output->lease != c->output->lease)
+-                continue;
++        l->active = false;
++    }
+ 
+-            c2->output->lease.reset();
+-        }
++    std::erase_if(leases, [](const auto& l) { return !l || !l->active; });
+ 
+-        // before anybody hears of it, and leases the screens again
++    // before anybody hears of it, and leases the screens again
++    if (!gone.empty())
+         turnOffUnused();
+ 
++    for (auto const& l : gone) {
+         l->destroy();
+     }
+ 
+@@ -1617,6 +1645,12 @@ std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>> Aquamarine::CDRMBackend:
+     std::vector<SP<SPollFD>> fds;
+     if (!kmsRevoked)
+         fds.emplace_back(makeShared<SPollFD>(gpu->fd, [this]() { dispatchEvents(); }));
++    if (leftoversTimer && leftoversTimer->isValid())
++        fds.emplace_back(makeShared<SPollFD>(leftoversTimer->get(), [this]() {
++            uint64_t times = 0;
++            if (read(leftoversTimer->get(), &times, sizeof(times)) > 0)
++                turnOffUnused();
++        }));
+     if (commitThread)
+         fds.emplace_back(makeShared<SPollFD>(commitThread->completionFD(), [this]() { dispatchCommitResults(); }));
+     return fds;
+@@ -2267,6 +2301,13 @@ void Aquamarine::SDRMConnector::connect(drmModeConnector* connector) {
+     output->self      = output;
+     output->connector = self.lock();
+ 
++    // plugged back while leased: its lessee shows it again
++    if (const auto LEASE = backend->leaseOf(id); LEASE) {
++        output->lease        = LEASE;
++        output->enabledState = false;
++        LEASE->outputs.emplace_back(output);
++    }
++
+     backend->backend->log(AQ_LOG_DEBUG, "drm: Dumping detected modes:");
+ 
+     auto currentModeInfo = getCurrentMode();
+@@ -3847,7 +3888,8 @@ SP<CDRMLease> Aquamarine::CDRMLease::create(std::vector<SP<IOutput>> outputs) {
+         auto drmo = ((CDRMOutput*)o.get())->self.lock();
+         backend->log(AQ_LOG_DEBUG, std::format("drm lease: output {}, connector {}", drmo->name, drmo->connector->id));
+ 
+-        if (drmo->enabledState) {
++        // (a headset's was never lit here: nobody commits to a non-desktop output)
++        if (drmo->enabledState && !drmo->nonDesktop) {
+             backend->log(AQ_LOG_ERROR, std::format("drm lease: output {} is enabled, disable it before leasing", drmo->name));
+             return nullptr;
+         }
+@@ -3870,22 +3912,26 @@ SP<CDRMLease> Aquamarine::CDRMLease::create(std::vector<SP<IOutput>> outputs) {
+             objects.push_back(drmo->connector->crtc->cursor->id);
+ 
+         lease->outputs.emplace_back(drmo);
++        lease->pipes.emplace_back(drmo->connector->id, drmo->connector->crtc->id);
+     }
+ 
+     backend->log(AQ_LOG_DEBUG, "drm lease: issuing a lease");
+ 
+     int leaseFD = drmModeCreateLease(backend->gpu->fd, objects.data(), objects.size(), O_CLOEXEC, &lease->lesseeID);
+     if (leaseFD < 0) {
+-        backend->log(AQ_LOG_ERROR, "drm lease: drm rejected a lease");
++        backend->log(AQ_LOG_ERROR, std::format("drm lease: drm rejected a lease: {}", strerror(-leaseFD)));
+         return nullptr;
+     }
+ 
+     for (auto const& o : lease->outputs) {
+-        o->lease = lease;
++        o->lease        = lease;
++        o->enabledState = false;
+     }
+ 
++    lease->active  = true;
+     lease->leaseFD = leaseFD;
+     lease->backend = backend;
++    backend->leases.emplace_back(lease);
+ 
+     backend->log(AQ_LOG_DEBUG, std::format("drm lease: lease granted with lessee id {}", lease->lesseeID));
+ 
+@@ -3902,12 +3948,19 @@ Aquamarine::CDRMLease::~CDRMLease() {
+ void Aquamarine::CDRMLease::terminate() {
+     active = false;
+ 
+-    if (drmModeRevokeLease(backend->gpu->fd, lesseeID) < 0)
+-        backend->log(AQ_LOG_ERROR, "drm lease: Failed to revoke lease");
++    const int RET = drmModeRevokeLease(backend->gpu->fd, lesseeID);
++    if (RET < 0 && RET != -ENOENT) {
++        backend->log(AQ_LOG_ERROR, std::format("drm lease: Failed to revoke lease: {}", strerror(-RET)));
++        if (RET == -EACCES)
++            backend->unrevoked.emplace_back(lesseeID);
++    }
+ 
+-    // at idle: we may be taking the screens back in this very event, and then our picture replaces
+-    // the lessee's without turning them off
+-    if (backend->backend)
++    // Its lessee gone, what is left there is nobody's: off at idle, for we may be taking the screens back
++    // in this very event, and then our picture replaces it. A lessee that is still there may go on with
++    // another lease (a seat's agent gives its own back to ask for one more screen), its picture where it is.
++    if (RET != -ENOENT)
++        backend->turnOffUnusedLater();
++    else if (backend->backend)
+         backend->backend->addIdleEvent(makeShared<std::function<void(void)>>([weak = backend] {
+             if (const auto b = weak.lock())
+                 b->turnOffUnused();
+-- 
+2.98.0
+

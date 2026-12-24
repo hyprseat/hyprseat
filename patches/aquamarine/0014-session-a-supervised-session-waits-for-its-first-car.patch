@@ -1,0 +1,67 @@
+From bf83a81391969715d75bf3c60b221d2e13b0e545 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:22:27 +0100
+Subject: [PATCH] session: a supervised session waits for its first card
+
+Startup gave the supervisor five seconds to send the first DRM_DEVICE. There may be none for much
+longer: the screen of a seat whose user signed out is off, or nobody is there to lend it. Wait for as
+long as the channel is open. A supervisor that goes away closes it: the process ends there, as it was
+asked to, and not by a failed start, which the compositor takes for a crash.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/backend/Supervisor.cpp | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/src/backend/Supervisor.cpp b/src/backend/Supervisor.cpp
+index 58a4d7e..0390c12 100644
+--- a/src/backend/Supervisor.cpp
++++ b/src/backend/Supervisor.cpp
+@@ -1,6 +1,7 @@
+ #include "Supervisor.hpp"
+ #include <algorithm>
+ #include <bit>
++#include <cerrno>
+ #include <charconv>
+ #include <csignal>
+ #include <cstdlib>
+@@ -31,7 +32,6 @@ extern Hyprutils::Memory::CSharedPointer<CBackend> backendInUse;
+ namespace {
+     constexpr uint32_t PROTOCOL_MAGIC     = 0x56535141; // "AQSV"
+     constexpr uint16_t PROTOCOL_VERSION   = 1;
+-    constexpr int      STARTUP_TIMEOUT_MS = 5000;
+     constexpr unsigned INPUT_DEVICE_MAJOR = 13;
+ 
+     // HELLO's device field: what this compositor understands beyond the base protocol
+@@ -106,17 +106,20 @@ SP<CSession> CSessionSupervisor::attemptSession(SP<CBackend> backend) {
+         return nullptr;
+     }
+ 
+-    // the first card, and the others the supervisor has now (DRM_MORE): later ones are hotplugged
++    // the first card, and the others the supervisor has now (DRM_MORE): later ones are hotplugged. It
++    // comes when the screen does, which may be off: only a supervisor that goes away ends the wait
+     for (bool more = true; more;) {
+-        pollfd pfd = {.fd = fdNum, .events = POLLIN, .revents = 0};
+-        if (poll(&pfd, 1, STARTUP_TIMEOUT_MS) != 1) {
+-            backend->log(AQ_LOG_ERROR, "supervisor: no DRM device received in time");
+-            return nullptr;
+-        }
++        for (pollfd pfd = {.fd = fdNum, .events = POLLIN, .revents = 0}; poll(&pfd, 1, -1) < 0 && errno == EINTR;) {}
+ 
+         SMessage        msg;
+         CFileDescriptor drmFD;
+-        if (supervisor->receive(msg, drmFD, true) != eRecv::OK || msg.type != MSG_DRM_DEVICE || !drmFD.isValid()) {
++        const auto      RESULT = supervisor->receive(msg, drmFD, true);
++        if (RESULT == eRecv::GONE) {
++            // nothing is open yet, and failing would be a crash to the compositor: a dump, a report
++            backend->log(AQ_LOG_DEBUG, "supervisor: gone before the first DRM device");
++            std::_Exit(EXIT_SUCCESS);
++        }
++        if (RESULT != eRecv::OK || msg.type != MSG_DRM_DEVICE || !drmFD.isValid()) {
+             supervisor->send(MSG_ACK, msg.seq, -EPROTO);
+             backend->log(AQ_LOG_ERROR, "supervisor: expected DRM_DEVICE as the first message");
+             return nullptr;
+-- 
+2.98.0
+

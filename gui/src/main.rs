@@ -25,7 +25,6 @@
 
 mod apple;
 mod bridge;
-mod i18n;
 mod recent;
 mod sessions;
 mod tray;
@@ -100,9 +99,21 @@ fn call(shell: &Path, args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Quickshell on the interface. It runs `hyprctl` by name, and without the stock Hyprland the only
+/// one is the one beside this program, which Hyprseat's compositor brings: PATH ends there.
 fn quickshell(shell: &Path) -> Command {
     let mut c = Command::new("qs");
     c.arg("-p").arg(shell).arg("--no-duplicate");
+    let me = std::env::current_exe().unwrap_or_default();
+    if let (Some(ours), Some(path)) = (me.parent(), std::env::var_os("PATH")) {
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        if !dirs.iter().any(|d| d == ours) {
+            dirs.push(ours.into());
+        }
+        if let Ok(path) = std::env::join_paths(dirs) {
+            c.env("PATH", path);
+        }
+    }
     c
 }
 
@@ -129,7 +140,7 @@ fn main() -> ExitCode {
     match ask {
         Ask::Bridge(lang) => {
             // the interface's language, for the service's messages and the icon's menu
-            i18n::choose(lang.as_deref());
+            hyprseatd::i18n::choose(lang.as_deref());
             bridge::run()
         }
         Ask::Terminal => {
@@ -187,6 +198,8 @@ fn main() -> ExitCode {
             if call(&shell, &["where"]) {
                 return ExitCode::SUCCESS;
             }
+            // the daemon starts us in /, and what is opened from the interface starts where it is
+            let _ = std::env::set_current_dir(home());
             // Quickshell in our place: the unit (or the daemon) keeps it
             let e = quickshell(&shell).exec();
             eprintln!("hyprseat-app: qs: {e}");

@@ -12,6 +12,9 @@ ExecCondition=/opt/hyprseat/bin/hyprseat on-main-seat
 ExecStart=/opt/hyprseat/bin/hyprseat provide
 Restart=on-failure
 RestartSec=5
+# The lease agents it started stay when it ends or starts again, or the seats' screens would go off:
+# each ends by itself, with this desktop or with its seat
+KillMode=process
 
 [Install]
 WantedBy=graphical-session.target

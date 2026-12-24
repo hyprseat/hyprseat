@@ -19,6 +19,7 @@ Rectangle {
     color: tray
     Accessible.role: Accessible.Grouping
     Accessible.name: label
+    Keys.onPressed: e => Radio.arrows(e, root)
 
     RowLayout {
         id: row
@@ -44,7 +45,10 @@ Rectangle {
                 activeFocusOnTab: true
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label
+                Accessible.checkable: true
                 Accessible.checked: on
+                Accessible.onPressAction: root.picked(modelData.value)
+                Accessible.onToggleAction: root.picked(modelData.value)
                 Keys.onSpacePressed: root.picked(modelData.value)
                 Keys.onReturnPressed: root.picked(modelData.value)
 
@@ -85,6 +89,7 @@ Rectangle {
 
                     Text {
                         text: opt.modelData.label
+                        textFormat: Text.PlainText
                         color: opt.on ? Theme.onsc : Theme.onv
                         font.family: Theme.font
                         font.weight: Font.Medium

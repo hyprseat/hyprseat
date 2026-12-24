@@ -8,13 +8,15 @@
 #   sudo scripts/install.sh system-files PAM services, the policy (admin = you, if none), the audio
 #                                        broker's configuration and account (dev-install.sh too)
 #   sudo scripts/install.sh uninstall    removes what `install` put; the compositor and the system
-#                                        files stay (scripts/dev-install.sh uninstall removes them)
+#                                        files stay (scripts/dev-install.sh uninstall removes them,
+#                                        all but the policy)
 #   sudo scripts/install.sh login-screen on|off
 #                                        this computer's login screen (SDDM's) on Hyprseat's
 #                                        compositor, lending the seats their screens while nobody is
-#                                        signed in (policy: lender = sddm); from the next time the
-#                                        login screen starts. off: SDDM's own again. The same as
-#                                        `hyprseat login-screen on|off`, or the app's Settings
+#                                        signed in (policy: lender = sddm); once SDDM or the
+#                                        computer restarts, or from the second sign-out. off: SDDM's
+#                                        own again. The same as `hyprseat login-screen on|off`, or
+#                                        the app's Settings
 #
 # What it installs:
 #   /opt/hyprseat/bin/{hyprseatd,hyprseat,hyprseat-session,hyprseat-overlay,hyprseat-app,
@@ -62,7 +64,12 @@ SDDM_DROPIN=/etc/sddm.conf.d/hyprseat.conf
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 
 [[ $EUID -eq 0 ]] || { echo "run through sudo" >&2; exit 1; }
-[[ -n ${SUDO_USER:-} && $SUDO_USER != root ]] || { echo "run through sudo, as yourself: the build is yours" >&2; exit 1; }
+case "${1:-install}" in
+install | system-files)
+    # whose build it is, and the first admin; a root shell can do the rest
+    [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]] || { echo "run through sudo, as yourself: the build is yours" >&2; exit 1; }
+    ;;
+esac
 
 system_files() {
     for s in "${PAM_SERVICES[@]}"; do
@@ -78,6 +85,13 @@ system_files() {
         chown root:root "$POLICY_DIR/policy.conf"
         chmod 644 "$POLICY_DIR/policy.conf"
     fi
+    versioned_files
+    echo "installed /etc/pam.d/{${PAM_SERVICES[*]}}, $POLICY_DIR/policy.conf, the audio broker's configuration and account"
+}
+
+# nobody's to change, so this version's each time: the audio broker's configuration, and the system
+# accounts (a newer Hyprseat may add one)
+versioned_files() {
     install -d -m755 "$PREFIX/share/hyprseat"
     rm -rf --one-file-system "$PREFIX/share/hyprseat/audio"
     cp -R --no-preserve=ownership,mode "$HERE/packaging/audio" "$PREFIX/share/hyprseat/audio"
@@ -85,7 +99,6 @@ system_files() {
     find "$PREFIX/share/hyprseat/audio" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
     install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
     systemd-sysusers "$SYSUSERS"
-    echo "installed /etc/pam.d/{${PAM_SERVICES[*]}}, $POLICY_DIR/policy.conf, the audio broker's configuration and account"
 }
 
 case "${1:-install}" in
@@ -123,13 +136,14 @@ install)
     chown -R root:root "$SHELL_DIR"
     find "$SHELL_DIR" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
     install -Dm644 "$HERE/packaging/matugen/hyprseat.json" "$PREFIX/share/hyprseat/matugen/hyprseat.json"
+    command -v uwsm >/dev/null || echo "warning: no uwsm: the \"Hyprland (Hyprseat)\" session starts through it (pacman -S uwsm)" >&2
+    command -v pipewire-pulse >/dev/null ||
+        echo "warning: no pipewire-pulse: the seats have no sound without it (pacman -S pipewire-pulse)" >&2
     command -v qs >/dev/null || echo "warning: no Quickshell (qs): the interface needs it (pacman -S quickshell)" >&2
     fc-list -q "Material Symbols Rounded" ||
         echo "warning: no Material Symbols Rounded font: the interface's icons need it (pacman -S ttf-material-symbols-variable)" >&2
     if [[ -e /etc/pam.d/hyprseat ]]; then
-        # the system accounts, those a newer Hyprseat adds (hyprseat-greeter) too
-        install -Dm644 "$HERE/packaging/sysusers/hyprseat.conf" "$SYSUSERS"
-        systemd-sysusers "$SYSUSERS"
+        versioned_files
     else
         system_files
     fi
@@ -146,7 +160,11 @@ install)
     # your desktop now: its user services, if a graphical session runs (uwsm told systemd about it)
     if systemctl --user -M "$SUDO_USER@" --quiet is-active graphical-session.target 2>/dev/null; then
         systemctl --user -M "$SUDO_USER@" daemon-reload
-        systemctl --user -M "$SUDO_USER@" restart "${USER_UNITS[@]}" || true
+        for u in "${USER_UNITS[@]}"; do
+            # masked: turned off in the app's Settings. In one command with it, none would restart
+            [[ $(systemctl --user -M "$SUDO_USER@" is-enabled "$u" 2>/dev/null) == masked ]] ||
+                systemctl --user -M "$SUDO_USER@" restart "$u" || true
+        done
     fi
     echo "installed Hyprseat in $PREFIX/bin; hyprseatd.service enabled and running"
     ;;

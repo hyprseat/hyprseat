@@ -24,6 +24,8 @@ if [[ $EUID -eq 0 ]] && systemctl is-active -q hyprseatd.service 2>/dev/null; th
     systemctl stop hyprseatd.service
     trap 'systemctl start hyprseatd.service' EXIT
 fi
+# a run that was killed may have left a test screen on, or off
+if [[ $EUID -eq 0 && -d /sys/kernel/config/vkms/hyprseat-test ]]; then ./vkms.sh up >/dev/null; fi
 # the display tests run as whoever called sudo: Hyprland does not run as root
 lease=() rest=()
 for t in "${@:-test_lease}"; do

@@ -1,0 +1,38 @@
+From e04f6a9efb22519ccf935c14d14c748ceb9cab3f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:00:57 +0100
+Subject: [PATCH] monitor: buffers for one without a size yet
+
+A monitor for which no mode has been accepted yet is 0x0. Whoever goes through the monitors, as a
+configuration read again does, asks for its buffers too, and a framebuffer of 0x0 is an assertion: the
+compositor aborted. It is so for a moment whenever a lease ends as soon as it is granted, and for as
+long as the session that lends the card is not in front.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/output/Monitor.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index b0e407264..7c07d56f7 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -2773,9 +2773,12 @@ PImageDescription CMonitor::workBufferImageDescription() {
+ WP<CMonitorResources> CMonitor::resources() {
+     const auto DRM_FORMAT = useFP16() ? DRM_FORMAT_ABGR16161616F : m_output->state->state().drmFormat;
+     const auto DESC       = workBufferImageDescription();
++    // one for which no mode has been accepted yet has no size: nothing is drawn there, but whoever goes
++    // through the monitors gets its buffers too, and there are none of 0x0
++    const auto SIZE = m_transformedSize.clamp(Vector2D{1, 1});
+ 
+-    if (!m_resources || m_resources->m_drmFormat != DRM_FORMAT || m_resources->m_size != m_transformedSize)
+-        m_resources = makeUnique<CMonitorResources>(m_self, DRM_FORMAT, m_transformedSize, DESC);
++    if (!m_resources || m_resources->m_drmFormat != DRM_FORMAT || m_resources->m_size != SIZE)
++        m_resources = makeUnique<CMonitorResources>(m_self, DRM_FORMAT, SIZE, DESC);
+ 
+     if (m_resources->m_imageDescription != DESC)
+         m_resources->setImageDescription(DESC);
+-- 
+2.98.0
+

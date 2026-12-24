@@ -13,7 +13,7 @@ Rectangle {
     property string q: ""
     property int sel: 0
 
-    width: Theme.px(680)
+    width: Math.min(Theme.px(680), (Window.width || Theme.px(720)) - Theme.px(32))
     implicitHeight: col.implicitHeight
     radius: Theme.px(28)
     color: Theme.c1
@@ -62,14 +62,15 @@ Rectangle {
             out.push({ g: "actions", icon: "add", label: T.tr("New seat"), sub: T.tr("A screen, a keyboard and a mouse for someone else"), t: "create", run: () => Nav.open("new-seat", ""), page: ["new-seat", ""] });
         for (const d of admin ? Service.devices.filter(x => !(x.kinds || []).includes("storage")) : []) {
             const holder = d.seat || T.tr("Main");
-            out.push({ g: "devices", icon: Model.deviceIcon(d), label: Model.name(d), sub: Model.port(d) + " · " + holder + (d.present ? "" : " · " + T.tr("unplugged")), t: d.name + " " + d.id + " " + (d.kinds || []).join(" "), page: ["devices", d.id] });
-            if (admin && d.selectable && d.removable !== "fixed")
-                out.push({ g: "actions", icon: "swap_horiz", label: T.f("Move {device}", { device: Model.name(d) }), sub: T.f("Now at {seat}", { seat: holder }), t: d.name + " " + d.id, run: () => Actions.askMove(d), page: ["devices", d.id] });
+            out.push({ g: "devices", icon: Model.deviceIcon(d), label: Model.name(d), sub: [Model.port(d), holder, Model.away(d)].filter(x => x).join(" · "), t: d.name + " " + d.id + " " + (d.kinds || []).join(" "), page: ["devices", d.id] });
+            // (what hangs from a seat's hub goes where the hub goes)
+            if (admin && d.selectable && d.removable !== "fixed" && !(Model.hubOf(d) || {}).seat)
+                out.push({ g: "actions", icon: "swap_horiz", label: T.f("Move {device}", { device: Model.name(d) }), sub: Model.port(d) + " · " + T.f("Now at {seat}", { seat: holder }), t: d.name + " " + d.id, run: () => Actions.askMove(d), page: ["devices", d.id] });
         }
         for (const m of Service.media) {
             const d = Model.device(m.device);
             const label = d ? Model.name(d) : m.label;
-            out.push({ g: "drives", icon: "usb", label: label, sub: m.doors.length ? T.f("Open for {users}", { users: T.list(m.doors.map(x => x.user)) }) : T.tr("Ejected: it can be unplugged"), t: m.label + " " + m.dev, page: ["drives", m.device] });
+            out.push({ g: "drives", icon: "usb", label: label, sub: [Model.volume(m), Model.driveState(m)].filter(x => x).join(" · "), t: m.label + " " + m.dev, page: ["drives", m.device] });
             if (m.doors.some(x => x.user === Service.me))
                 out.push({ g: "actions", icon: "eject", label: T.f("Eject {drive}", { drive: label }), sub: T.tr("Closes it for you; when nobody has it open, it can be unplugged"), t: m.label, run: () => Nav.ask("eject", { device: m.device }), page: ["drives", m.device] });
         }
@@ -151,6 +152,11 @@ Rectangle {
                 clip: true
                 Accessible.role: Accessible.EditableText
                 Accessible.name: T.tr("Search")
+                // the one the arrows are at, as they move
+                Accessible.description: {
+                    const r = root.flat[root.sel];
+                    return r ? r.label + ", " + r.sub : "";
+                }
                 Component.onCompleted: forceActiveFocus()
 
                 Keys.onDownPressed: root.sel = Math.min(root.flat.length - 1, root.sel + 1)
@@ -166,6 +172,7 @@ Rectangle {
                     size: 16
                     color: Theme.onv
                     text: T.tr("Seats, screens, devices, people, actions")
+                    Accessible.ignored: true
                 }
             }
             Kbd {
@@ -193,6 +200,8 @@ Rectangle {
                 y: Theme.px(8)
                 width: list.width - Theme.px(20)
                 spacing: Theme.px(2)
+                Accessible.role: Accessible.List
+                Accessible.name: T.tr("Search")
 
                 Repeater {
                     model: root.hits
@@ -228,7 +237,10 @@ Rectangle {
                                 color: chosen ? Theme.mix(Theme.p, Theme.c2, 0.14) : hov.hovered ? Theme.alpha(Theme.on, 0.04) : "transparent"
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: modelData.label
+                                Accessible.description: modelData.sub
+                                Accessible.selectable: true
                                 Accessible.selected: chosen
+                                Accessible.onPressAction: root.go(modelData, false)
                                 onChosenChanged: if (chosen)
                                     list.contentY = Math.max(0, Math.min(y + group.y + results.y - Theme.px(60), list.contentHeight - list.height))
 
@@ -260,16 +272,19 @@ Rectangle {
                                             Layout.fillWidth: true
                                             font.weight: Font.Medium
                                             text: res.modelData.label
+                                            Accessible.ignored: true
                                         }
                                         Txt {
                                             Layout.fillWidth: true
                                             style: "sub"
                                             text: res.modelData.sub
+                                            Accessible.ignored: true
                                         }
                                     }
                                     Kbd {
                                         visible: res.chosen
                                         text: T.tr("Enter")
+                                        told: false
                                     }
                                 }
                             }

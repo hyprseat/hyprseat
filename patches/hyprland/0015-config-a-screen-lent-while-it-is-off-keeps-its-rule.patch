@@ -1,0 +1,73 @@
+From 982f63e4581cb78a2ef488d4a41639ab615793d9 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:00:57 +0100
+Subject: [PATCH] config: a screen lent while it is off keeps its rule
+
+hl.monitor({ inherit = true, output = "DP-1", leasable = true }) on a screen that is not there made a
+rule of its own for it, with nothing of what the configuration says of a screen by its description, or
+of all of them: once taken back it came on with the defaults. That it is lent is kept beside the rules
+already, and is all there is to say of it then.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ .../lua/bindings/LuaBindingsConfigRules.cpp       | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+index bd5c9d5ae..333c47d72 100644
+--- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
++++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+@@ -1104,7 +1104,8 @@ static int hlMonitor(lua_State* L) {
+     CMonitorRuleParser parser(output);
+ 
+     const auto         existing = std::ranges::find_if(Config::monitorRuleMgr()->all(), [&output](const auto& rule) { return rule.m_name == output; });
+-    if (existing != Config::monitorRuleMgr()->all().end())
++    bool               known    = existing != Config::monitorRuleMgr()->all().end();
++    if (known)
+         parser.rule() = *existing;
+ 
+     // inherit: the rule starts as the one the screen has now (its own, one naming it by
+@@ -1119,6 +1120,7 @@ static int hlMonitor(lua_State* L) {
+             parser.rule()              = Config::monitorRuleMgr()->get(m);
+             parser.rule().m_name       = output;
+             parser.rule().m_fromConfig = false;
++            known                      = true;
+             break;
+         }
+     }
+@@ -1129,6 +1131,7 @@ static int hlMonitor(lua_State* L) {
+         parser.rule().m_leasable = true;
+ 
+     bool saysLeasable = false;
++    bool saysMore     = false;
+ 
+     lua_pushnil(L);
+     while (lua_next(L, 1) != 0) {
+@@ -1152,7 +1155,10 @@ static int hlMonitor(lua_State* L) {
+             continue;
+         }
+ 
+-        saysLeasable = saysLeasable || std::string_view{key} == "leasable";
++        if (std::string_view{key} == "leasable")
++            saysLeasable = true;
++        else
++            saysMore = true;
+ 
+         auto val = UP<ILuaConfigValue>(desc->factory());
+         auto err = val->parse(L);
+@@ -1167,6 +1173,11 @@ static int hlMonitor(lua_State* L) {
+     if (runtime && saysLeasable)
+         Config::monitorRuleMgr()->setLent(output, parser.rule().m_leasable);
+ 
++    // lent, or taken back, while it is off, with no rule of its own: it comes on with the one it would
++    // have had, by its description or for every screen
++    if (runtime && inherit && !known && !saysMore)
++        return 0;
++
+     Config::monitorRuleMgr()->add(std::move(parser.rule()));
+ 
+     Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES);
+-- 
+2.98.0
+

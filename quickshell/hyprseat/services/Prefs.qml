@@ -21,7 +21,6 @@ Singleton {
     // "rich" or "calm"
     readonly property string motion: a.motion === "calm" ? "calm" : "rich"
     readonly property bool tray: a.tray !== false
-    readonly property bool panelOnStick: a.panel_on_stick !== false
     // the panel: by its icon or in a corner; attached to the Caelestia bar; volume; devices
     readonly property string panelWhere: a.panel_where === "corner" ? "corner" : "icon"
     readonly property bool panelAttached: a.panel_attached !== false
@@ -31,7 +30,6 @@ Singleton {
     readonly property bool pieceWindow: a.piece_window !== false
     readonly property bool pieceBlur: a.piece_blur !== false
     readonly property bool pieceKeys: a.piece_keys !== false
-    readonly property bool pieceAutostart: a.piece_autostart !== false
     readonly property string keyPanel: a.key_panel || "SUPER ALT, P"
     readonly property string keyWindow: a.key_window || "SUPER ALT, H"
     // the seats page: "auto" (the room up to eight seats, the list past), "room" or "list"
@@ -39,6 +37,9 @@ Singleton {
     // where the desktop last had each screen ({output: [x, y, width, height]}, its logical pixels),
     // so that the room draws a lent screen where it was
     readonly property var room: a.room || ({})
+    // when what this person was last told of a program that went for another screen's picture came
+    // (seconds since the epoch, as in the notice)
+    readonly property real peeked: a.peeked || 0
     // the first start's steps were done or skipped
     readonly property bool onboarded: !!a.onboarded
 
@@ -68,7 +69,6 @@ Singleton {
             property int size: 100
             property string style: "system"
             property bool tray: true
-            property bool panel_on_stick: true
             property string colours: "auto"
             property string motion: "rich"
             property string panel_where: "icon"
@@ -78,11 +78,11 @@ Singleton {
             property bool piece_window: true
             property bool piece_blur: true
             property bool piece_keys: true
-            property bool piece_autostart: true
             property string key_panel: "SUPER ALT, P"
             property string key_window: "SUPER ALT, H"
             property string seats_view: "auto"
             property var room: ({})
+            property real peeked: 0
             property bool onboarded: false
         }
     }

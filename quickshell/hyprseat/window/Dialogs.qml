@@ -23,27 +23,58 @@ Item {
 
         MouseArea {
             anchors.fill: parent
-            onClicked: Nav.dialog = ""
+            // nothing behind lights up, says its name or scrolls
+            hoverEnabled: true
+            onWheel: w => w.accepted = true
+            onClicked: Nav.dismiss()
         }
     }
 
-    // Tab and Shift+Tab go round the dialog's own controls, not those of the page behind it
-    function cycle(e: var, forward: bool): void {
-        const inside = it => {
-            for (let p = it; p; p = p.parent)
-                if (p === loader.item)
-                    return true;
+    // whether that is in the dialog, or one of its edges
+    function holds(it: Item): bool {
+        for (let p = it; p; p = p.parent)
+            if (p === root)
+                return true;
+        return false;
+    }
+
+    // what had the keyboard before the dialog, and has it again after
+    readonly property Item focused: root.Window.activeFocusItem
+    property Item before: null
+    onFocusedChanged: if (focused && focused !== root.Window.contentItem && !root.holds(focused))
+        before = focused
+    // false: it is not there any more
+    function giveBack(): bool {
+        if (!root.before || !root.before.visible || !root.before.enabled)
             return false;
-        };
-        let it = loader.Window.activeFocusItem;
+        root.before.forceActiveFocus(Qt.OtherFocusReason);
+        return true;
+    }
+
+    // Tab and Shift+Tab go round the dialog's own controls, not those of the page behind it
+    function cycle(forward: bool): void {
+        let it = root.focused;
         for (let i = 0; it && i < 500; i++) {
             it = it.nextItemInFocusChain(forward);
-            if (it && inside(it) && it.visible && it.enabled) {
+            if (it && it !== first && it !== last && root.holds(it) && it.visible && it.enabled) {
                 it.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                 break;
             }
         }
-        e.accepted = true;
+    }
+    // before its first control and after its last: Tab gets here from a control, which does not
+    // tell the dialog, and goes on round
+    component Edge: Item {
+        property bool forward
+
+        activeFocusOnTab: root.visible
+        onActiveFocusChanged: if (activeFocus)
+            root.cycle(forward)
+    }
+    Edge {
+        id: first
+
+        forward: false
     }
 
     Loader {
@@ -52,8 +83,8 @@ Item {
         anchors.centerIn: parent
         active: Nav.dialog !== ""
         focus: true
-        Keys.onTabPressed: e => root.cycle(e, true)
-        Keys.onBacktabPressed: e => root.cycle(e, false)
+        Keys.onTabPressed: root.cycle(true)
+        Keys.onBacktabPressed: root.cycle(false)
         source: {
             const d = {
                 stop: "dialogs/StopDialog.qml",
@@ -73,8 +104,11 @@ Item {
             return d || "";
         }
         onLoaded: {
-            // the keys go to the dialog, not to the page behind it
+            // the keys go to the dialog, not to the page behind it: to what in it asks for them, or
+            // to the dialog itself, and Tab to its first control
             loader.forceActiveFocus();
+            if (root.focused === loader)
+                item.forceActiveFocus();
             item.scale = Theme.still ? 1 : 0.92;
             item.opacity = 0;
             pop.restart();
@@ -98,5 +132,11 @@ Item {
                 duration: Theme.d1
             }
         }
+    }
+
+    Edge {
+        id: last
+
+        forward: true
     }
 }

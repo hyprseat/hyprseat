@@ -2,16 +2,18 @@
 //! of it starts and ends) in the seat's own session, as the
 //! user its compositor runs as, on the compositor's Wayland socket.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::channels::{Agent, AgentEvent};
@@ -25,6 +27,8 @@ pub struct Session {
     pub display: String,
     /// The compositor's instance (`HYPRLAND_INSTANCE_SIGNATURE`): its directory in `runtime/hypr`.
     pub instance: String,
+    /// The compositor's process.
+    pub pid: u32,
 }
 
 /// The parent of `pid`, from `/proc/<pid>/stat` (after the command name, which may hold anything).
@@ -33,11 +37,19 @@ fn parent_in(stat: &str) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
-fn parent(proc_: &Path, pid: u32) -> Option<u32> {
+pub(crate) fn parent(proc_: &Path, pid: u32) -> Option<u32> {
     parent_in(&fs::read_to_string(proc_.join(pid.to_string()).join("stat")).ok()?)
 }
 
-fn descends(proc_: &Path, mut pid: u32, ancestor: u32) -> bool {
+/// The processes whose parent is `pid`.
+pub(crate) fn children(proc_: &Path, pid: u32) -> Vec<u32> {
+    let all = fs::read_dir(proc_).into_iter().flatten().flatten();
+    all.filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|&p| parent(proc_, p) == Some(pid))
+        .collect()
+}
+
+pub(crate) fn descends(proc_: &Path, mut pid: u32, ancestor: u32) -> bool {
     for _ in 0..16 {
         if pid == ancestor {
             return true;
@@ -96,14 +108,11 @@ pub fn session_of(proc_: &Path, user_runtime: &Path, helper: u32) -> Option<Sess
         return None;
     }
     // the helper's child runs as the session's user (the helper itself is root's)
-    let (uid, gid) = fs::read_dir(proc_)
-        .ok()?
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|&p| parent(proc_, p) == Some(helper))
+    let (uid, gid) = children(proc_, helper)
+        .into_iter()
         .find_map(|p| ids(proc_, p).filter(|(u, _)| *u != 0))?;
     let runtime = user_runtime.join(uid.to_string());
-    let (instance, display) = fs::read_dir(runtime.join("hypr"))
+    let (instance, pid, display) = fs::read_dir(runtime.join("hypr"))
         .ok()?
         .flatten()
         .filter_map(|e| {
@@ -111,30 +120,78 @@ pub fn session_of(proc_: &Path, user_runtime: &Path, helper: u32) -> Option<Sess
             let (pid, display) = parse_lock(&t)?;
             Some((e.file_name().to_str()?.to_string(), pid, display))
         })
-        .find(|(_, pid, _)| descends(proc_, *pid, helper))
-        .map(|(i, _, d)| (i, d))?;
+        .find(|(_, pid, _)| descends(proc_, *pid, helper))?;
     Some(Session {
         uid,
         gid,
         runtime,
         display,
         instance,
+        pid,
     })
+}
+
+/// What the compositor of `s` started with: the session's environment, with the language and what the
+/// user's shell sets at login (hyprseat-session). Theirs to change, like all of that process.
+fn environment(s: &Session) -> Vec<(OsString, OsString)> {
+    let all = read_in_time(format!("/proc/{}/environ", s.pid).into(), s.uid);
+    let part = |b: &[u8]| OsString::from_vec(b.to_vec());
+    all.split(|b| *b == 0)
+        .filter_map(|kv| {
+            let eq = kv.iter().position(|b| *b == b'=').filter(|n| *n > 0)?;
+            Some((part(&kv[..eq]), part(&kv[eq + 1..])))
+        })
+        // a descriptor of the compositor's alone
+        .filter(|(k, _)| k != "AQ_SUPERVISOR_FD")
+        .collect()
+}
+
+/// What is in a file that is memory of a process of `uid`'s. They may hold it up for as long as they
+/// like: it is waited for a second at most, by whoever asks, and by a few threads at a time for each.
+fn read_in_time(path: PathBuf, uid: u32) -> Vec<u8> {
+    static WAITING: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
+    let mut waiting = WAITING.lock().unwrap();
+    let theirs = waiting.entry(uid).or_default();
+    if *theirs == 4 {
+        return Vec::new();
+    }
+    *theirs += 1;
+    drop(waiting);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        if let Ok(f) = fs::File::open(path) {
+            let _ = f.take(1 << 20).read_to_end(&mut all);
+        }
+        if let Some(theirs) = WAITING.lock().unwrap().get_mut(&uid) {
+            *theirs -= 1;
+        }
+        let _ = tx.send(all);
+    });
+    rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
 }
 
 /// Starts the seat panel (`app --panel --background`) in the session `s` at `seat` (its logind
 /// seat, `seat-hyprseat-…`: the interface knows by it which seat it is at), detached: it ends
-/// with the session's compositor. Next to `app` come the tools it runs (hyprctl).
+/// with the session's compositor. Next to `app` come the tools it runs (hyprctl). It goes to its
+/// user's home by itself: whoever waited for it to start would wait for the home too, and that may be
+/// a filesystem of theirs that never answers.
 pub fn start_panel(app: &Path, s: &Session, seat: &str) -> io::Result<()> {
     let name = crate::seat::User::name_of(s.uid).unwrap_or_default();
     let home = crate::seat::User::by_name(&name)
         .map(|u| u.home)
         .unwrap_or_else(|| PathBuf::from("/"));
     let dir = app.parent().unwrap_or(Path::new("/"));
+    let env = environment(s);
+    let theirs = env.iter().find(|(k, _)| k == "PATH");
+    let mut path = dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(theirs.map_or(OsStr::new("/usr/bin"), |(_, v)| v));
     let mut c = Command::new(app);
     c.args(["--panel", "--background"])
         .env_clear()
-        .env("PATH", format!("{}:/usr/bin", dir.display()))
+        .envs(env)
+        .env("PATH", path)
         .env("HOME", &home)
         .env("USER", &name)
         .env("XDG_RUNTIME_DIR", &s.runtime)
@@ -144,7 +201,7 @@ pub fn start_panel(app: &Path, s: &Session, seat: &str) -> io::Result<()> {
         .env("XDG_SEAT", seat)
         .uid(s.uid)
         .gid(s.gid)
-        .current_dir(&home)
+        .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -155,11 +212,12 @@ pub fn start_panel(app: &Path, s: &Session, seat: &str) -> io::Result<()> {
             format!("unix:path={}", bus.display()),
         );
     }
-    // SAFETY: setsid is async-signal-safe; a session of its own, away from the daemon's signals.
+    // SAFETY: async-signal-safe calls. A session of its own, away from the daemon's signals; and what
+    // is opened from the panel may open the files it can anywhere else, not the daemon's many.
     unsafe {
         c.pre_exec(|| {
             libc::setsid();
-            Ok(())
+            crate::unix::limit_files(1024)
         });
     }
     let mut child = c.spawn()?;
@@ -304,11 +362,7 @@ pub fn free_card(
             loop {
                 match child.try_wait() {
                     Ok(Some(st)) if !st.success() => {
-                        let mut e = String::new();
-                        if let Some(mut err) = child.stderr.take() {
-                            let _ = err.read_to_string(&mut e);
-                        }
-                        break Err(format!("{st}: {}", e.trim()));
+                        break Err(format!("{st}: {}", last_words(&mut child)));
                     }
                     Ok(Some(_)) => break Ok(()),
                     Err(e) => break Err(e.to_string()),
@@ -368,12 +422,12 @@ pub fn splash(
     spawn(overlay, s, &args, outputs, 20, false)
 }
 
-/// Runs `overlay` in `s` with `args` on `outputs`, and reaps it (killed if it outlives `seconds`
-/// by much).
 /// The cards on show, by screen: one that comes takes the place of the one there (Show pressed
 /// again starts its five seconds over, not a second card over the first).
 static CARDS: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
 
+/// Runs `overlay` in `s` with `args` on `outputs`, in its person's language, and reaps it (killed if it
+/// outlives `seconds` by much).
 fn spawn(
     overlay: &Path,
     s: &Session,
@@ -397,7 +451,12 @@ fn spawn(
     for o in outputs {
         c.arg("--output").arg(o);
     }
+    // the one they chose in Hyprseat, which is in their home, else their session's
+    let language = environment(s)
+        .into_iter()
+        .filter(|(k, _)| crate::seat::is_language(k) || k == "HOME" || k == "XDG_CONFIG_HOME");
     c.env_clear()
+        .envs(language)
         .env("PATH", "/usr/bin")
         .env("XDG_RUNTIME_DIR", &s.runtime)
         .env("WAYLAND_DISPLAY", &s.display)
@@ -415,11 +474,7 @@ fn spawn(
         loop {
             match child.try_wait() {
                 Ok(Some(st)) if !st.success() => {
-                    let mut e = String::new();
-                    if let Some(mut err) = child.stderr.take() {
-                        let _ = err.read_to_string(&mut e);
-                    }
-                    eprintln!("hyprseatd: overlay: {st}: {}", e.trim());
+                    eprintln!("hyprseatd: overlay: {st}: {}", last_words(&mut child));
                     return;
                 }
                 Ok(Some(_)) | Err(_) => return,
@@ -435,6 +490,20 @@ fn spawn(
     Ok(())
 }
 
+/// What a program that ended had said of why (its stderr, a pipe), on one line. Not more than is
+/// there now, and not much of it: it ran as a seat's user, whose other programs may hold the pipe
+/// open and write to it for ever.
+fn last_words(child: &mut Child) -> String {
+    let Some(mut err) = child.stderr.take() else {
+        return String::new();
+    };
+    // SAFETY: a flag of our own end of the pipe.
+    unsafe { libc::fcntl(err.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let mut buf = [0u8; 512];
+    let n = err.read(&mut buf).unwrap_or(0);
+    crate::one_line(&String::from_utf8_lossy(&buf[..n]), buf.len())
+}
+
 /// The compositor of `s` answers on its IPC socket within two seconds (Hyprland's `version`).
 pub fn answers(s: &Session) -> bool {
     use std::io::Write;
@@ -443,18 +512,14 @@ pub fn answers(s: &Session) -> bool {
         .join("hypr")
         .join(&s.instance)
         .join(".socket.sock");
-    let Ok(mut c) = std::os::unix::net::UnixStream::connect(&sock) else {
+    let Ok(mut c) = crate::unix::connect_within(&sock, Duration::from_secs(2)) else {
         return false;
     };
-    let limit = Some(Duration::from_secs(2));
-    if c.set_read_timeout(limit).is_err() || c.set_write_timeout(limit).is_err() {
-        return false;
-    }
     if c.write_all(b"j/version").is_err() {
         return false;
     }
     let mut out = [0u8; 64];
-    matches!(c.read(&mut out), Ok(n) if n > 0)
+    matches!(crate::unix::Answers::of(c).read(&mut out), Ok(n) if n > 0)
 }
 
 /// The hue (OKLCh, degrees) of Hyprseat's own primary: the seats' colours turn from it when no
@@ -492,6 +557,139 @@ pub fn seat_colour(hue: f64, colour: u32) -> String {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_program_left_behind_does_not_keep_the_service_listening() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 5 & printf 'no\\ndisplay\\n' >&2; exit 3"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        let since = Instant::now();
+        assert_eq!(last_words(&mut child), "no display");
+        assert!(since.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_file_that_does_not_answer_is_not_waited_for() {
+        let t = std::env::temp_dir().join(format!("hyprseat-environ-{}", std::process::id()));
+        let path = std::ffi::CString::new(t.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid path; the result is checked.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let whose = 4242;
+        let since = Instant::now();
+        let waits: Vec<_> = (0..4)
+            .map(|_| {
+                let t = t.clone();
+                std::thread::spawn(move || read_in_time(t, whose))
+            })
+            .collect();
+        for w in waits {
+            assert!(w.join().unwrap().is_empty());
+        }
+        assert!(since.elapsed() < Duration::from_secs(5));
+        // no more of theirs, even what would answer; another's does
+        let plain = PathBuf::from("/proc/self/environ");
+        assert!(read_in_time(plain.clone(), whose).is_empty());
+        assert!(!read_in_time(plain.clone(), whose + 1).is_empty());
+        // it ends: they may be asked again
+        drop(fs::OpenOptions::new().write(true).open(&t).unwrap());
+        while read_in_time(plain.clone(), whose).is_empty() {
+            assert!(since.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs::remove_file(&t).unwrap();
+    }
+
+    /// Asked every few seconds, of every seat, by one thread.
+    #[test]
+    fn a_compositor_that_accepts_nobody_does_not_answer() {
+        let t = std::env::temp_dir().join(format!("hyprseat-deaf-{}", std::process::id()));
+        fs::create_dir_all(t.join("hypr/b")).unwrap();
+        let _full = crate::unix::listens_to_nobody(&t.join("hypr/b/.socket.sock"));
+        let s = Session {
+            uid: 0,
+            gid: 0,
+            runtime: t.clone(),
+            display: "wayland-7".into(),
+            instance: "b".into(),
+            pid: 0,
+        };
+        let (told, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.send(answers(&s)));
+        assert_eq!(end.recv_timeout(Duration::from_secs(8)), Ok(false));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_card_is_in_the_language_of_who_reads_it() {
+        let t = std::env::temp_dir().join(format!("hyprseat-card-{}", std::process::id()));
+        fs::create_dir_all(&t).unwrap();
+        let mut desktop = Command::new("/usr/bin/sleep")
+            .arg("60")
+            .env_clear()
+            .envs([
+                ("LANG", "it_IT.UTF-8"),
+                ("LANGUAGE", "it"),
+                ("LC_TIME", "C"),
+            ])
+            .envs([
+                ("HOME", "/home/anna"),
+                ("XDG_CONFIG_HOME", "/home/anna/etc"),
+            ])
+            .envs([("AQ_SUPERVISOR_FD", "7"), ("LD_PRELOAD", "/nowhere.so")])
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        // SAFETY: plain queries.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let s = Session {
+            uid,
+            gid,
+            runtime: t.clone(),
+            display: "wayland-7".into(),
+            instance: "b".into(),
+            pid: desktop.id(),
+        };
+        // the card is a shell, and its arguments what it runs
+        let does =
+            "env > \"$XDG_RUNTIME_DIR/now\"; mv \"$XDG_RUNTIME_DIR/now\" \"$XDG_RUNTIME_DIR/env\"";
+        spawn(
+            Path::new("/bin/sh"),
+            &s,
+            &["-c".into(), does.into()],
+            &[],
+            1,
+            false,
+        )
+        .unwrap();
+        let since = Instant::now();
+        let env = loop {
+            if let Ok(env) = fs::read_to_string(t.join("env")) {
+                break env;
+            }
+            assert!(since.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        desktop.kill().unwrap();
+        desktop.wait().unwrap();
+        fs::remove_dir_all(&t).unwrap();
+        for has in [
+            "LANG=it_IT.UTF-8",
+            "LANGUAGE=it",
+            "LC_TIME=C",
+            "HOME=/home/anna",
+            "XDG_CONFIG_HOME=/home/anna/etc",
+            "WAYLAND_DISPLAY=wayland-7",
+        ] {
+            assert!(env.lines().any(|l| l == has), "no {has} in {env}");
+        }
+        assert!(
+            !env.contains("AQ_SUPERVISOR_FD") && !env.contains("LD_PRELOAD"),
+            "{env}"
+        );
+    }
 
     #[test]
     fn seat_colours_as_the_interface() {

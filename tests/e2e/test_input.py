@@ -329,7 +329,7 @@ class IsolatedMouseDrivesB(unittest.TestCase):
 
 # Bluetooth input devices, made on uhid as bluetoothd makes Low Energy ones: bus Bluetooth, the
 # device's address in `uniq`. Locally administered addresses: no real device has them.
-UHID_CREATE2, UHID_DESTROY, UHID_INPUT2 = 11, 1, 12
+UHID_CREATE2, UHID_DESTROY, UHID_INPUT2, UHID_OUTPUT = 11, 1, 12, 6
 BUS_BLUETOOTH = 5
 BT_KEYBOARD = "02:00:00:5e:00:01"
 BT_MOUSE = "02:00:00:5e:00:02"
@@ -343,13 +343,14 @@ MOUSE_RD = bytes.fromhex(
 
 
 class Uhid:
-    """A Bluetooth HID device of our own: a keyboard or a mouse."""
+    """A Bluetooth HID device of our own: a keyboard or a mouse. One that is several things has an
+    input device for each: `part` ends the name of the one we use, `report` starts its reports."""
 
-    def __init__(self, name, address, rd, product):
-        self.address = address
+    def __init__(self, name, address, rd, product, part="", report=b""):
+        self.name, self.address, self.part, self.report = name, address, part, report
+        self.lit = 0
         self.fd = os.open("/dev/uhid", os.O_RDWR | os.O_CLOEXEC)
-        os.write(
-            self.fd,
+        self.create = (
             struct.pack(
                 "<I128s64s64sHHIIII",
                 UHID_CREATE2,
@@ -363,24 +364,43 @@ class Uhid:
                 0,
                 0,
             )
-            + rd,
+            + rd
         )
+        os.write(self.fd, self.create)
         wait(lambda: self.evdev(), "the kernel to make " + name)
 
-    def evdev(self):
+    def reconnect(self):
+        """Gone, and coming back: without waiting for its node."""
+        os.write(self.fd, struct.pack("<I", UHID_DESTROY))
+        wait(lambda: not self.evdev(), "the kernel to drop it")
+        os.write(self.fd, self.create)
+
+    def evdev(self, part=None):
         """Its evdev node now (a new one after each bind of its driver), or None."""
+        name = self.name + (self.part if part is None else part)
         for e in Path("/sys/class/input").glob("event*"):
             try:
-                if (e / "device/uniq").read_text().strip() == self.address and (
-                    e / "device/id/bustype"
-                ).read_text().strip() == "0005":
+                if (
+                    (e / "device/uniq").read_text().strip() == self.address
+                    and (e / "device/id/bustype").read_text().strip() == "0005"
+                    and (e / "device/name").read_text().strip() == name
+                ):
                     return f"/dev/input/{e.name}"
             except OSError:
                 continue
         return None
 
     def send(self, report):
+        report = self.report + report
         os.write(self.fd, struct.pack("<IH", UHID_INPUT2, len(report)) + report)
+
+    def lights(self):
+        """A keyboard's lights as it was last told to show them, a bit each (2: Caps Lock)."""
+        while select.select([self.fd], [], [], 0)[0]:
+            event = os.read(self.fd, 4380)  # struct uhid_event: its type, then the report
+            if struct.unpack_from("<I", event)[0] == UHID_OUTPUT:
+                self.lit = event[4]
+        return self.lit
 
     def close(self):
         os.write(self.fd, struct.pack("<I", UHID_DESTROY))

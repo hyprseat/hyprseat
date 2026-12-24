@@ -61,7 +61,7 @@ Page {
         const q = page.q.trim().toLowerCase();
         if (!q)
             return true;
-        return (Model.name(d) + " " + d.name + " " + Model.port(d) + " " + (d.seat || T.tr("Main"))).toLowerCase().includes(q);
+        return (Model.name(d) + " " + d.name + " " + d.id + " " + Model.port(d) + " " + (d.seat || T.tr("Main"))).toLowerCase().includes(q);
     }
     // the line under a device's name
     function note(d: var): string {
@@ -71,6 +71,10 @@ Page {
             return d.last === "keyboard" ? T.tr("the Main seat’s only keyboard: your way back in") : T.tr("the Main seat’s only mouse: your way back in");
         if ((d.kinds || [])[0] === "port")
             return d.seat ? T.f("what you plug in here goes to {seat}", { seat: d.seat }) : "";
+        if (Model.off(d))
+            return d.seat ? T.f("goes to {seat} when you turn it on", { seat: d.seat }) : "";
+        if (d.unpaired)
+            return T.f("goes back to {seat} once it is paired again", { seat: d.seat });
         if (!d.present)
             return d.seat ? T.f("goes back to {seat} when you plug it in again", { seat: d.seat }) : "";
         if (d.hub) {
@@ -138,7 +142,9 @@ Page {
 
     readonly property int plugged: all.filter(d => d.present && (d.kinds || [])[0] !== "port").length
     readonly property int sharedCount: all.filter(d => (d.shared || []).filter(w => !w.startsWith("seat0")).length).length
-    readonly property int waiting: all.filter(d => !d.present && d.seat).length
+    readonly property int off: all.filter(d => Model.off(d)).length
+    readonly property int unpaired: all.filter(d => d.unpaired).length
+    readonly property int waiting: all.filter(d => !d.present && d.seat && !d.unpaired && !Model.off(d)).length
 
     title: T.tr("Devices")
     covered: Nav.covered + (bar.visible ? bar.height + Theme.px(16) : 0)
@@ -148,6 +154,10 @@ Page {
             parts.push(T.n("{n} shared", "{n} shared", sharedCount));
         if (waiting)
             parts.push(T.n("{n} unplugged that a seat waits for", "{n} unplugged that seats wait for", waiting));
+        if (off)
+            parts.push(T.n("{n} off", "{n} off", off));
+        if (unpaired)
+            parts.push(T.n("{n} not paired", "{n} not paired", unpaired));
         return parts.join(" · ");
     }
     actions: [
@@ -397,6 +407,7 @@ Page {
         property bool indent: false
         property bool owner: false
         readonly property bool portOnly: (device.kinds || [])[0] === "port"
+        readonly property bool off: Model.off(device)
         readonly property bool focused: page.focusId === device.id
         readonly property var holder: device.seat ? Model.seat(device.seat) : null
         readonly property var sharedTo: (device.shared || []).filter(w => !w.startsWith("seat0")).map(w => w.replace(/:ro$/, ""))
@@ -408,7 +419,8 @@ Page {
         implicitHeight: rowLay.implicitHeight + Theme.px(16)
         radius: Theme.px(16)
         color: picked ? Theme.alpha(Theme.p, 0.1) : focused || (menu.opened && menu.device === device) ? Theme.c2 : hov.hovered ? Theme.alpha(Theme.on, 0.03) : "transparent"
-        opacity: !device.present || portOnly ? 0.78 : 1
+        // one that is off is as quiet, but for its button: it can go to a seat now
+        opacity: (!device.present && !off) || portOnly ? 0.78 : 1
 
         HoverHandler {
             id: hov
@@ -479,6 +491,7 @@ Page {
                 }
             }
             IconBox {
+                opacity: row.off ? 0.78 : 1
                 name: row.portOnly ? "usb" : Model.deviceIcon(row.device)
                 color: row.device.hub ? Theme.alpha(Theme.p, 0.16) : row.portOnly ? "transparent" : Theme.c2
                 fg: row.device.hub ? Theme.p : Theme.onv
@@ -487,6 +500,7 @@ Page {
             }
             ColumnLayout {
                 Layout.fillWidth: true
+                opacity: row.off ? 0.78 : 1
                 spacing: Theme.px(1)
                 Txt {
                     Layout.fillWidth: true
@@ -593,10 +607,12 @@ Page {
                 text: T.tr("The whole port")
             }
             Tag {
+                readonly property var why: Model.awayTag(row.device)
+
                 visible: !row.device.present && !row.portOnly
-                kind: "warn"
-                icon: "power_off"
-                text: T.tr("Not plugged in")
+                kind: why.kind
+                icon: why.icon
+                text: why.label
             }
             RowLayout {
                 visible: row.owner
@@ -628,7 +644,7 @@ Page {
                 Btn {
                     id: moveBtn
 
-                    visible: page.admin && !page.keeps(row.device) && row.device.present && !row.portOnly && !(row.indent && page.hubOf(row.device) && page.hubOf(row.device).seat)
+                    visible: page.admin && !page.keeps(row.device) && (row.device.present || row.off) && !row.portOnly && !(row.indent && page.hubOf(row.device) && page.hubOf(row.device).seat)
                     kind: "tonal"
                     size: "sm"
                     text: T.tr("Move")
@@ -640,6 +656,8 @@ Page {
                     }
                 }
                 Btn {
+                    id: shareBtn
+
                     visible: page.admin && !page.keeps(row.device) && row.device.present && !row.portOnly && !(row.indent && page.hubOf(row.device) && page.hubOf(row.device).seat)
                     kind: "ghost"
                     size: "sm"
@@ -647,8 +665,13 @@ Page {
                     tip: T.f("Share {device}", { device: Model.name(row.device) })
                     onClicked: Nav.ask("share", { device: row.device.id })
                 }
+                // (its room, so that the Move buttons line up)
+                Item {
+                    visible: row.off
+                    implicitWidth: shareBtn.implicitWidth
+                }
                 Btn {
-                    visible: page.admin && !row.device.present && !row.portOnly && !!row.device.seat
+                    visible: page.admin && !row.device.present && !row.off && !row.portOnly && !!row.device.seat
                     kind: "ghost"
                     size: "sm"
                     text: T.tr("Forget")

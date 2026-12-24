@@ -1,4 +1,4 @@
-use hyprseatd::apps::{desktop_config, has_own_config, is_name, lua_string, Keyboard};
+use hyprseatd::apps::{desktop_config, is_name, lua_string, Keyboard};
 use std::path::Path;
 
 #[test]
@@ -66,6 +66,8 @@ fn hyprseats_desktop_has_the_launcher_a_terminal_a_browser_and_the_keyboard() {
         "cli .. \" sign-out\"",
         "cli .. \" lock\"",
         "kb_layout = \"it\"",
+        // what KDE's sessions do at their start, or its wallet stays shut (kwallet-pam)
+        "exec /usr/lib/pam_kwallet_init",
     ] {
         assert!(c.contains(want), "{want} in\n{c}");
     }
@@ -73,23 +75,6 @@ fn hyprseats_desktop_has_the_launcher_a_terminal_a_browser_and_the_keyboard() {
     for not in ["kitty", "dolphin", "hyprlauncher"] {
         assert!(!c.contains(not), "{not} in\n{c}");
     }
-}
-
-#[test]
-fn a_user_with_a_configuration_keeps_it() {
-    let d = std::env::temp_dir().join(format!("hyprseat-apps-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(d.join(".config/hypr")).unwrap();
-    assert!(!has_own_config(&d));
-    std::fs::write(d.join(".config/hypr/hyprland.conf"), "").unwrap();
-    assert!(has_own_config(&d));
-    std::fs::remove_file(d.join(".config/hypr/hyprland.conf")).unwrap();
-    std::os::unix::fs::symlink("/nowhere", d.join(".config/hypr/hyprland.lua")).unwrap();
-    assert!(
-        has_own_config(&d),
-        "a link of their own counts, wherever it goes"
-    );
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]

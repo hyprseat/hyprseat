@@ -34,10 +34,24 @@ class Ui:
         self.bus = atspi.Bus(os.environ["AT_SPI_BUS_ADDRESS"])
         screen = json.loads(run("hyprctl", "-j", "monitors"))[0]
         self.hands = Hands(round(screen["width"] / screen["scale"]), round(screen["height"] / screen["scale"]))
+        self.service = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.service.settimeout(10)
+        self.service.connect(os.environ["HYPRSEAT_SOCKET"])
+        # a busy computer takes longer to start the interface than shot.sh waits
+        until = time.monotonic() + 20
+        while True:
+            try:
+                self.where()
+                break
+            except AssertionError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.2)
 
     def close(self):
         self.hands.close()
         self.bus.sock.close()
+        self.service.close()
 
     # ---- what is there ----
 
@@ -166,13 +180,25 @@ class Ui:
             time.sleep(0.05)
         raise AssertionError(f"the service was not asked to {op} with {fields}: {self.asked()}")
 
+    # ---- what others do ----
+
+    def household(self, op, by=None, **what):
+        """Something happens there (FOR_TESTS in fake_service.py: a device is unplugged, the service goes
+        `away` and comes `back`), or somebody else asks the service for it (`by`: "elena" stops a seat)."""
+        self.service.send(json.dumps({"op": op, **({"as": by} if by else {}), **what}).encode())
+        answer = json.loads(self.service.recv(1 << 20))
+        if not answer["ok"]:
+            raise AssertionError(f"{op} {what}: {answer['error']['message']}")
+        return answer
+
+    @staticmethod
+    def choose(notice):
+        """What a notification offers (`will_ask("notify", …)`) is clicked."""
+        (RUN / f"chosen-{notice['pid']}").touch()
+
     def start_over(self, there="New seat"):
         """The first page (which has a button called `there`), the household as it was."""
-        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as s:
-            s.settimeout(10)
-            s.connect(os.environ["HYPRSEAT_SOCKET"])
-            s.send(b'{"op": "again"}')
-            s.recv(1 << 16)
+        self.household("again")
         (RUN / "asked").unlink(missing_ok=True)
         self.ipc("close")
         self.ipc("window", "seats")

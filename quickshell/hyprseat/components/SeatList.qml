@@ -7,14 +7,20 @@ import qs.services
 // The seats as rows, one a seat, with the room's numbers and colours: the main seat first, then
 // each running one, then the screens lent that no seat uses. Calm unless something needs doing:
 // only an exception has a colour. `dense`: the list (44 px rows under its headings: seat, who,
-// screens, state), else rows under the room, with the screens and devices in words. Someone
+// screens, state), else rows under the room, with the screens and devices in words. `tight`: a
+// narrow window, without the list's screens, and with a state in the place of the devices. Someone
 // else's seat, to one who is not an admin, says only whether it is free. `selected`: the seat lit
 // in the room too; `picked` asks to light one (-1: none).
 ColumnLayout {
     id: root
 
     property bool dense: false
+    property bool tight: false
     property int selected: -1
+    // the columns
+    readonly property int seatWidth: Theme.px(!dense ? 222 : tight ? 150 : 190)
+    readonly property int whoWidth: Theme.px(dense ? 150 : 210)
+    readonly property int stateWidth: Theme.px(!dense ? 230 : tight ? 160 : 200)
     readonly property bool admin: Service.admin
     readonly property var mainScreens: Service.outputs.filter(o => o.connected && !o.seat && o.enabled)
     readonly property var lentFree: Service.outputs.filter(o => o.connected && !o.seat && !o.enabled)
@@ -74,27 +80,32 @@ ColumnLayout {
         Layout.preferredHeight: Theme.px(28)
         visible: root.dense
         spacing: Theme.gap4
-        Accessible.ignored: true
 
         Txt {
-            Layout.preferredWidth: Theme.px(190)
+            Layout.preferredWidth: root.seatWidth
             style: "h"
             text: T.tr("Seat")
+            Accessible.ignored: true
         }
         Txt {
-            Layout.preferredWidth: Theme.px(150)
+            Layout.preferredWidth: root.whoWidth
+            Layout.fillWidth: root.tight
             style: "h"
             text: T.tr("Who")
+            Accessible.ignored: true
         }
         Txt {
             Layout.fillWidth: true
+            visible: !root.tight
             style: "h"
             text: T.tr("Screens")
+            Accessible.ignored: true
         }
         Txt {
-            Layout.preferredWidth: Theme.px(200)
+            Layout.preferredWidth: root.stateWidth
             style: "h"
             text: T.tr("State")
+            Accessible.ignored: true
         }
         Item {
             implicitWidth: Theme.px(32)
@@ -141,7 +152,8 @@ ColumnLayout {
                 spacing: Theme.gap4
 
                 Picker {
-                    Layout.preferredWidth: Theme.px(root.dense ? 190 : 222)
+                    Layout.preferredWidth: root.seatWidth
+                    Layout.fillWidth: root.tight
                     number: 0
                     icon: "desktop_windows"
                     title: Model.outputName(free.modelData)
@@ -150,6 +162,7 @@ ColumnLayout {
                 }
                 Txt {
                     Layout.fillWidth: true
+                    visible: !root.tight
                     style: "sub"
                     text: T.tr("Lent by your desktop: no seat uses it")
                 }
@@ -157,6 +170,7 @@ ColumnLayout {
                     kind: "tonal"
                     size: "sm"
                     text: T.tr("Take back")
+                    Accessible.name: T.f("Take back the {screen}", { screen: Model.outputName(free.modelData) })
                     onClicked: Actions.reclaim(free.modelData.name)
                 }
             }
@@ -181,8 +195,13 @@ ColumnLayout {
         Accessible.description: subtitle
         Accessible.checkable: true
         Accessible.checked: root.selected === number
-        Keys.onSpacePressed: root.picked(root.selected === number ? -1 : number)
-        Keys.onReturnPressed: root.picked(root.selected === number ? -1 : number)
+        Accessible.onPressAction: pick()
+        Keys.onSpacePressed: pick()
+        Keys.onReturnPressed: pick()
+
+        function pick(): void {
+            root.picked(root.selected === number ? -1 : number);
+        }
 
         RowLayout {
             id: inner
@@ -232,42 +251,54 @@ ColumnLayout {
             border.color: Theme.p
         }
         TapHandler {
-            onTapped: root.picked(root.selected === picker.number ? -1 : picker.number)
+            onTapped: picker.pick()
         }
         HoverHandler {
             cursorShape: Qt.PointingHandCursor
         }
     }
 
-    // a seat's exception: the only state in colour
-    component Exception: Rectangle {
-        id: exc
+    // a seat's state (`stateOf`), in words; an exception is the only one in colour
+    component StateCell: Item {
+        id: cell
 
-        property string text
-        property string icon
-        property string kind: "warn"
+        property var st
+        readonly property bool exc: st.exc !== ""
+        readonly property color fg: !exc ? Theme.onv : st.exc === "err" ? Theme.onerrc : Theme.onwarnc
 
-        implicitWidth: excRow.implicitWidth + Theme.px(20)
-        implicitHeight: Theme.px(28)
-        radius: Theme.rs
-        color: kind === "err" ? Theme.errc : Theme.warnc
+        implicitHeight: exc ? Theme.px(28) : said.implicitHeight
 
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: cell.exc
+            width: Math.min(parent.width, said.implicitWidth + Theme.px(20))
+            height: Theme.px(28)
+            radius: Theme.rs
+            color: cell.st.exc === "err" ? Theme.errc : Theme.warnc
+        }
         RowLayout {
-            id: excRow
+            id: said
 
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: cell.exc ? Theme.px(10) : 0
+            anchors.rightMargin: anchors.leftMargin
+            anchors.verticalCenter: parent.verticalCenter
+            visible: cell.st.text !== ""
             spacing: Theme.px(6)
 
             Icon {
-                name: exc.icon
+                visible: cell.st.icon !== ""
+                name: cell.st.icon
                 size: 16
-                color: exc.kind === "err" ? Theme.onerrc : Theme.onwarnc
+                color: cell.fg
             }
             Txt {
+                Layout.fillWidth: true
                 size: 12.5
-                font.weight: Font.Medium
-                color: exc.kind === "err" ? Theme.onerrc : Theme.onwarnc
-                text: exc.text
+                font.weight: cell.exc ? Font.Medium : Font.Normal
+                color: cell.fg
+                text: cell.st.text
             }
         }
     }
@@ -328,7 +359,8 @@ ColumnLayout {
             spacing: Theme.gap4
 
             Picker {
-                Layout.preferredWidth: Theme.px(root.dense ? 190 : 222)
+                Layout.preferredWidth: root.seatWidth
+                Layout.fillWidth: root.tight && !root.dense
                 number: row.s.number
                 colour: row.s.colour
                 title: row.s.seat
@@ -336,8 +368,8 @@ ColumnLayout {
                 Accessible.name: T.f("Show {seat} in the room", { seat: row.s.seat })
             }
             ColumnLayout {
-                Layout.preferredWidth: Theme.px(root.dense ? 150 : 210)
-                Layout.fillWidth: !root.dense
+                Layout.preferredWidth: root.whoWidth
+                Layout.fillWidth: !root.dense || root.tight
                 spacing: 0
                 Txt {
                     Layout.fillWidth: true
@@ -346,49 +378,31 @@ ColumnLayout {
                 }
                 Txt {
                     Layout.fillWidth: true
-                    visible: text !== ""
+                    visible: text !== "" && !under.visible
                     style: "sub"
                     text: row.devices
+                }
+                StateCell {
+                    id: under
+
+                    Layout.fillWidth: true
+                    visible: root.tight && !root.dense && row.st.text !== ""
+                    st: row.st
                 }
             }
             Txt {
                 Layout.fillWidth: true
-                visible: root.dense
+                visible: root.dense && !root.tight
                 size: 13
                 color: Theme.onv
                 text: row.screens
             }
             // the main seat has no state: under the room its devices take the space, in the list the
             // columns stay in line
-            Item {
-                visible: root.dense || !row.main
-                Layout.preferredWidth: Theme.px(root.dense ? 200 : 230)
-                implicitHeight: Theme.px(28)
-
-                RowLayout {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: row.st.exc === "" && row.st.text !== ""
-                    spacing: Theme.px(6)
-
-                    Icon {
-                        visible: row.st.icon !== ""
-                        name: row.st.icon
-                        size: 16
-                        color: Theme.onv
-                    }
-                    Txt {
-                        size: 12.5
-                        color: Theme.onv
-                        text: row.st.text
-                    }
-                }
-                Exception {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: row.st.exc !== ""
-                    kind: row.st.exc
-                    icon: row.st.icon
-                    text: row.st.text
-                }
+            StateCell {
+                visible: root.dense || !root.tight && !row.main
+                Layout.preferredWidth: root.stateWidth
+                st: row.st
             }
             Item {
                 implicitWidth: Theme.px(32)

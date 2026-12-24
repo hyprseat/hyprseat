@@ -24,6 +24,7 @@ Rectangle {
     Text {
         anchors.centerIn: parent
         text: root.number > 0 ? root.number : "·"
+        textFormat: Text.PlainText
         color: root.k
         font.family: Theme.font
         font.weight: Font.DemiBold

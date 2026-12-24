@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import qs.services
 
 // A dialog's frame: something at the start of the header (an icon, a seat's chip), its title and
-// what it is about; then its body; the buttons at the bottom, the main one last.
+// what it is about; then its body; the buttons at the bottom, the main one last. As tall as what it
+// says, up to the window: then the body scrolls between the title and the buttons.
 Rectangle {
     id: root
 
@@ -19,7 +20,7 @@ Rectangle {
 
     signal closed
 
-    width: Theme.px(520)
+    width: Math.min(Theme.px(520), (Window.width || Theme.px(560)) - Theme.px(32))
     implicitHeight: col.implicitHeight
     radius: Theme.px(28)
     color: Theme.c1
@@ -27,6 +28,15 @@ Rectangle {
     border.color: Theme.olv
     Accessible.role: alert ? Accessible.AlertMessage : Accessible.Dialog
     Accessible.name: title
+
+    // the keys that scroll a body taller than its room, when nothing in it takes them
+    Keys.onPressed: e => {
+        const by = e.key === Qt.Key_PageDown ? 1 : e.key === Qt.Key_PageUp ? -1 : 0;
+        if (!by || !view.interactive)
+            return;
+        view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, view.contentY + by * (view.height - Theme.px(48))));
+        e.accepted = true;
+    }
 
     // swallow clicks: they are not for the scrim behind
     MouseArea {
@@ -41,6 +51,8 @@ Rectangle {
         spacing: 0
 
         RowLayout {
+            id: head
+
             Layout.fillWidth: true
             Layout.topMargin: Theme.px(22)
             Layout.leftMargin: Theme.px(24)
@@ -82,15 +94,33 @@ Rectangle {
             }
         }
 
-        ColumnLayout {
-            id: bodyCol
+        Flickable {
+            id: view
+
+            // what the window leaves it, less the title, the buttons and their margins
+            readonly property real room: (root.Window.height || Theme.px(780)) - Theme.px(40) - head.implicitHeight - foot.implicitHeight - Theme.px(52)
 
             Layout.fillWidth: true
-            Layout.topMargin: Theme.px(12)
-            Layout.bottomMargin: Theme.px(12)
-            Layout.leftMargin: Theme.px(24)
-            Layout.rightMargin: Theme.px(24)
-            spacing: Theme.px(12)
+            Layout.preferredHeight: Math.min(contentHeight, Math.max(Theme.px(96), room))
+            contentWidth: width
+            contentHeight: bodyCol.implicitHeight + Theme.px(24)
+            interactive: contentHeight > height + 1
+            clip: interactive
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+
+            ColumnLayout {
+                id: bodyCol
+
+                x: Theme.px(24)
+                y: Theme.px(12)
+                width: view.width - Theme.px(48)
+                spacing: Theme.px(12)
+            }
+
+            InSight {
+                view: view
+            }
         }
 
         RowLayout {
@@ -103,5 +133,9 @@ Rectangle {
             Layout.bottomMargin: Theme.px(22)
             spacing: Theme.px(10)
         }
+    }
+
+    More {
+        view: view
     }
 }

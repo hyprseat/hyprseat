@@ -1,0 +1,129 @@
+From 15dad0e7f11d8c9b7add4fed207cface9794f7cf Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:22:27 +0100
+Subject: [PATCH] config: what is lent at runtime stays lent across a reload
+
+An output is lent at runtime with a leasable rule (hyprctl eval). Reading the configuration again
+drops every rule given at runtime, so this one went too: the output came back to the desktop and its
+lease was revoked, whatever the reload was for (a wallpaper, a keybind, a file saved with
+autoreload).
+
+The rule manager now keeps the outputs lent, apart from their rules: one stays leasable, whatever
+rule applies to it after the reload, until a rule at runtime says leasable = false. A rule given at
+runtime that says nothing of it leaves it lent. What the configuration itself makes leasable is so
+for as long as the configuration says it.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ .../lua/bindings/LuaBindingsConfigRules.cpp   | 12 ++++++++++-
+ .../shared/monitor/MonitorRuleManager.cpp     | 20 ++++++++++++++++++-
+ .../shared/monitor/MonitorRuleManager.hpp     |  8 ++++++++
+ 3 files changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+index 00b24e81d..bd5c9d5ae 100644
+--- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
++++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+@@ -1122,8 +1122,13 @@ static int hlMonitor(lua_State* L) {
+             break;
+         }
+     }
+-    if (!self->isDynamicParse())
++    const bool runtime = self->isDynamicParse();
++    if (!runtime)
+         parser.rule().m_fromConfig = true;
++    else if (Config::monitorRuleMgr()->isLent(output))
++        parser.rule().m_leasable = true;
++
++    bool saysLeasable = false;
+ 
+     lua_pushnil(L);
+     while (lua_next(L, 1) != 0) {
+@@ -1147,6 +1152,8 @@ static int hlMonitor(lua_State* L) {
+             continue;
+         }
+ 
++        saysLeasable = saysLeasable || std::string_view{key} == "leasable";
++
+         auto val = UP<ILuaConfigValue>(desc->factory());
+         auto err = val->parse(L);
+         if (err.errorCode != PARSE_ERROR_OK)
+@@ -1157,6 +1164,9 @@ static int hlMonitor(lua_State* L) {
+         lua_pop(L, 1);
+     }
+ 
++    if (runtime && saysLeasable)
++        Config::monitorRuleMgr()->setLent(output, parser.rule().m_leasable);
++
+     Config::monitorRuleMgr()->add(std::move(parser.rule()));
+ 
+     Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES);
+diff --git a/src/config/shared/monitor/MonitorRuleManager.cpp b/src/config/shared/monitor/MonitorRuleManager.cpp
+index c48f34617..8eecf14a2 100644
+--- a/src/config/shared/monitor/MonitorRuleManager.cpp
++++ b/src/config/shared/monitor/MonitorRuleManager.cpp
+@@ -40,8 +40,26 @@ void CMonitorRuleManager::add(CMonitorRule&& x) {
+     scheduleReload();
+ }
+ 
++// the same output, however each names it
++static bool sameOutput(const std::string& a, const std::string& b) {
++    return a == b || std::ranges::any_of(State::monitorState()->allMonitors(), [&](const auto& m) { return m && m->matchesStaticSelector(a) && m->matchesStaticSelector(b); });
++}
++
++void CMonitorRuleManager::setLent(const std::string& output, bool lent) {
++    std::erase_if(m_lent, [&output](const auto& e) { return sameOutput(e, output); });
++    if (lent)
++        m_lent.emplace_back(output);
++}
++
++bool CMonitorRuleManager::isLent(const std::string& output) const {
++    return std::ranges::any_of(m_lent, [&output](const auto& e) { return sameOutput(e, output); });
++}
++
+ CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
+-    auto applyWlrOutputConfig = [PMONITOR](CMonitorRule rule) -> CMonitorRule {
++    auto applyWlrOutputConfig = [this, PMONITOR](CMonitorRule rule) -> CMonitorRule {
++        if (std::ranges::any_of(m_lent, [&PMONITOR](const auto& e) { return PMONITOR->matchesStaticSelector(e); }))
++            rule.m_leasable = true;
++
+         const auto CONFIG = PROTO::outputManagement->getOutputStateFor(PMONITOR);
+ 
+         if (!CONFIG)
+diff --git a/src/config/shared/monitor/MonitorRuleManager.hpp b/src/config/shared/monitor/MonitorRuleManager.hpp
+index 156b47cca..490651259 100644
+--- a/src/config/shared/monitor/MonitorRuleManager.hpp
++++ b/src/config/shared/monitor/MonitorRuleManager.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <vector>
+ #include <optional>
++#include <string>
+ 
+ #include "MonitorRule.hpp"
+ #include "../../../desktop/DesktopTypes.hpp"
+@@ -23,6 +24,12 @@ namespace Config {
+         void                             ensureVRR(PHLMONITOR pMonitor = nullptr);
+ 
+         CMonitorRule                     get(const PHLMONITOR);
++
++        // an output lent at runtime (a leasable rule through hyprctl eval), or taken back: it stays so when
++        // the configuration, which knows nothing of it, is read again
++        void                             setLent(const std::string& output, bool lent);
++        bool                             isLent(const std::string& output) const;
++
+         const std::vector<CMonitorRule>& all();
+         std::vector<CMonitorRule>&       allMut();
+ 
+@@ -32,6 +39,7 @@ namespace Config {
+ 
+       private:
+         std::vector<CMonitorRule> m_rules;
++        std::vector<std::string>  m_lent;
+         bool                      m_reloadScheduled = false;
+ 
+         struct {
+-- 
+2.98.0
+

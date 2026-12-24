@@ -1,7 +1,12 @@
 # Logins on Hyprseat's secondary seats: the seat's login screen (SDDM's greeter) collects the
 # password, hyprseatd hands it to hyprseat-session, which authenticates the user and opens their
-# session here, in one PAM transaction (so pam_gnome_keyring and the like get the password).
+# session here, in one PAM transaction: the user's keyring gets the password too, and opens, as with
+# SDDM's own service (a line that starts with - is for a module that may not be installed).
 auth     include  system-login
+-auth    optional pam_gnome_keyring.so
+-auth    optional pam_kwallet5.so
 account  include  system-login
 password include  system-login
 session  include  system-login
+-session optional pam_gnome_keyring.so auto_start
+-session optional pam_kwallet5.so auto_start

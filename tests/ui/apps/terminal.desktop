@@ -5,4 +5,4 @@ Name[it]=Terminale
 Comment=Run commands
 Comment[it]=Esegui comandi
 Icon=utilities-terminal
-Exec=true
+Exec=household-app terminal

@@ -18,7 +18,7 @@ aggiunge gli stessi pezzi al suo Hyprland.
 | Finestra flottante e centrata | una regola: la finestra di Hyprseat si apre flottante e centrata, sopra le altre, fuori dal tiling | `piece_window` |
 | Sfocatura dietro al pannello | una regola dei layer: sfocatura dietro al pannello, come i pannelli della barra | `piece_blur` |
 | Scorciatoie | **Super+Alt+P** apre il pannello, **Super+Alt+H** la finestra | `piece_keys`, `key_panel`, `key_window` |
-| Icona e pannello all'accesso | l'unità utente `hyprseat-panel.service`, abilitata | `piece_autostart` |
+| Icona e pannello all'accesso | l'unità utente `hyprseat-panel.service`, accesa per tutti | l'unità stessa: spenta, è mascherata solo per te (`systemctl --user mask`) |
 
 Sempre aggiunte, non a scelta: nessuna animazione di Hyprland sul pannello e sulle schermate col
 nome delle postazioni (si muovono da sole; il pannello esce da sotto la barra), e la loro sfocatura

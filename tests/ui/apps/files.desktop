@@ -5,4 +5,4 @@ Name[it]=File
 Comment=Your folders and drives
 Comment[it]=Le tue cartelle e unità
 Icon=system-file-manager
-Exec=true
+Exec=household-app files

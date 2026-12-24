@@ -21,9 +21,14 @@ Dialog {
         root.error = "";
         const p = pass.text;
         pass.text = "";
-        Service.act("unlock", { device: root.a.device, volume: root.a.volume, passphrase: p }, () => {
+        Service.act("unlock", { device: root.a.device, volume: root.a.volume, passphrase: p }, r => {
             root.working = false;
-            Nav.dialog = "";
+            // what is in it may not open all the same: the passphrase is not to be typed again
+            const shut = (r.media || []).find(m => m.problem && !(m.doors || []).length);
+            if (shut)
+                root.error = Model.driveTrouble(Object.assign({}, shut, { locked: true }));
+            else
+                Nav.dialog = "";
         }, msg => {
             root.working = false;
             root.error = msg === "wrong passphrase" ? T.tr("That is not its passphrase.") : msg;

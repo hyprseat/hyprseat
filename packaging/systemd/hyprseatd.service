@@ -11,13 +11,16 @@ RestartSec=2
 # The seats outlive a restart or a crash of the daemon (docs/design/restart.md). Their compositors
 # run in their logind sessions' scopes, out of this cgroup, so stopping it kills none of them;
 # what each seat's thread holds that cannot be opened again (its compositor's channels, its lease,
-# its input) waits in systemd's store for the next daemon: 16 seats, 32 descriptors each. A
-# restart keeps them; a stop ends the seats as before. It tells systemd when it listens, over the
-# same socket.
+# its input) waits in systemd's store for the next daemon: 16 seats, 32 descriptors each, and 16
+# for the guard (docs/design/security.md). A restart keeps them; a stop ends the seats as before.
+# It tells systemd when it listens, over the same socket.
 Type=notify
 NotifyAccess=main
-FileDescriptorStoreMax=512
+FileDescriptorStoreMax=528
 FileDescriptorStorePreserve=yes
+# When the kernel ends one program of this cgroup for lack of memory, the others stay. The default
+# (stop) stops the whole service, and with it every seat, for a sound server or a panel.
+OOMPolicy=continue
 
 # Sandboxing: none, on purpose (systemd-analyze security calls it UNSAFE, and is right about the
 # daemon alone). Every seat's desktop is the daemon's child: the namespaces, seccomp filters,

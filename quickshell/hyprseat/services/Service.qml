@@ -13,6 +13,8 @@ Singleton {
     // whether the service answers; `known` once the bridge has said either way
     property bool up: false
     property bool known: false
+    // why it answers nothing though it runs, in its words; "" when it is not there at all
+    property string why: ""
     // whether the seats have come: before, a seat looked for is not known to be missing
     property bool seatsKnown: false
     property var hello: ({})
@@ -132,11 +134,18 @@ Singleton {
         });
     }
 
+    // The computer's own login screen: Hyprseat's, which lends the screens, or as it was.
+    function loginScreen(on: bool): void {
+        act("login-screen", { on: on }, r => root.hello = Object.assign({}, root.hello, { login_screen: r.login_screen, login_screen_problem: r.login_screen_problem }));
+    }
+
     function _event(kind, data): void {
         switch (kind) {
         case "service":
             root.known = true;
             root.up = !!(data && data.up);
+            const why = data && data.why || "";
+            root.why = why.charAt(0).toUpperCase() + why.slice(1);
             if (root.up)
                 root.hello = data;
             break;
@@ -209,14 +218,17 @@ Singleton {
             root.ask("look", { on: root.onShow }, () => {});
     }
 
-    // new notices are shown once; those already there when we start are not news
+    // new notices are shown once; those already there when we start are not news, but for what an
+    // admin must hear, who may have been away (Prefs: up to when they were told)
     function _notices(list): void {
         root.notices = list;
         for (const n of list) {
-            if (root._seenNotices[n.id])
+            // a service that started again counts from 1
+            const key = n.id + "@" + n.at;
+            if (root._seenNotices[key])
                 continue;
-            root._seenNotices[n.id] = true;
-            if (root._noticesPrimed)
+            root._seenNotices[key] = true;
+            if (root._noticesPrimed || (n.kind === "peeked" && n.at > Prefs.peeked))
                 root.noticeArrived(n);
         }
         root._noticesPrimed = true;

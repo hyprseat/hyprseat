@@ -23,6 +23,9 @@ pub struct Memory {
     /// By claim (`port:vendor:product`): what it is called and what it is.
     #[serde(default)]
     pub devices: BTreeMap<String, Known>,
+    /// The USB 3 hubs seen whole: the models of their two halves (`input::Halves`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub halves: Vec<crate::input::Pair>,
     /// By seat name (as `start` takes it).
     #[serde(default)]
     pub seats: BTreeMap<String, SeatLook>,
@@ -157,6 +160,20 @@ impl Memory {
         }
         !same || stale
     }
+
+    /// Remembers a Bluetooth device as it was paired, if it was never seen connected; true if that
+    /// changed what is remembered.
+    pub fn paired(&mut self, p: &crate::paired::Paired, now: u64) -> bool {
+        let id = p.claim.to_string();
+        if self.devices.contains_key(&id) {
+            return false;
+        }
+        let kinds: Vec<&str> = match p.kinds.is_empty() {
+            true => vec!["other"],
+            false => p.kinds.iter().map(String::as_str).collect(),
+        };
+        self.saw(&id, &p.name, &kinds, now)
+    }
 }
 
 /// What `path` holds; nothing remembered if it does not exist. Refused if anyone but root may
@@ -285,6 +302,10 @@ mod tests {
         m.look_of("tv", |_| false);
         m.saw("1-2:045e:0b12", "Controller Xbox", &["controller"], 100);
         m.settings.transition = false;
+        // a chip of one hub is in another, too
+        for other in ["05e3:0620", "05e3:0626"] {
+            m.halves.push(("05e3:0610".into(), other.into()));
+        }
         save(&path, &m).unwrap();
         // load checks that root owns it, and the tests may not run as root: read it by hand
         let text = fs::read(&path).unwrap();

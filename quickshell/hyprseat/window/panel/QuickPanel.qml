@@ -132,7 +132,7 @@ ColumnLayout {
                 size: 13
                 wrapMode: Text.Wrap
                 color: Theme.onerrc
-                text: root.adminView ? T.tr("The seats that are on go on working, but they cannot be changed from here.") : T.tr("Your seat goes on working. Drives and shares come back when it starts again.")
+                text: Service.why || (root.adminView ? T.tr("The seats that are on go on working, but they cannot be changed from here.") : T.tr("Your seat goes on working. Drives and shares come back when it starts again."))
             }
             RowLayout {
                 spacing: Theme.px(8)
@@ -160,8 +160,12 @@ ColumnLayout {
     ColumnLayout {
         id: sticks
 
-        // the drives you have, and those you ejected that are still plugged in
-        readonly property var list: Service.media.filter(m => (m.doors || []).some(d => d.user === Service.me) || (m.ejected || []).includes(Service.me))
+        // the drives you have, those you ejected that are still plugged in, and those at your
+        // seat that do not open
+        readonly property var list: Service.media.filter(m => (m.doors || []).some(d => d.user === Service.me) || (m.ejected || []).includes(Service.me) || (m.locked || m.problem) && !(m.doors || []).length && here(Model.device(m.device)))
+        function here(d: var): bool {
+            return !!d && (d.seat === Service.mySeat || (d.shared || []).some(w => w.split(":")[0] === Service.mySeat));
+        }
 
         Layout.fillWidth: true
         visible: !root.adminView && !root.down && list.length > 0
@@ -312,11 +316,12 @@ ColumnLayout {
 
                 delegate: Tag {
                     required property var modelData
+                    readonly property var why: Model.awayTag(modelData)
 
-                    kind: modelData.present ? "" : "warn"
-                    icon: modelData.present ? Model.deviceIcon(modelData) : "power_off"
-                    text: modelData.present ? Model.shortName(modelData) : T.f("{device}, unplugged", { device: Model.shortName(modelData) })
-                    Accessible.description: modelData.present ? Model.port(modelData) : T.tr("Unplugged: it comes back here when you plug it in again")
+                    kind: modelData.present ? "" : why.kind
+                    icon: modelData.present ? Model.deviceIcon(modelData) : why.icon
+                    text: [Model.shortName(modelData), Model.away(modelData)].filter(x => x).join(", ")
+                    Accessible.description: modelData.present ? Model.port(modelData) : Model.off(modelData) ? T.tr("Off: it comes here when you turn it on") : modelData.unpaired ? T.tr("Not paired: it comes back here once it is paired again") : T.tr("Unplugged: it comes back here when you plug it in again")
                 }
             }
         }
@@ -435,8 +440,6 @@ ColumnLayout {
     ColumnLayout {
         id: setups
 
-        property string applying: ""
-
         Layout.fillWidth: true
         visible: root.adminView && !root.down && Service.setups.length > 0
         spacing: Theme.px(8)
@@ -452,7 +455,7 @@ ColumnLayout {
             visible: Service.setups.length <= 3
             tray: Theme.c2
             label: T.tr("Setups")
-            value: setups.applying || Service.currentSetup
+            value: Actions.applying || Service.currentSetup
             options: Service.setups.map(x => ({
                         value: x.name,
                         label: x.name,
@@ -477,7 +480,7 @@ ColumnLayout {
                     size: "sm"
                     kind: on ? "tonal" : "ghost"
                     checked: on
-                    busy: setups.applying === modelData.name
+                    busy: Actions.applying === modelData.name
                     icon: on ? "check" : ""
                     text: modelData.name
                     tip: on ? T.tr("Running now") : T.tr("Apply this setup")
@@ -487,13 +490,8 @@ ColumnLayout {
         }
 
         function apply(name: string): void {
-            if (name === Service.currentSetup || setups.applying)
-                return;
-            setups.applying = name;
-            Service.act("setup-apply", { name: name }, () => setups.applying = "", m => {
-                setups.applying = "";
-                Notify.error(m);
-            });
+            if (name !== Service.currentSetup)
+                Actions.applySetup(name);
         }
     }
 
@@ -787,13 +785,13 @@ ColumnLayout {
                 Layout.fillWidth: true
                 style: "sub"
                 wrapMode: Text.Wrap
-                text: T.tr("Lends the screens even before you sign in")
+                text: Service.hello.login_screen_problem ? T.tr("The login screen does not lend the screens") : T.tr("Lends the screens even before you sign in")
             }
         }
         Toggle {
             label: T.tr("Login screen")
             checked: !!Service.hello.login_screen
-            onToggled: on => Service.act("login-screen", { on: on }, r => Service.hello = Object.assign({}, Service.hello, { login_screen: r.login_screen }))
+            onToggled: on => Service.loginScreen(on)
         }
     }
 
@@ -815,6 +813,15 @@ ColumnLayout {
         readonly property var d: Model.device(m.device)
         readonly property var door: (m.doors || []).find(x => x.user === Service.me) || null
         readonly property bool out: !door && (m.ejected || []).includes(Service.me)
+        readonly property string trouble: out ? "" : Model.driveTrouble(m)
+        // what is there to say when nothing is wrong
+        readonly property string state: {
+            if (!door)
+                return trouble ? "" : Model.driveState(m);
+            const free = Math.max(0, (m.size || 0) - (m.used || 0));
+            const space = m.size ? T.f("{size} · {free} free", { size: Model.bytes(m.size), free: Model.bytes(free) }) : "";
+            return [door.readonly && !trouble ? T.tr("Read only") : "", space].filter(x => x).join(" · ");
+        }
         property string phase: ""     // "", trying, open
         property var files: []
 
@@ -851,7 +858,7 @@ ColumnLayout {
                 spacing: Theme.px(12)
 
                 IconBox {
-                    name: stick.out ? "check" : "usb"
+                    name: stick.out ? "check" : stick.m.locked ? "lock" : "usb"
                     color: stick.out ? Theme.okc : Theme.c3
                     fg: stick.out ? Theme.onokc : Theme.onv
                 }
@@ -866,14 +873,23 @@ ColumnLayout {
                     }
                     Txt {
                         Layout.fillWidth: true
+                        visible: text !== ""
                         style: "sub"
                         elide: Text.ElideRight
                         color: stick.out ? Theme.ok : stick.phase === "open" ? Theme.warn : Theme.onv
-                        text: stick.out ? T.tr("You can unplug it") : stick.phase === "trying" ? T.tr("Closing…") : stick.phase === "open" ? T.tr("It does not close: files are open") : stick.m.size ? T.f("{size} · {free} free", { size: Model.bytes(stick.m.size), free: Model.bytes(Math.max(0, stick.m.size - (stick.m.used || 0))) }) : ""
+                        text: [Model.volume(stick.m), stick.out ? T.tr("You can unplug it") : stick.phase === "trying" ? T.tr("Closing…") : stick.phase === "open" ? T.tr("It does not close: files are open") : stick.state].filter(x => x).join(" · ")
                     }
                 }
                 Btn {
-                    visible: !stick.out && stick.phase !== "trying"
+                    visible: !stick.out && !!stick.m.locked
+                    kind: "tonal"
+                    size: "sm"
+                    icon: "lock_open"
+                    text: T.tr("Unlock…")
+                    onClicked: Nav.ask("unlock", { device: stick.m.device, volume: stick.m.dev, name: stick.d ? Model.name(stick.d) : stick.m.dev })
+                }
+                Btn {
+                    visible: !!stick.door && stick.phase !== "trying"
                     kind: "ghost"
                     size: "sm"
                     icon: "folder_open"
@@ -884,7 +900,7 @@ ColumnLayout {
                     }
                 }
                 Btn {
-                    visible: !stick.out && stick.phase !== "trying"
+                    visible: !!stick.door && stick.phase !== "trying"
                     kind: "tonal"
                     size: "sm"
                     icon: "eject"
@@ -901,6 +917,14 @@ ColumnLayout {
                     text: T.tr("Open again")
                     onClicked: Service.act("mount", { device: stick.m.device })
                 }
+            }
+
+            Txt {
+                Layout.fillWidth: true
+                visible: text !== ""
+                style: "sub"
+                wrapMode: Text.Wrap
+                text: stick.trouble
             }
 
             Rectangle {

@@ -29,8 +29,8 @@ output_path = "~/.local/state/hyprseat/matugen.json"
 
 ## The seats' colours
 
-Each seat also has one of 16 colours of its own, shown wherever the seat appears: its card, its
-number, its screens while it starts. The 16 share one lightness and chroma, their hues turned by
-the golden angle from your desktop's accent; colour 1 is the accent itself, your desktop's. Every
-screen, the seats' too, shows the same ones. An admin picks a seat's with
+Each seat also has one of 16 colours of its own, shown wherever the seat appears: its number, its
+screens in the room, what they show while it starts. The 16 share one lightness and chroma, their
+hues turned by the golden angle from your desktop's accent; colour 1 is the accent itself, your
+desktop's. Every screen, the seats' too, shows the same ones. An admin picks a seat's with
 `hyprseat colour <seat> <1-16>`.

@@ -108,16 +108,6 @@ Page {
         }
         page.editing = "";
     }
-    function apply(u: var): void {
-        Service.ask("setup-apply", { name: u.name }, r => {
-            if (!r.ok)
-                Notify.error(r.error);
-            else if ((r.problems || []).length)
-                Notify.error(T.f("{name} applied, except: {problems}", { name: u.name, problems: r.problems.join("; ") }));
-            else
-                Notify.show(T.f("{name} applied", { name: u.name }));
-        });
-    }
 
     title: T.tr("Setups")
     summary: T.tr("Seats, shares and audio saved together: put back with a click, or by themselves.")
@@ -286,7 +276,8 @@ Page {
                                 icon: "play_arrow"
                                 text: T.tr("Apply")
                                 enabled: !card.running
-                                onClicked: page.apply(card.u)
+                                busy: Actions.applying === card.u.name
+                                onClicked: Actions.applySetup(card.u.name)
                             }
                             Btn {
                                 kind: "ghost"

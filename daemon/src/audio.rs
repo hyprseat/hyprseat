@@ -77,10 +77,19 @@ pub fn usb_cards(dev: &Path) -> Vec<u32> {
     out
 }
 
+/// What is in `/sys/class/sound`: nothing on a computer without any card, where the kernel has not
+/// made it.
+fn sound(host: &Host) -> io::Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(host.sys.join("class/sound")) {
+        Ok(d) => d.collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn hdmi_cards(host: &Host) -> io::Result<Vec<HdmiCard>> {
     let mut out = Vec::new();
-    for e in fs::read_dir(host.sys.join("class/sound"))? {
-        let e = e?;
+    for e in sound(host)? {
         let Some(card) = number_after(&e.file_name().to_string_lossy(), "card") else {
             continue;
         };
@@ -272,8 +281,8 @@ pub fn shared_outputs(
         .map(|e| e.path())
         .collect();
     let monitors = monitors_on(&connectors);
-    let mut cards: Vec<u32> = fs::read_dir(host.sys.join("class/sound"))?
-        .flatten()
+    let mut cards: Vec<u32> = sound(host)?
+        .iter()
         .filter_map(|e| number_after(&e.file_name().to_string_lossy(), "card"))
         .filter(|c| !discrete.contains(c))
         .collect();

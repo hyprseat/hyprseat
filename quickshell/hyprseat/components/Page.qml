@@ -14,6 +14,8 @@ Flickable {
     property alias header: head
     // the window's bottom under the snacks and banners, and what the page itself floats there
     property real covered: Nav.covered
+    // a narrow window: one column, and less in a row
+    readonly property bool narrow: width < Theme.px(760)
 
     contentHeight: column.implicitHeight + Theme.px(60) + covered
     contentWidth: width
@@ -48,11 +50,14 @@ Flickable {
         width: root.width - Theme.px(64)
         spacing: Theme.px(22)
 
-        RowLayout {
+        GridLayout {
             id: head
 
+            // what the page does goes under its title where there is no room beside it
+            columns: actionRow.implicitWidth + columnSpacing + Math.max(titled.implicitWidth, Theme.px(260)) > column.width ? 1 : 2
             Layout.fillWidth: true
-            spacing: Theme.px(12)
+            columnSpacing: Theme.px(12)
+            rowSpacing: Theme.px(14)
             visible: root.title !== ""
 
             ColumnLayout {
@@ -61,6 +66,8 @@ Flickable {
                 spacing: Theme.px(4)
 
                 Txt {
+                    id: titled
+
                     Layout.fillWidth: true
                     style: "t1"
                     text: root.title
@@ -72,6 +79,7 @@ Flickable {
                     visible: root.summary !== ""
                     style: "sub"
                     size: 13.5
+                    wrapMode: Text.Wrap
                     text: root.summary
                 }
             }
@@ -107,6 +115,11 @@ Flickable {
         duration: Theme.d2
         easing.type: Easing.BezierSpline
         easing.bezierCurve: Theme.emph
+    }
+
+    InSight {
+        view: root
+        covered: root.covered
     }
 
     // the sections come in from below, one after the other

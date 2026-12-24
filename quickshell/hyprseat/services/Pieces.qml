@@ -20,7 +20,7 @@ Singleton {
     property var _made: ({})
     // the binds Hyprland has now (`hyprctl binds -j`), to say whether a combination is free
     property var binds: []
-    // the unit that starts the icon and the panel at sign-in: enabled or not (null: no unit)
+    // the unit that starts the icon and the panel at sign-in: on, or off (null: no unit)
     property var autostart: null
 
     readonly property string ipc: "qs -p " + Quickshell.shellDir + " ipc call hyprseat"
@@ -49,12 +49,16 @@ Singleton {
             m |= bits[x.toUpperCase()] || 0;
         return m;
     }
-    // free: no bind of someone else's on it (ours do not count)
+    // free: no bind of someone else's on it (ours do not count, nor those of a submap)
     function free(c: string): bool {
         const key = c.slice(c.lastIndexOf(",") + 1).trim().toLowerCase();
         const m = root.mask(c);
-        return !root.binds.some(b => b.modmask === m && String(b.key).toLowerCase() === key && !String(b.description || "").startsWith("Hyprseat"));
+        return !root.binds.some(b => b.modmask === m && !b.submap && String(b.key).toLowerCase() === key && !String(b.description || "").startsWith("Hyprseat"));
     }
+
+    // the shortcuts that go in: a combination that a bind of yours has is left to it (Hyprland would
+    // run both)
+    readonly property var added: root.keys.filter(k => root.free(k.combo))
 
     // not a piece of choice: the panel and Show move by themselves (the panel out from under the
     // bar), so Hyprland's own animation of layers (sliding them in across the bar) is kept off
@@ -72,11 +76,19 @@ Singleton {
         else if (id === "still")
             out.push(root.lua ? root.stillRule : "layerrule = match:namespace ^(hyprseat-(panel|show))$, no_anim on, xray on");
         else if (id === "keys")
-            for (const k of root.keys)
+            for (const k of root.added)
                 out.push(root.lua ? "hl.bind(\"" + root.luaCombo(k.combo) + "\", hl.dsp.exec_cmd(\"" + root.ipc + " " + k.call + "\"), { description = \"" + k.what + "\" })" : "bindd = " + k.combo + ", " + k.what + ", exec, " + root.ipc + " " + k.call);
         else if (id === "autostart")
-            out.push("systemctl --user " + (Prefs.pieceAutostart ? "enable" : "disable") + " hyprseat-panel.service");
+            out.push(root._unitCode(root.autostart !== false));
         return out.join("\n");
+    }
+
+    // the commands of the switch at sign-in. The unit is enabled for everyone (`--global`), which
+    // a user's own `disable` does not undo: off masks it, for them alone. On takes the mask away,
+    // and enables it only where it is not enabled for everyone
+    function _unitCode(on: bool): string {
+        const does = what => "systemctl --user " + what + " hyprseat-panel.service";
+        return on ? does("unmask") + "\n" + does("is-enabled -q") + " || " + does("enable") : does("mask");
     }
 
     // the Lua that turns a piece on or off: each kept in HYPRSEAT, so that it can be taken away
@@ -84,7 +96,7 @@ Singleton {
         if (id === "keys") {
             let s = "HYPRSEAT = HYPRSEAT or {}; for _, b in ipairs(HYPRSEAT.keys or {}) do b:remove() end; HYPRSEAT.keys = {};";
             if (on)
-                for (const k of root.keys)
+                for (const k of root.added)
                     s += " table.insert(HYPRSEAT.keys, hl.bind(\"" + root.luaCombo(k.combo) + "\", hl.dsp.exec_cmd(\"" + root.ipc + " " + k.call + "\"), { description = \"" + k.what + "\" }));";
             return s;
         }
@@ -95,10 +107,14 @@ Singleton {
         return "HYPRSEAT = HYPRSEAT or {}; " + again + "if HYPRSEAT." + id + " then HYPRSEAT." + id + ":set_enabled(" + on + ") elseif " + on + " then HYPRSEAT." + id + " = " + make + " end";
     }
 
-    // puts each piece as the preferences say
+    // puts each piece as the preferences say, once the binds there are now are read
     function apply(): void {
         if (!root.known)
             return;
+        runner.queue = runner.queue.concat([["hyprctl", "binds", "-j"], root._commands]);
+        runner.next();
+    }
+    function _commands(): var {
         const on = { window: Prefs.pieceWindow, blur: Prefs.pieceBlur, keys: Prefs.pieceKeys };
         const cmds = [];
         if (root.lua) {
@@ -112,18 +128,17 @@ Singleton {
             cmds.push(["hyprctl", "keyword", "layerrule", root.code("still").replace(/^layerrule = /, "")]);
             // a rule cannot be taken back by keyword: what is off is gone after a reload, and
             // then this runs again
-            for (const k of root.keys)
+            for (const k of root.added)
                 cmds.push(["hyprctl", "keyword", "unbind", k.combo]);
             if (on.window)
                 cmds.push(["hyprctl", "keyword", "windowrule", root.code("window").replace(/^windowrule = /, "")]);
             if (on.blur)
                 cmds.push(["hyprctl", "keyword", "layerrule", root.code("blur").replace(/^layerrule = /, "")]);
             if (on.keys)
-                for (const l of root.code("keys").split("\n"))
+                for (const l of root.code("keys").split("\n").filter(l => l))
                     cmds.push(["hyprctl", "keyword", "bindd", l.replace(/^bindd = /, "")]);
         }
-        runner.queue = runner.queue.concat(cmds);
-        runner.next();
+        return cmds;
     }
     // one turned off in hyprland.conf: a reload takes the rules away, then the rest come back
     function turnedOff(id: string): void {
@@ -132,12 +147,18 @@ Singleton {
         root.apply();
     }
     function setAutostart(on: bool): void {
-        Prefs.set("piece_autostart", on);
-        Quickshell.execDetached(["systemctl", "--user", on ? "enable" : "disable", "hyprseat-panel.service"]);
-        Qt.callLater(() => unit.running = true);
+        runner.queue = runner.queue.concat([["sh", "-c", root._unitCode(on)]]);
+        runner.next();
     }
     function refreshBinds(): void {
         bindsProc.running = true;
+    }
+    function _read(binds: string): void {
+        try {
+            root.binds = JSON.parse(binds);
+        } catch (e) {
+            root.binds = [];
+        }
     }
 
     Component.onCompleted: probe.running = true
@@ -159,7 +180,7 @@ Singleton {
         }
     }
 
-    // the commands, one after the other
+    // the commands, one after the other; a function gives its own when its turn comes
     Process {
         id: runner
 
@@ -168,6 +189,8 @@ Singleton {
         function next(): void {
             if (running || !queue.length)
                 return;
+            if (typeof queue[0] === "function")
+                queue = queue[0]().concat(queue.slice(1));
             command = queue[0];
             queue = queue.slice(1);
             running = true;
@@ -176,15 +199,19 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 const t = text.trim();
-                if (t && t !== "ok")
+                if (runner.command.includes("binds"))
+                    root._read(t);
+                else if (t && t !== "ok")
                     console.warn("hyprseat pieces:", runner.command.join(" ").slice(0, 80), "→", t);
             }
         }
         onExited: {
-            if (queue.length)
+            if (queue.length) {
                 Qt.callLater(next);
-            else
+            } else {
                 root.refreshBinds();
+                unit.running = true;
+            }
         }
     }
 
@@ -193,13 +220,7 @@ Singleton {
 
         command: ["hyprctl", "binds", "-j"]
         stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    root.binds = JSON.parse(text);
-                } catch (e) {
-                    root.binds = [];
-                }
-            }
+            onStreamFinished: root._read(text)
         }
     }
 
@@ -210,7 +231,7 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 const t = text.trim();
-                root.autostart = t === "enabled" ? true : t === "disabled" ? false : null;
+                root.autostart = t === "enabled" ? true : t === "disabled" || t === "masked" ? false : null;
             }
         }
     }

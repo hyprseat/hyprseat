@@ -7,15 +7,19 @@ pub const VERSION: u32 = 1;
 pub const SOCKET: &str = "/run/hyprseat/api.sock";
 /// Largest datagram either side sends.
 pub const MAX_MESSAGE: usize = 64 * 1024;
+/// How many seconds whoever is signed in at a seat has to save when a setup stops it
+/// (`Op::SetupApply`): what the app gives with Stop.
+pub const GRACE: u32 = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
     Hello,
-    /// The USB devices, hubs and ports, and who holds what. Root and admins get all of them;
-    /// anyone else the devices of their own seats, those shared with them and those no seat
-    /// holds, and of what is shared only that it is shared with them (or with the main seat),
-    /// except for their own seats' devices: who else sees those is theirs to know.
+    /// The USB devices, hubs and ports, the Bluetooth keyboards and mice, and who holds what. Root
+    /// and admins get all of them, the paired Bluetooth ones that are off included; anyone else the
+    /// devices of their own seats, those shared with them and those no seat holds (of these, none
+    /// that is off), and of what is shared only that it is shared with them (or with the main
+    /// seat), except for their own seats' devices: who else sees those is theirs to know.
     Devices,
     /// The seats that run. Root and admins see each in full; anyone else their own seats (those
     /// they are signed in to) and of the others only what `SeatStatus::hidden` says.
@@ -95,6 +99,9 @@ pub enum Op {
         fs: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// The disk that was seen there (one of `Device::disks`): refused if it is another one now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disk: Option<u64>,
     },
     /// Opens again the caller's doors to the filesystems of a device they ejected, while the
     /// device is still theirs to use.
@@ -116,8 +123,8 @@ pub enum Op {
     /// The policy as the daemon applies it.
     Policy,
     /// Puts this computer's own login screen on Hyprseat's compositor (`on`), which lends the
-    /// seats their screens while nobody is signed in, or gives it back to SDDM; from the next time
-    /// it starts. For admins and root.
+    /// seats their screens while nobody is signed in, or gives it back to SDDM; once SDDM or the
+    /// computer restarts, or from the second sign-out. For admins and root.
     #[serde(rename = "login-screen")]
     LoginScreen {
         on: bool,
@@ -170,19 +177,26 @@ pub enum Op {
         starts: String,
     },
     /// Makes what runs what the setup says: seats not in it stop, its seats start (a seat of the
-    /// same name with other outputs, devices or user starts again), shares and audio as saved and
-    /// none other. Through the caller's display provider. For admins.
+    /// same name with other outputs or another user starts again; one that differs by its devices
+    /// gets and gives them while it runs), shares and audio as saved and none other. Whoever is
+    /// signed in at a seat that stops has `grace` seconds first, as with `stop` (1 to 600; `GRACE`
+    /// if absent), and the answer comes when all is done. With `plan` nothing is done: the answer
+    /// says which seats would stop. Through the caller's display provider. For admins.
     #[serde(rename = "setup-apply")]
     SetupApply {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grace: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plan: bool,
     },
     #[serde(rename = "setup-delete")]
     SetupDelete {
         name: String,
     },
     /// Changes a saved setup without running it: its name (`rename`), when it starts, and which of
-    /// its seats, shares and audio it keeps (those not named are dropped; absent: all kept).
-    /// For admins.
+    /// its seats, shares and audio it keeps (those not named are dropped; absent: all kept). A seat
+    /// named that is not in it and runs now joins it, as it runs. For admins.
     #[serde(rename = "setup-edit")]
     SetupEdit {
         name: String,
@@ -255,6 +269,17 @@ pub enum Op {
     Recover,
     /// The caller's notices of the last ten minutes (see `Notice`).
     Notices,
+}
+
+impl Op {
+    /// The seconds its answer may take beyond the service's own work: a setup waits for whoever
+    /// has something to save.
+    pub fn grace(&self) -> u64 {
+        match self {
+            Op::SetupApply { grace, .. } => grace.unwrap_or(GRACE).into(),
+            _ => 0,
+        }
+    }
 }
 
 /// Where a screen goes on a seat's desktop. A field absent stays as the desktop has the screen
@@ -343,8 +368,12 @@ pub struct KeyboardState {
 /// - "eject-request": `by` (an admin) wants to eject `name`, which has `files` open: once they are
 ///   closed it is ejected by itself;
 /// - "stopping": `by` stops `seat` at `until` (seconds since the epoch): save, or sign out now;
-/// - "device-added", "device-removed": `name` (`device`) arrived at or left `seat`;
-/// - "shared": the drive or device `name` is shared with `seat`, `readonly` or not.
+/// - "device-added", "device-removed": `name` (`device`) arrived at or left `seat`; `present` is
+///   false for one that is not there yet: it arrives when it is turned on or plugged in;
+/// - "shared": the drive or device `name` is shared with `seat`, `readonly` or not;
+/// - "peeked": a program of `by`'s at `seat` went for another screen's picture (`guard`): it was
+///   ended, and the desktop it was part of;
+/// - "not-started": `seat`, of the setup `name` that starts by itself, did not (`reason`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub id: u64,
@@ -365,6 +394,10 @@ pub struct Notice {
     pub until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readonly: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<bool>,
 }
 
 /// What a `watch` connection gets: `{"event": "seats"}`. The client asks the matching op again
@@ -444,7 +477,8 @@ pub struct ProviderRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
-    /// `<port>:<vendor>:<product>`, as `start` and `assign` take it (`<port>` alone claims the port).
+    /// `<port>:<vendor>:<product>`, as `start` and `assign` take it (`<port>` alone claims the
+    /// port); a Bluetooth device's is `bt:<address>`.
     pub id: String,
     pub name: String,
     /// "removable", "fixed" or "unknown".
@@ -453,7 +487,8 @@ pub struct Device {
     /// keyboard or pointer (`last`).
     pub selectable: bool,
     /// The main seat's last keyboard or pointer ("keyboard", "pointer"), or a hub with it: it
-    /// stays, the way back in, as the main seat's last screen does.
+    /// stays, the way back in, as the main seat's last screen does. With none connected, it is the
+    /// last of the paired Bluetooth ones that are off and nobody's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
     /// A hub: assigning it gives a seat everything plugged into it.
@@ -469,11 +504,18 @@ pub struct Device {
     /// claimed port with nothing on it.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Plugged in now. A seat's claim on a device that is not (or on an empty port) is listed
-    /// too, unplugged, with the name it had when it was last seen (a port: "port" first, then
-    /// the name and kinds of what was on it last).
+    /// Plugged in now (a Bluetooth device: connected). A seat's claim on a device that is not (or
+    /// on an empty port) is listed too, unplugged, with the name it had when it was last seen (a
+    /// port: "port" first, then the name and kinds of what was on it last). So is, to root and
+    /// admins, a Bluetooth keyboard or mouse that is paired with this computer and off, whether or
+    /// not a seat has it: an admin may give it to one before it is turned on.
     #[serde(default = "plugged")]
     pub present: bool,
+    /// A seat's Bluetooth device that is not paired with this computer any more, or only through an
+    /// adapter it no longer has (nor connected): it does not come back by being turned on, but once
+    /// it is paired again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpaired: bool,
     /// More about it, from what the kernel shows (plugged devices only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<About>,
@@ -481,6 +523,25 @@ pub struct Device {
     /// by the kernel. Moving either moves both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// What its seat has, or what is shared, when that is more than this device: the hub it is on, or
+    /// its port. `assign` and `share` go by that, for all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<String>,
+    /// A drive's disks: a stick has one, a card reader one for each slot. None yet in the first
+    /// moments after it is plugged in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<Disk>,
+}
+
+/// A disk of a drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    /// Which one it is: a number the kernel gives to no other until the computer restarts, not even
+    /// to a stick of the same model on the same port, or to the next card in a reader. `format`
+    /// takes it.
+    pub seq: u64,
+    /// Bytes; 0 while there is no card in the reader.
+    pub size: u64,
 }
 
 /// More about a device than its name (see `about`): only what it reports.
@@ -576,6 +637,17 @@ pub struct SetupSeat {
     pub user: Option<String>,
 }
 
+/// A seat that applying a setup stops.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupStop {
+    pub seat: String,
+    /// Who is signed in there now, if anybody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// It starts again, as the setup has it.
+    pub again: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupShare {
@@ -606,7 +678,7 @@ pub struct Audio {
 /// A filesystem the daemon has mounted, and its doors.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Media {
-    /// The claim it is on.
+    /// The drive it is on, as `devices` lists it.
     pub device: String,
     /// `/dev/sda1`.
     pub dev: String,
@@ -625,6 +697,33 @@ pub struct Media {
     /// An encrypted volume nobody unlocked: `unlock` opens it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// What keeps it from opening as it should: "unclean" (it was not ejected where it was used
+    /// last, or needs a repair: it is open, but nobody writes on it), "failed" (it does not open: a
+    /// repair may help), "unknown" (it is of a kind Hyprseat does not open), "held" (something still
+    /// has it open from before), "missing" (it is on several disks, and not all are plugged in),
+    /// "protected" (it opens only once its write protection is off), "restart" (this computer cannot
+    /// open it until it is restarted: its system was upgraded), "unrecognised" (`dev` is a disk
+    /// where nothing is recognised: new, encrypted or damaged). With `locked`: why what is in it did
+    /// not open when it was unlocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// With `locked` and a `problem`: the kind of what is in it (`apfs`; empty: not recognised).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
+}
+
+/// A `problem` of `Media`, in a line.
+pub fn problem_line(problem: &str) -> &'static str {
+    match problem {
+        "unclean" => "read-only: not ejected where it was used last, or in need of a repair",
+        "failed" => "does not open: it may need a repair",
+        "held" => "does not open: a program still has it open from before",
+        "missing" => "does not open: another disk of it is missing",
+        "protected" => "does not open while it is write-protected",
+        "restart" => "does not open until this computer is restarted: its system was upgraded",
+        "unrecognised" => "nothing on it is recognised: it may be new, encrypted or damaged",
+        _ => "does not open: Hyprseat does not know this kind",
+    }
 }
 
 /// A passphrase on its way to cryptsetup: never printed, wiped when dropped.
@@ -733,6 +832,10 @@ pub struct Response {
     /// daemon leaves it alone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_screen: Option<bool>,
+    /// `hello`: why that lends nothing (the display manager is not SDDM); absent when it does, or is
+    /// off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_screen_problem: Option<String>,
     /// `policy`, `policy-edit`: the policy now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy: Option<crate::policy::Policy>,
@@ -757,6 +860,9 @@ pub struct Response {
     /// `setup-apply`: what could not be done (the rest was).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problems: Option<Vec<String>>,
+    /// `setup-apply` with `plan`: the seats that would stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stops: Option<Vec<SetupStop>>,
     /// `identify`: the device used; absent if none was in time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identified: Option<Identified>,
@@ -787,6 +893,15 @@ pub struct Response {
     /// old one until restarted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated: Option<bool>,
+    /// `hello`: whether the seats are kept from the other screens' pictures (`guard`): "on", or why
+    /// they are not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<String>,
+    /// `hello`: the files that keep seat users off the whole computer (polkit's rule, the system
+    /// bus's policy) and are not there as this daemon writes them, or that the bus has not read;
+    /// empty when all is in place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unprotected: Option<Vec<String>>,
     /// `settings`: the known terminals installed here, in the order tried (`apps::TERMINALS`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminals: Option<Vec<String>>,

@@ -18,7 +18,7 @@ same pieces to their Hyprland.
 | Floating, centred window | a window rule: the Hyprseat window opens floating and centred, over the others, not in the tiling | `piece_window` |
 | Blur behind the panel | a layer rule: blur behind the panel, as your bar's panels | `piece_blur` |
 | Shortcuts | **Super+Alt+P** opens the panel, **Super+Alt+H** the window | `piece_keys`, `key_panel`, `key_window` |
-| Icon and panel at sign-in | the user unit `hyprseat-panel.service`, enabled | `piece_autostart` |
+| Icon and panel at sign-in | the user unit `hyprseat-panel.service`, on for everyone | the unit itself: off, it is masked for you alone (`systemctl --user mask`) |
 
 Always added, not a choice: no Hyprland animation on the panel and on the seat's name screens (they
 move by themselves; the panel comes out from under the bar), and their blur is of what is under

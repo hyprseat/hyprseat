@@ -75,9 +75,11 @@ Page {
         }
     ]
 
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
-        spacing: Theme.px(14)
+        columns: page.narrow ? 1 : 2
+        columnSpacing: Theme.px(14)
+        rowSpacing: Theme.px(14)
 
         // ---- the checks ----
         Card {
@@ -299,7 +301,7 @@ Page {
                         size: 13.5
                         color: Theme.onv
                         wrapMode: Text.Wrap
-                        text: T.tr("Brings back to the main seat the screens and devices no seat holds any more. The seats that are on stay as they are.")
+                        text: T.tr("Brings back to the main seat the devices no seat holds any more, and turns on the ports left off. The seats that are on stay as they are. A lent screen you take back from Screens.")
                     }
                     Btn {
                         visible: page.admin

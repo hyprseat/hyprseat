@@ -141,23 +141,30 @@ Singleton {
     // the primary for text on the inverse surface (snackbars)
     readonly property color inversePrimary: C.tone(C.toLch(roles.p).h, 36, roles.dark ? 40 : 80)
 
-    // the seats' colours: same lightness and chroma, the hue turned by the golden angle
-    // the seats' colours turn from the main desktop's palette, the same on every screen: an admin
-    // there says which (`settings.hue`), everyone else takes it
+    // the seats' colours: same lightness and chroma, the hue turned by the golden angle from the main
+    // desktop's palette, the same on every screen: an admin there says which (`settings.hue`),
+    // everyone else takes it
     readonly property int hue: Math.round(C.oklch(roles.p).h) % 360
     readonly property bool hueSays: Service.admin && Service.onMain
     readonly property var seatColours: C.seats(roles.p, roles.dark, hueSays || Service.settings.hue === undefined ? null : Service.settings.hue)
-    onHueChanged: tellHue()
-    onHueSaysChanged: tellHue()
-    function tellHue(): void {
-        if (root.hueSays && Service.up && Service.settings.hue !== root.hue)
-            Service.act("settings", { hue: root.hue });
-    }
+    onHueChanged: hueSettled.restart()
+    onHueSaysChanged: hueSettled.restart()
     Connections {
         target: Service
 
         function onSettingsChanged(): void {
-            root.tellHue();
+            hueSettled.restart();
+        }
+    }
+    // at the start the sources are read one after the other, each better than the one before: the
+    // seats are told the last one, and their colours change once
+    Timer {
+        id: hueSettled
+
+        interval: 700
+        onTriggered: {
+            if (root.hueSays && Service.up && Service.settings.hue !== root.hue)
+                Service.act("settings", { hue: root.hue });
         }
     }
     function seat(n: int): color {

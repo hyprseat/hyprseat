@@ -29,10 +29,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use hyprseatd::api::{self, Op, Request, Response};
-use hyprseatd::{desktop, unix};
+use hyprseatd::{desktop, i18n, secret, unix};
 use serde_json::{json, Value};
 
-use crate::{apple, i18n, recent, sessions, tray};
+use crate::{apple, recent, sessions, tray};
 
 /// The lines out, for what speaks of itself (the icon).
 static OUT: std::sync::OnceLock<Out> = std::sync::OnceLock::new();
@@ -68,15 +68,15 @@ fn ask_on(sock: &OwnedFd, op: Op, wait: Duration) -> Result<Response, String> {
         op,
     })
     .map_err(|e| e.to_string())?;
-    unix::send(sock, &req, &[]).map_err(|e| e.to_string())?;
-    let d = unix::recv(sock, api::MAX_MESSAGE, Some(wait)).map_err(|e| e.to_string())?;
+    let d = unix::ask(sock, &req, api::MAX_MESSAGE, Some(wait)).map_err(|e| e.to_string())?;
     if d.hangup() {
         return Err("Hyprseat's service hung up".into());
     }
     serde_json::from_slice(&d.data).map_err(|e| e.to_string())
 }
 
-/// An answer as the interface gets it: the refusal's message translated, the original kept.
+/// An answer as the interface gets it: the refusal's message translated, the original kept; what
+/// could not be done translated too.
 fn answer(id: &Value, r: Result<Value, String>) -> Value {
     let mut v = match r {
         Ok(v) => v,
@@ -86,6 +86,12 @@ fn answer(id: &Value, r: Result<Value, String>) -> Value {
         if let Some(m) = e.get("message").and_then(Value::as_str).map(String::from) {
             e.insert("raw".into(), json!(m));
             e.insert("message".into(), json!(i18n::service(&m)));
+        }
+    }
+    // what of a setup could not be done
+    if let Some(list) = v.get_mut("problems").and_then(Value::as_array_mut) {
+        for p in list {
+            *p = json!(i18n::service(p.as_str().unwrap_or_default()));
         }
     }
     if let Some(o) = v.as_object_mut() {
@@ -144,6 +150,10 @@ fn send_event(out: &Out, kind: &str, last_seats: &Mutex<Option<Vec<api::SeatStat
         }
     }
     let data = if r.ok {
+        let mut r = r;
+        for n in r.notices.iter_mut().flatten() {
+            n.reason = n.reason.take().map(|m| i18n::service(&m));
+        }
         let mut v = serde_json::to_value(&r).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
             o.remove("ok");
@@ -198,22 +208,36 @@ fn seats_changed(last: &mut Option<Vec<api::SeatStatus>>, now: &[api::SeatStatus
     *last = Some(now.to_vec());
 }
 
+/// A connection the service sends its events on. Err: why it does not, if that is what it says; None
+/// when it does not answer.
+fn watching() -> Result<OwnedFd, Option<String>> {
+    let sock = unix::connect(&socket()).map_err(|_| None)?;
+    let r = ask_on(&sock, Op::Watch, Duration::from_secs(10)).map_err(|_| None)?;
+    if r.ok {
+        Ok(sock)
+    } else {
+        Err(r.error.map(|e| e.message))
+    }
+}
+
 /// The watch connection: every kind once when the service is there, then each that changes;
-/// `service` when it goes and comes back.
+/// `service` when it goes and comes back, or refuses for another reason.
 fn watch(out: Out) {
     let last_seats = Arc::new(Mutex::new(None));
-    let mut up: Option<bool> = None;
+    // why it is down, as last said
+    let mut down: Option<Option<String>> = None;
     loop {
-        let sock = unix::connect(&socket())
-            .ok()
-            .filter(|s| ask_on(s, Op::Watch, Duration::from_secs(10)).is_ok_and(|r| r.ok));
-        let Some(sock) = sock else {
-            if up != Some(false) {
-                out.line(&json!({"event": "service", "data": {"up": false}}));
-                up = Some(false);
+        let sock = match watching() {
+            Ok(sock) => sock,
+            Err(why) => {
+                if down.as_ref() != Some(&why) {
+                    let said = why.as_deref().map(i18n::service);
+                    out.line(&json!({"event": "service", "data": {"up": false, "why": said}}));
+                    down = Some(why);
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
             }
-            std::thread::sleep(Duration::from_secs(2));
-            continue;
         };
         let hello = ask(Op::Hello, Duration::from_secs(10)).ok();
         out.line(&json!({"event": "service", "data": {
@@ -222,8 +246,9 @@ fn watch(out: Out) {
             "version": hello.as_ref().and_then(|h| h.version),
             "provider": hello.as_ref().and_then(|h| h.provider),
             "login_screen": hello.as_ref().and_then(|h| h.login_screen),
+            "login_screen_problem": hello.as_ref().and_then(|h| h.login_screen_problem.clone()),
         }}));
-        up = Some(true);
+        down = None;
         for kind in api::EVENTS {
             send_event(&out, kind, &last_seats);
         }
@@ -519,8 +544,8 @@ fn handle(req: Value) -> Value {
                             here.push(seat.clone());
                         }
                     }
-                    ask(r.op, Duration::from_secs(150))
-                        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                    let wait = Duration::from_secs(150 + r.op.grace());
+                    ask(r.op, wait).and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
                 }
             }
         }
@@ -568,6 +593,14 @@ pub fn run() -> std::process::ExitCode {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
+        }
+        // a stick's passphrase (`unlock`): from the first one on, no core dump of this process and
+        // no other program of the user's may show it. Not from the start: `hyprseat doctor` tells an
+        // interface that an upgrade left behind by reading what this process runs
+        if line.contains("\"passphrase\"") {
+            if let Err(e) = secret::undumpable() {
+                eprintln!("hyprseat-app: PR_SET_DUMPABLE: {e}");
+            }
         }
         let out = out.clone();
         match serde_json::from_str::<Value>(&line) {

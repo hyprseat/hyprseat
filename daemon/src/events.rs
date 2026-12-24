@@ -13,13 +13,15 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-/// At most this many `watch` connections per user, and in all.
+/// At most this many `watch` connections per user, and for everyone who is not an admin together:
+/// nobody can keep an admin's interface from hearing what changes.
 pub const PER_USER: usize = 8;
-pub const TOTAL: usize = 64;
+pub const OTHERS: usize = 64;
 
 struct Watcher {
     sock: OwnedFd,
     uid: u32,
+    admin: bool,
     pending: BTreeSet<&'static str>,
 }
 
@@ -29,6 +31,18 @@ struct Inner {
     /// A hash of the last description of each kind.
     last: BTreeMap<&'static str, u64>,
     quit: bool,
+}
+
+impl Inner {
+    fn room(&self, uid: u32, admin: bool) -> Result<(), String> {
+        if !admin && self.watchers.iter().filter(|w| !w.admin).count() >= OTHERS {
+            return Err("too many watchers".into());
+        }
+        if self.watchers.iter().filter(|w| w.uid == uid).count() >= PER_USER {
+            return Err(format!("at most {PER_USER} watchers per user"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -52,27 +66,22 @@ impl Events {
     }
 
     /// Adds a connection; refused past the limits.
-    pub fn add(&self, sock: OwnedFd, uid: u32) -> Result<(), String> {
-        self.room(uid)?;
+    pub fn add(&self, sock: OwnedFd, uid: u32, admin: bool) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
+        // one at a time: those who come together would all find the same place free
+        inner.room(uid, admin)?;
         inner.watchers.push(Watcher {
             sock,
             uid,
+            admin,
             pending: BTreeSet::new(),
         });
         Ok(())
     }
 
     /// Whether `uid` may add a connection now.
-    pub fn room(&self, uid: u32) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
-        if inner.watchers.len() >= TOTAL {
-            return Err("too many watchers".into());
-        }
-        if inner.watchers.iter().filter(|w| w.uid == uid).count() >= PER_USER {
-            return Err(format!("at most {PER_USER} watchers per user"));
-        }
-        Ok(())
+    pub fn room(&self, uid: u32, admin: bool) -> Result<(), String> {
+        self.inner.lock().unwrap().room(uid, admin)
     }
 
     /// Whether anyone is watching: if not, there is nothing to describe.
@@ -177,7 +186,7 @@ mod tests {
     fn changes_are_sent_once_and_merged() {
         let ev = Events::start();
         let (ours, theirs) = unix::seqpacket_pair().unwrap();
-        ev.add(ours, 1000).unwrap();
+        ev.add(ours, 1000, false).unwrap();
         ev.update("seats", &vec!["a"]);
         ev.update("seats", &vec!["a"]); // the same: nothing
         ev.update("seats", &vec!["a", "b"]);
@@ -191,16 +200,54 @@ mod tests {
     }
 
     #[test]
+    fn those_who_come_together_do_not_pass_the_limit() {
+        for _ in 0..50 {
+            let ev = Events::default();
+            let together = std::sync::Barrier::new(4 * PER_USER);
+            let (_theirs, ours): (Vec<_>, Vec<_>) = (0..4 * PER_USER)
+                .map(|_| unix::seqpacket_pair().unwrap())
+                .unzip();
+            let served = thread::scope(|s| {
+                let all: Vec<_> = ours
+                    .into_iter()
+                    .map(|sock| {
+                        s.spawn(|| {
+                            together.wait();
+                            ev.add(sock, 7, false).is_ok()
+                        })
+                    })
+                    .collect();
+                all.into_iter()
+                    .filter_map(|t| t.join().unwrap().then_some(()))
+                    .count()
+            });
+            assert_eq!(served, PER_USER);
+        }
+    }
+
+    #[test]
     fn limits_and_hangups() {
         let ev = Events::start();
         let mut keep = Vec::new();
         for _ in 0..PER_USER {
             let (a, b) = unix::seqpacket_pair().unwrap();
-            ev.add(a, 7).unwrap();
+            ev.add(a, 7, false).unwrap();
             keep.push(b);
         }
         let (a, _b) = unix::seqpacket_pair().unwrap();
-        assert!(ev.add(a, 7).is_err());
+        assert!(ev.add(a, 7, false).is_err());
+        // whatever all the others do, an admin's interface is told
+        for uid in 100.. {
+            let (a, b) = unix::seqpacket_pair().unwrap();
+            if ev.add(a, uid, false).is_err() {
+                break;
+            }
+            keep.push(b);
+        }
+        assert_eq!(keep.len(), OTHERS);
+        let (a, b) = unix::seqpacket_pair().unwrap();
+        ev.add(a, 1000, true).unwrap();
+        keep.push(b);
         keep.clear(); // they hang up
         ev.update("policy", &1);
         ev.update("policy", &2);

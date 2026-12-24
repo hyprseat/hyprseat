@@ -1,4 +1,4 @@
-//! Translations: the app's words in the user's language, from gettext catalogs (`gui/po/<lang>.po`)
+//! Translations: Hyprseat's words in the user's language, from gettext catalogs (`gui/po/<lang>.po`)
 //! built into the binary. The language is the one chosen in the app's settings (`choose`), else the
 //! first of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` that has a catalog; English is the source.
 //!
@@ -7,13 +7,14 @@
 //!
 //! The service (hyprseatd) speaks English; what it says when it refuses or fails is translated
 //! here too (`service`): the catalogs have its messages as `msgctxt "service"`, with their `{…}`
-//! holes as in its code, and a message is translated by the first of them it matches.
+//! holes as in its code, and a message is translated by the first of them it matches. The app does
+//! it for its user, the service itself for who stands at a login screen (the computer's language).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 /// The catalogs: language, .po text.
-const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../po/it.po"))];
+const CATALOGS: &[(&str, &str)] = &[("it", include_str!("../../gui/po/it.po"))];
 
 struct Catalog {
     /// Its language.

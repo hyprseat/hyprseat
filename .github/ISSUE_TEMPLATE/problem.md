@@ -16,3 +16,5 @@ the graphics cards, the devices and the service's last log lines. Account names,
 hardware addresses are replaced; it still names your devices and screens, so read it first.
 
 If it does not run: your graphics card and driver, `uname -r` and `pacman -Q | grep -i hypr`.
+
+A security problem? Not here: see SECURITY.md.

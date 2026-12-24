@@ -5,7 +5,8 @@
 # greeter's account, policy `lender`). SDDM runs it as its greeter account, in the greeter's
 # session on seat0, then starts its greeter in it.
 #
-# The keyboard layout is the system's (localectl's X11 layout), as SDDM's X11 login screen had.
+# The keyboard is the system's (localectl's X11 layout, with its options: the keys that change
+# layout), as SDDM's X11 login screen had.
 # Rollback: `sudo hyprseat login-screen off`, or remove /etc/sddm.conf.d/hyprseat.conf (SDDM reads
 # every file there, whatever its name: move it out of the directory, do not rename it in place).
 #
@@ -20,15 +21,16 @@ xkb() {
     sed -n "s/^[[:space:]]*Option[[:space:]]*\"$1\"[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
         "${HYPRSEAT_XKB_CONF:-/etc/X11/xorg.conf.d/00-keyboard.conf}" 2>/dev/null | head -n 1
 }
-# only plain XKB names go into the configuration
-plain() { case $1 in *[!A-Za-z0-9_,-]*) echo "" ;; *) echo "$1" ;; esac; }
+# only plain XKB names go into the configuration (an option's: grp:alt_shift_toggle)
+plain() { case $1 in *[!A-Za-z0-9_,:-]*) echo "" ;; *) echo "$1" ;; esac; }
 layout=$(plain "$(xkb XkbLayout)")
 variant=$(plain "$(xkb XkbVariant)")
 model=$(plain "$(xkb XkbModel)")
+options=$(plain "$(xkb XkbOptions)")
 
 compositor=$bin/Hyprland
 lend=1
-if ! "$compositor" --version >/dev/null 2>&1; then
+if ! LD_BIND_NOW=1 "$compositor" --version >/dev/null 2>&1; then
     echo "hyprseat-login-compositor: $compositor cannot start; the seats get no screens until Hyprseat is rebuilt (hyprseat doctor)" >&2
     lend=""
     if [ -x /usr/bin/Hyprland ] && /usr/bin/Hyprland --version >/dev/null 2>&1; then
@@ -53,7 +55,8 @@ umask 077
 cat >"$conf" <<EOF
 -- written by hyprseat-login-compositor: this computer's login screen
 hl.config({
-    input = { kb_layout = "${layout:-us}", kb_variant = "$variant", kb_model = "$model" },
+    input = { kb_layout = "${layout:-us}", kb_variant = "$variant", kb_model = "$model",
+              kb_options = "$options" },
     general = { gaps_in = 0, gaps_out = 0, border_size = 0 },
     decoration = { rounding = 0 },
     animations = { enabled = false },

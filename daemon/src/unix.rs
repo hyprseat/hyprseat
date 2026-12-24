@@ -1,14 +1,17 @@
 //! SOCK_SEQPACKET sockets: datagrams carrying file descriptors, and the identity of the peer.
 
-use std::io;
+use std::io::{self, Write};
 use std::mem;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
 /// Most descriptors one datagram may carry; more is a protocol error.
 pub const MAX_FDS: usize = 4;
+/// Most a datagram can carry at all (the kernel's SCM_MAX_FD).
+const EVERY_FD: usize = 253;
 
 /// Who is at the other end of a socket, as the kernel saw it when the connection was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +145,55 @@ pub fn accept(listener: &impl AsRawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// A program's stream socket, connected within `timeout`; every read and write waits as long. What
+/// listens there may be anybody's, and never accept: a plain connect waits for ever then.
+pub fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    let addr = address(path)?;
+    // SAFETY: a plain call.
+    let fd =
+        check(unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) })?;
+    // SAFETY: freshly opened, nobody else's.
+    let s = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    s.set_read_timeout(Some(timeout))?;
+    // connect waits as long as a write
+    s.set_write_timeout(Some(timeout))?;
+    // SAFETY: addr is a valid sockaddr_un.
+    check(unsafe {
+        libc::connect(
+            s.as_raw_fd(),
+            (&raw const addr).cast(),
+            mem::size_of::<libc::sockaddr_un>() as _,
+        )
+    })?;
+    Ok(s)
+}
+
+/// What is written here is in the system's journal, as `name`'s and of whoever asks for it, at the
+/// syslog `level` given: what libsystemd's sd_journal_stream_fd does.
+pub fn journal(name: &str, level: u8) -> io::Result<OwnedFd> {
+    let mut s = connect_within(
+        Path::new("/run/systemd/journal/stdout"),
+        Duration::from_secs(1),
+    )?;
+    s.shutdown(std::net::Shutdown::Read)?;
+    // no unit; no level at the start of each line; not to syslog, kmsg, the console
+    s.write_all(format!("{name}\n\n{level}\n0\n0\n0\n0\n").as_bytes())?;
+    Ok(s.into())
+}
+
+/// How many descriptors this process, and what it starts, may have open: `most`, or what it is
+/// allowed if that is less.
+pub fn limit_files(most: u64) -> io::Result<()> {
+    // SAFETY: rlimit is plain data, and a valid one for both calls.
+    unsafe {
+        let mut l: libc::rlimit = mem::zeroed();
+        check(libc::getrlimit(libc::RLIMIT_NOFILE, &mut l))?;
+        l.rlim_cur = most.min(l.rlim_max);
+        check(libc::setrlimit(libc::RLIMIT_NOFILE, &l))?;
+    }
+    Ok(())
+}
+
 pub fn connect(path: &Path) -> io::Result<OwnedFd> {
     let addr = address(path)?;
     let fd = seqpacket()?;
@@ -185,6 +237,21 @@ const fn cmsg_space(n: usize) -> usize {
 
 /// Sends one datagram with `fds` attached.
 pub fn send(sock: &impl AsRawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
+    send_with(sock, data, fds, 0)
+}
+
+/// As `send`, without waiting for whoever reads nothing: `WouldBlock` once there is no more room for
+/// what they have not read.
+pub fn send_now(sock: &impl AsRawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
+    send_with(sock, data, fds, libc::MSG_DONTWAIT)
+}
+
+fn send_with(
+    sock: &impl AsRawFd,
+    data: &[u8],
+    fds: &[RawFd],
+    flags: libc::c_int,
+) -> io::Result<()> {
     if fds.len() > MAX_FDS {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -218,7 +285,7 @@ pub fn send(sock: &impl AsRawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
     }
     loop {
         // SAFETY: msg is fully initialized above.
-        let n = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) };
+        let n = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, libc::MSG_NOSIGNAL | flags) };
         if n >= 0 {
             return if n as usize == data.len() {
                 Ok(())
@@ -230,6 +297,26 @@ pub fn send(sock: &impl AsRawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
         if e.kind() != io::ErrorKind::Interrupted {
             return Err(e);
         }
+    }
+}
+
+/// Sends a request to the service and waits for the answer. Who has too many connections is answered
+/// before they ask, and what they ask is not read: that much is no failure.
+pub fn ask(
+    sock: &impl AsRawFd,
+    request: &[u8],
+    max: usize,
+    timeout: Option<Duration>,
+) -> io::Result<Datagram> {
+    use io::ErrorKind::{BrokenPipe, ConnectionReset};
+    match send(sock, request, &[]) {
+        Err(e) if !matches!(e.kind(), BrokenPipe | ConnectionReset) => return Err(e),
+        _ => {}
+    }
+    match recv(sock, max, timeout) {
+        // said once, before what is there to read
+        Err(e) if e.kind() == ConnectionReset => recv(sock, max, timeout),
+        r => r,
     }
 }
 
@@ -271,15 +358,112 @@ pub fn readable(sock: &impl AsRawFd, timeout: Option<Duration>) -> io::Result<bo
 
 /// Receives one datagram of at most `max` bytes, waiting up to `timeout` (None: forever).
 pub fn recv(sock: &impl AsRawFd, max: usize, timeout: Option<Duration>) -> io::Result<Datagram> {
+    let mut d = receive::<{ cmsg_space(MAX_FDS) }>(sock, max, timeout)?;
+    if d.truncated {
+        d.fds.clear();
+    }
+    Ok(d)
+}
+
+/// As `recv`, from somebody who has no descriptors to send: true if there were, and they are gone
+/// (`Apart`). All are taken, since the kernel closes here too those there is no room for.
+pub fn recv_plain(
+    sock: &impl AsRawFd,
+    max: usize,
+    timeout: Option<Duration>,
+) -> io::Result<(Datagram, bool)> {
+    let mut d = receive::<{ cmsg_space(EVERY_FD) }>(sock, max, timeout)?;
+    let fds = mem::take(&mut d.fds);
+    let any = !fds.is_empty();
+    if any {
+        drop(Apart::new(fds));
+    }
+    Ok((d, any))
+}
+
+/// What somebody else made, or a socket they can put it in, which closes it with what was not read:
+/// closed on a thread of its own. Closing can wait for whoever made it, for as long as they like (a TCP
+/// socket that lingers, a file of their own FUSE filesystem).
+pub struct Apart<T: Send + 'static>(Option<T>);
+
+impl<T: Send + 'static> Apart<T> {
+    pub fn new(what: T) -> Self {
+        Apart(Some(what))
+    }
+}
+
+impl<T: Send + 'static> std::ops::Deref for Apart<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // (there until it is dropped)
+        self.0.as_ref().expect("kept")
+    }
+}
+
+impl<T: AsRawFd + Send + 'static> AsRawFd for Apart<T> {
+    fn as_raw_fd(&self) -> RawFd {
+        (**self).as_raw_fd()
+    }
+}
+
+impl<T: Send + 'static> Drop for Apart<T> {
+    fn drop(&mut self) {
+        let what = self.0.take();
+        let _ = std::thread::Builder::new()
+            .name("closing".into())
+            .stack_size(64 << 10)
+            .spawn(move || drop(what));
+    }
+}
+
+/// A stream on which somebody who has only bytes to say answers (a compositor's IPC socket). What
+/// they attach is taken and closed as in `recv_plain`: a plain read would close it here.
+pub struct Answers(Apart<UnixStream>);
+
+impl Answers {
+    pub fn of(stream: UnixStream) -> Self {
+        Answers(Apart::new(stream))
+    }
+}
+
+impl io::Read for Answers {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let (n, fds, _) = take::<{ cmsg_space(EVERY_FD) }>(&*self.0, buf)?;
+        if !fds.is_empty() {
+            drop(Apart::new(fds));
+        }
+        Ok(n)
+    }
+}
+
+fn receive<const CONTROL: usize>(
+    sock: &impl AsRawFd,
+    max: usize,
+    timeout: Option<Duration>,
+) -> io::Result<Datagram> {
     if !readable(sock, timeout)? {
         return Err(io::Error::new(io::ErrorKind::TimedOut, "no reply"));
     }
     let mut data = vec![0u8; max];
+    let (n, fds, truncated) = take::<CONTROL>(sock, &mut data)?;
+    data.truncate(n);
+    Ok(Datagram {
+        data,
+        fds,
+        truncated,
+    })
+}
+
+/// Reads into `data`: how much, the descriptors that came with it, and whether any of it did not fit.
+fn take<const CONTROL: usize>(
+    sock: &impl AsRawFd,
+    data: &mut [u8],
+) -> io::Result<(usize, Vec<OwnedFd>, bool)> {
     let mut iov = libc::iovec {
         iov_base: data.as_mut_ptr().cast(),
         iov_len: data.len(),
     };
-    let mut control = [0u8; cmsg_space(MAX_FDS)];
+    let mut control = [0u8; CONTROL];
     // SAFETY: as in send.
     let mut msg: libc::msghdr = unsafe { mem::zeroed() };
     msg.msg_iov = &mut iov;
@@ -313,20 +497,21 @@ pub fn recv(sock: &impl AsRawFd, max: usize, timeout: Option<Duration>) -> io::R
         }
     }
     let truncated = msg.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0;
-    data.truncate(n);
-    if truncated {
-        fds.clear();
-    }
-    Ok(Datagram {
-        data,
-        fds,
-        truncated,
-    })
+    Ok((n, fds, truncated))
 }
 
 /// udev's event stream (netlink, the group libudev's monitors read): one message per device event,
 /// after udev has applied its rules. Only root may send to it; we read it as a hint to look again.
 pub fn udev_monitor() -> io::Result<OwnedFd> {
+    uevents(2)
+}
+
+/// The same events as the kernel sends them, before udev has seen them.
+pub fn kernel_monitor() -> io::Result<OwnedFd> {
+    uevents(1)
+}
+
+fn uevents(group: u32) -> io::Result<OwnedFd> {
     // SAFETY: plain socket creation; the result is checked.
     let fd = unsafe {
         libc::socket(
@@ -343,8 +528,8 @@ pub fn udev_monitor() -> io::Result<OwnedFd> {
     // SAFETY: sockaddr_nl is plain data.
     let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     addr.nl_family = libc::AF_NETLINK as _;
-    addr.nl_groups = 2; // udev's (1 is the kernel's, before udev)
-                        // SAFETY: a valid address of the right size.
+    addr.nl_groups = group;
+    // SAFETY: a valid address of the right size.
     let r = unsafe {
         libc::bind(
             fd.as_raw_fd(),
@@ -360,18 +545,66 @@ pub fn udev_monitor() -> io::Result<OwnedFd> {
 
 /// Reads every pending message of a udev monitor; true if one is about an input device.
 pub fn udev_input_events(fd: &OwnedFd) -> bool {
+    pending(fd, |m| has(m, b"SUBSYSTEM=input"))
+}
+
+/// The same; true if one is about an input device, or a USB one: a half of a hub may come with nothing
+/// on it.
+pub fn udev_events(fd: &OwnedFd) -> bool {
+    pending(fd, of_a_device)
+}
+
+/// Sleeps for `time`, or until a monitor tells that the card in a reader was taken out or changed.
+pub fn sleep_or_card(monitor: Option<&OwnedFd>, time: std::time::Duration) {
+    let Some(fd) = monitor else {
+        std::thread::sleep(time);
+        return;
+    };
+    let end = std::time::Instant::now() + time;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let mut p = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        unsafe { libc::poll(&mut p, 1, left.as_millis() as i32 + 1) };
+        if p.revents != 0 && pending(fd, |m| has(m, b"DISK_MEDIA_CHANGE=1")) {
+            return;
+        }
+    }
+}
+
+/// Reads every pending message of a udev monitor; true if one is `wanted`.
+fn pending(fd: &OwnedFd, wanted: impl Fn(&[u8]) -> bool) -> bool {
     let mut any = false;
     let mut buf = vec![0u8; 8192];
     loop {
         // SAFETY: reading into our own buffer.
         let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS) {
+            any = true; // more came than we could keep: one of those may have been
+            continue;
+        }
         if n <= 0 {
             return any;
         }
-        any |= buf[..n as usize]
-            .split(|b| *b == 0)
-            .any(|kv| kv == b"SUBSYSTEM=input");
+        any |= wanted(&buf[..n as usize]);
     }
+}
+
+/// Whether a message of udev's has this property (`KEY=value`).
+fn has(message: &[u8], property: &[u8]) -> bool {
+    message.split(|b| *b == 0).any(|kv| kv == property)
+}
+
+/// Whether a message of udev's is about an input device or a USB one (not each of its interfaces).
+fn of_a_device(m: &[u8]) -> bool {
+    has(m, b"SUBSYSTEM=input") || has(m, b"SUBSYSTEM=usb") && has(m, b"DEVTYPE=usb_device")
 }
 
 /// Whether process `pid`'s program was replaced on disk by a different one since it started (an
@@ -410,5 +643,37 @@ fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
         if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
             return false;
         }
+    }
+}
+
+/// A program that listens at `path` and accepts nobody, its queue full: until what is returned goes.
+#[cfg(test)]
+pub(crate) fn listens_to_nobody(path: &Path) -> Vec<OwnedFd> {
+    let mut held = vec![listen_stream(path, 0o600).unwrap()];
+    while let Ok(s) = connect_within(path, Duration::from_millis(100)) {
+        held.push(s.into());
+    }
+    held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_half_of_a_hub_with_nothing_on_it_is_heard_too() {
+        let of = |kvs: &[&str]| of_a_device(format!("libudev\0{}\0", kvs.join("\0")).as_bytes());
+        assert!(of(&[
+            "ACTION=add",
+            "SUBSYSTEM=input",
+            "DEVNAME=/dev/input/event3"
+        ]));
+        assert!(of(&["ACTION=add", "SUBSYSTEM=usb", "DEVTYPE=usb_device"]));
+        assert!(!of(&[
+            "ACTION=add",
+            "SUBSYSTEM=usb",
+            "DEVTYPE=usb_interface"
+        ]));
+        assert!(!of(&["ACTION=add", "SUBSYSTEM=block", "DEVTYPE=disk"]));
     }
 }

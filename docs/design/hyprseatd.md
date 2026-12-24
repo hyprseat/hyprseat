@@ -26,7 +26,8 @@ anything in between dies.
 
 - **API socket** `/run/hyprseat/api.sock`, `SOCK_SEQPACKET`, one JSON object per datagram
   (`{"v": 1, "op": ...}`), file descriptors by `SCM_RIGHTS`. Callers are identified by
-  `SO_PEERCRED`; what they may do comes from the policy, never from the request.
+  `SO_PEERCRED`; what they may do comes from the policy, never from the request. Every account of
+  the computer may ask; how many connections each may have is in security.md.
 - **Lease.** Only a client of A's compositor can hold a DRM lease of A's output, and the lease
   dies with that client. So the lease holder stays the agent, running as A in A's session. Since M3
   the session's display provider (`hyprseat provide`, see `m3.md`) starts it when the daemon asks,
@@ -35,13 +36,16 @@ anything in between dies.
   to the agent exactly as the M1 tests do, and validates the lease fd it receives (a DRM lease of
   the requested connector).
 - **Input.** `hyprseatd::input`: runtime udev rule + software unplug of the port (see
-  `daemon/src/input.rs`). Evdev descriptors go to B through `INPUT_ADD`; the daemon keeps its copy
-  and can revoke it.
+  `daemon/src/input.rs`). Evdev descriptors go to B through `INPUT_ADD`, held (`EVIOCGRAB`) so that
+  B alone gets what they send, not the kernel's text console too (`security.md`); the daemon keeps
+  its copy and can revoke it, as it does at once with one B declines.
 - **Audio.** `hyprseatd::broker` (M4, `m4.md`): the daemon runs the audio broker (PipeWire,
   WirePlumber and pipewire-pulse as `hyprseat-audio`, configs in `packaging/audio`, sockets in
   `/run/hyprseat-audio`), gives it the HDMI cards of discrete GPUs (`72-hyprseat-audio.rules`), and
   while a user is on a seat runs a bridge that brings the seat's output audio into the user's own
-  PipeWire. Without the `hyprseat-audio` account there is no broker (`--audio none` too).
+  PipeWire. Without the `hyprseat-audio` account there is no broker (`--audio none` too). What its
+  programs say is in the journal: `hyprseat-audio-pipewire`, `-wireplumber`, `-pipewire-pulse`, and
+  `hyprseat-audio-bridge-seat-hyprseat-<name>` for a seat's bridge.
 - **Storage.** `hyprseatd::storage` (M4, `m4.md`): filesystems of seats and shares are mounted once
   in `/run/hyprseat/media` (root's) and shown to each user who may use them through an idmapped
   door in `/run/media/<user>` (`--user-media` elsewhere, for tests). Shared devices live in the
@@ -53,9 +57,30 @@ anything in between dies.
   session when B exits. A helper and not the daemon, because `pam_systemd` moves its caller into
   the new session: the session's leader must be a process that lives and dies with B. The daemon
   watches the helper; killing its process group ends B too. B's config is in
-  `/run/hyprseat/<uid>/` (one seat per user), its output in `/run/hyprseat/seat-hyprseat-<name>.log`
-  (root's, kept until the seat starts again). The seat is not yet a logind seat (no
+  `/run/hyprseat/<uid>/` (one seat per user). The seat is not yet a logind seat (no
   `master-of-seat` device): the session has none.
+
+  The session has what one from SDDM would: `SHELL`, and what the user's login shell sets
+  (`/etc/profile`, `~/.profile` and the like): the environment (PATH, flatpak's directories), the
+  umask and the limits (`ulimit`). The helper runs that shell first, only to read what it ends with:
+  one that fails, or takes more than five seconds, costs the session what it would have set, and
+  nobody is kept out. The language is the one those files find, which on Arch is the user's
+  (`~/.config/locale.conf`), else the computer's; where they say none it is the daemon's own (`LANG`,
+  `LANGUAGE` and `LC_*`, which systemd gives its services). One or the other, whole: half of each
+  would be nobody's. The panel starts with the compositor's environment, in `/`, and goes home by
+  itself: a home may be a file system that answers nothing (FUSE), and only its user is to wait there.
+  The cards on the seat's screens have of it only the language and where its settings are.
+
+  What B writes goes to the system's journal, as the user's and named after the seat
+  (`journalctl -t seat-hyprseat-<name>`): the journal limits it, where a file of root's on /run
+  would have let a user fill it. Hyprland gives the programs it starts `/dev/null`: what those print
+  is nowhere. In `/run/hyprseat/` there are the helper's own words (`seat-hyprseat-<name>.log`) and
+  the login screen's (`….greeter.log`).
+
+  A helper asked to end gives B 2.5 seconds, then kills it, ends what is left in the session and
+  closes it. One that has not done so in five is killed with its process group. However it ended, the
+  daemon then kills what is left of the session through its cgroup: the guard's kill takes the helper
+  too, and programs that left the group would stay when nobody is there.
 
 ### What the daemon trusts
 - The agent fd comes from the requesting primary user, and so does whatever the agent sends: the
@@ -81,7 +106,8 @@ admin = alice
 user = bob
 # the account login screens run as
 greeter = hyprseat-greeter
-# ports allowed although the firmware does not report them removable (never fixed ones)
+# ports allowed although the firmware does not report them removable (never fixed ones); of the two
+# ports of a USB 3 connector, either is for both
 allow-port = 5-1
 ```
 
@@ -115,9 +141,9 @@ The daemon keeps no state that the system does not already show:
 - If A dies, its leases die with its DRM master; the seat keeps B running headless and asks A's
   next display provider for the output (`m3.md`).
 - Isolated input is the only thing that outlives it: the rule files
-  `/run/udev/rules.d/72-seat-hyprseat-*.rules`. They name their devices, so at startup the daemon
-  releases every device of every seat it does not run. They live in `/run`: a reboot also clears
-  them, and the devices then enumerate normally.
+  `/run/udev/rules.d/72-seat-hyprseat-*.rules`. They name their devices (root's only, for that), so
+  at startup the daemon releases every device of every seat it does not run. They live in `/run`: a
+  reboot also clears them, and the devices then enumerate normally.
 
 The rule files are the journal: they name their devices, and the real state (the running
 compositors, the logind sessions, the mounts) is the rest of it.
@@ -139,36 +165,47 @@ credentials, the policy.
 
 | op | from | does |
 |---|---|---|
-| `hello` | anyone | protocol version, daemon version, whether the caller has a display provider |
-| `devices` | anyone | USB devices: port, id, name, removable, seat holding it, what each is (`kinds`); a seat's claims with nothing plugged too (`present: false`), named as last seen |
-| `status` | anyone | seats: name, user, outputs, devices, state, number and colour (the same for everyone, kept in `memory.json`), `stopping` when a stop with grace is pending |
-| `provide` | an admin | the connection becomes the caller's display provider (`m3.md`) |
-| `start` | an admin with a provider | `{seat, outputs, devices, user?}`: isolates, leases (the outputs connected now, the others as they are connected), shows the login screen (or starts `user`'s desktop) |
-| `stop` | the user who started it, or root | `{seat, grace?}`: stops B, releases input, ends the lease; with `grace`, whoever is signed in gets a notice and that long (or until they sign out) |
-| `recover` | an admin, or root | releases input no seat holds, enables ports a replug left disabled |
-| `assign` | the seats' owner, or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
+| `hello` | anyone | protocol version, daemon version, whether the caller has a display provider, whether the login screen lends the screens (`login_screen`) and why one that is on lends nothing (`login_screen_problem`, see `arbiter.md`), whether an upgrade replaced the daemon's program since it started (`updated`), the files that keep seat users off the computer and are not in place or not read (`unprotected`, see `security.md`), whether the seats are kept from the other screens' pictures (`guard`: "on", or why not; `security.md`) |
+| `devices` | anyone | USB devices, and Bluetooth keyboards and mice (`bt:<address>`): port or address, id, name, removable, seat holding it, what each is (`kinds`); a seat's claims with nothing plugged too (`present: false`), named as last seen; a drive's `disks`, and the `claim` it is held or shared with (`m4.md`). All of them for admins and root, the paired Bluetooth ones that are off too (`present: false`, see below); for anyone else those of their own seats, shared with them, or no seat's |
+| `status` | anyone | seats: name, user, outputs, devices, state, number and colour (the same for everyone, kept in `memory.json`), `stopping` when a stop with grace is pending. Each in full for admins and root; for anyone else their own seats, and of the others the name, number, colour and state (`hidden: true`) |
+| `provide` | an admin, or the policy's `lender` | the connection becomes the caller's display provider (`m3.md`), or the login screen's (`arbiter.md`) |
+| `start` | an admin with a provider, or while the login screen lends | `{seat, outputs, devices, user?}`: isolates, leases (the outputs connected now, the others as they are connected), shows the login screen (or starts `user`'s desktop) |
+| `stop` | the admin who started it (a setup's owner, for a seat it started by itself), or root | `{seat, grace?}`: stops B, releases input, ends the lease; with `grace`, whoever is signed in gets a notice and that long (or until they sign out) |
+| `recover` | an admin, the `lender`, or root | releases input no seat holds, enables ports a replug left disabled |
+| `assign` | the admin who started the seats it leaves and reaches (of a shared device, who shared it), or root | `{device, seat?}`: moves a device to a running seat, or back to the owner's own seat without `seat`, at once (revoked from the compositor that had it, rules rewritten, the device replugged) |
+| `share` | the admin who started the seats named and the one it leaves (of a shared device, who shared it), or root | `{device, with}`: shares a device with the seats named (`seat0`: the caller's own session; `:ro`: its storage read-only) and nobody else; an empty `with` ends the share (`m4.md`) |
 | `policy` | anyone | the policy the daemon applies |
 | `policy-edit` | an admin, or root | `{add, role, name}`: checked, written, applied to what starts next |
-| `outputs` | anyone | connectors: monitor plugged, driven, its maker, model and size (`size_mm`), the seat holding it (`m5.md`) |
+| `login-screen` | an admin, or root | `{on}`: puts this computer's login screen on Hyprseat's compositor, which lends the seats their screens while nobody is signed in, or gives it back to SDDM (`arbiter.md`) |
+| `outputs` | anyone | connectors: monitor plugged, driven, its maker, model and size (`size_mm`), the seat holding it (`m5.md`). All of them for admins and root; for anyone else those of their own seats, or no seat's |
 | `show` | an admin, root, the seat's user | `{output, seconds?}`: the seat's name on that screen for a few seconds; a free screen (admins) lit with its own name, through a lease (m5.md) |
 | `watch` | anyone | the connection becomes an event stream: `{"event": kind}` when an op's answer changes |
-| `media`, `share`, `audio` | see `m4.md` | |
-| `eject` | whoever has a door; admins for others | `{device, force?, user?, wait?}` (the CLI also takes a path in the stick): refused while something is open there, naming the programs and the files (`open`), unless `force`; with `wait`, the door's user gets a notice and it is ejected once they close them |
+| `media` | anyone | the filesystems mounted for seats and shares, who has a door to each and what is open there; the locked volumes; the sticks ejected that are still plugged (`m4.md`). All of them for admins and root; for anyone else those they have a door to, and their door alone |
+| `eject` | whoever has a door; an admin or root for someone else's | `{device, force?, user?, wait?}` (the CLI also takes a path in the stick): refused while something is open there, naming the programs and the files (`open`), unless `force`; with `wait`, the door's user gets a notice and it is ejected once they close them |
 | `mount` | whoever ejected | `{device}`: their doors open again, while the device is still theirs |
-| `identify` | an admin, or root | `{exclude?, seconds?, held?}`: the free device used next, and its kind; with `held`, devices of seats and shares too, and whose |
-| `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving or leaving, a share |
-| `setups`, `setup-save`, `setup-apply`, `setup-delete` | anyone lists; admins change | setups (`m5.md`) |
-| `setup-edit` | an admin | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named |
-| `settings` | anyone reads; admins and root change | `{transition?, notices?, hue?}`: what holds for the whole computer (`memory.json`); `hue` (0–359), the main desktop's palette the seats' colours turn from, as an admin's interface says it |
+| `unlock` | an admin, root, whoever has a door to it | `{device, volume?, passphrase}`: unlocks an encrypted (LUKS) volume of a drive on a seat or shared (`volume`, `/dev/sdb1`, when it has several); what is in it is then mounted as any drive (`m4.md`) |
+| `format` | an admin, root, a seat's user on the seat's own stick | `{device, disk?, fs?, label?}`: erases that disk of the drive (`disk`, the `seq` seen in `devices`: refused if it is another one now) and makes one filesystem (`exfat`, else `vfat` or `ext4`); refused while something is open there (`m4.md`) |
+| `audio` | an admin, or root | `{output?, to?}`: where each output's sound goes; with `output`, first sends it to a seat the caller started (root: any) or to the admins (`seat0`), or without `to` lets it follow its monitor again (`m4.md`) |
+| `identify` | an admin, or root | `{exclude?, seconds?, held?}`: the free device used next, one that connects while it waits too, and its kind; with `held`, devices of seats and shares too, and whose (what a seat's sends stays its compositor's alone) |
+| `notices` | anyone | the caller's notices of the last ten minutes: a drive to unplug, an eject asked by an admin, their seat stopping, a device arriving (`present: false`: off or unplugged, it arrives later) or leaving, a share; for an admin, a seat of a setup that did not start by itself, and of the last day a program at one of their seats that showed another screen's picture (`peeked`); these two are sent also with the notices to the seats off |
+| `setups` | an admin, or root; the others none, `visible: false` | the saved setups, and the one that runs now (`current`): they say who sits where (`m5.md`) |
+| `setup-save` | an admin | `{name, seats, shares?, audio?, starts}`: what runs now (the seats, shares and outputs' sound named), saved, to be started for the caller; `starts`: `manual`, `login` or `outputs` |
+| `setup-apply` | an admin | `{name, grace?, plan?}`: makes what runs what the setup says; whoever is signed in at a seat that stops has `grace` seconds first (60 if absent); with `plan` it does nothing, and answers with the seats that would stop. It answers with what could not be done too (`problems`) |
+| `setup-delete` | an admin, or root | forgets one |
+| `setup-edit` | an admin, or root | `{name, rename?, starts?, seats?, shares?, audio?}`: a saved setup changed without running it; it keeps only what is named, and a seat named that is not in it but runs now joins it, as it runs (the last step of New seat) |
+| `settings` | anyone reads; admins and root change | `{transition?, notices?, countdown?, hue?, terminal?}`: what holds for the whole computer (`memory.json`): the screens with a seat's name between its desktops, the notices at the seats, the countdown at a seat asked to stop, the terminal of Hyprseat's desktop (an installed program; `""`: the first found); `hue` (0–359), the main desktop's palette the seats' colours turn from, as an admin's interface says it. It answers with the terminals installed too |
 | `seat-colour` | an admin, or root | `{seat, colour}`: one of the 16 seat colours, for a seat running or not yet |
 | `layout` | an admin, root, the user signed in at the seat | `{seat, output?, place?, forget?}`: where the seat's screens go on its desktop (`place`: `mode`, `position`, `scale`, `transform`; a field absent stays as the desktop has it), kept in `memory.json`; answers with what is kept, the screens as the desktop has them, and those its user's configuration places (see below) |
+| `keyboard` | anyone reads; an admin, root, the user signed in at the seat change | `{seat, layout?, variant?, forget?}`: the seat's keyboard layout (XKB's names; `forget`: the computer's), kept in `memory.json`, at its login screen and in Hyprseat's desktop; a user's own configuration says its own |
 
 Requests are `{"v": 1, "op": ..., <fields>}`; an unknown field is a protocol error. A seat ends
 when it is stopped, when B exits, or when the daemon gets `SIGTERM`; losing the agent only leaves
 it waiting for its outputs (`status` says `waiting`). `SIGTERM` stops every seat cleanly, so nothing
 is left for recovery.
 
-Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`.
+Errors: `{"ok": false, "error": {"kind": "refused"|"failed"|"protocol", "message": ...}}`. Who may have
+no more connections (security.md) is `refused` as they connect, then hung up on: a client whose
+request could not be sent, or whose connection was reset, still has that answer to read (`unix::ask`).
 
 ### Compatibility
 API v1 only grows, from 1.0 on:
@@ -221,18 +258,23 @@ screens are.
 ## A desktop for someone without their own
 
 A seat's compositor is Hyprland with the user's own configuration. Without one
-(`~/.config/hypr/hyprland.lua`, or an older `hyprland.conf`), Hyprland would write its example in
-their home, which starts kitty, dolphin and hyprlauncher whether installed or not. Instead the
-daemon writes Hyprseat's desktop (`apps::desktop_config`, root's, 0644, `<seat>.desktop.lua` in its
-runtime directory) and starts Hyprland with `--config` on it: the keyboard of the computer
-(localectl: `/etc/vconsole.conf`, else Xorg's `00-keyboard.conf`), the usual window and
-workspace keys, and three keys through `hyprseat-app`: `--launcher` (the interface's app launcher,
-also opened at the start), `--terminal` (the setting `terminal`, else the first of
-`apps::TERMINALS` installed in /usr/local/bin or /usr/bin) and `--browser` (the user's default for
-https through GIO, else the first of `apps::BROWSERS`). Only with Hyprseat's interface (`--panel`):
-without it there is no launcher, and Hyprland keeps its own behaviour. The setting holds a
-program's name (letters, digits, `.`, `_`, `+`, `-`), installed when set; the user's session runs
-it as them. The login screen's compositor gets the same keyboard.
+(`hypr/hyprland.lua` in `$XDG_CONFIG_HOME` or `~/.config`; an older `hyprland.conf` is none:
+Hyprland no longer reads it), Hyprland would write its example in their home, which starts kitty, dolphin and hyprlauncher whether installed
+or not. Instead the daemon writes Hyprseat's desktop (`apps::desktop_config`, root's, 0644,
+`<seat>.desktop.lua` in its runtime directory) for every session, and the helper starts Hyprland with
+`--config` on it if they have none of their own. It looks as the user, with their session's
+environment: root does not go into homes, which may not even be there before the login. If they have
+one, or it cannot tell, it removes the file: so the daemon knows whose configuration runs.
+
+It has the keyboard of the computer (localectl: `/etc/vconsole.conf`, else Xorg's
+`00-keyboard.conf`), the usual window and workspace keys, what KDE's wallet needs to open with the
+login (`pam_kwallet_init`, where it is installed), and three keys through `hyprseat-app`:
+`--launcher` (the interface's app launcher, also opened at the start), `--terminal` (the setting
+`terminal`, else the first of `apps::TERMINALS` installed in /usr/local/bin or /usr/bin) and
+`--browser` (the user's default for https through GIO, else the first of `apps::BROWSERS`). Only with
+Hyprseat's interface (`--panel`): without it there is no launcher, and Hyprland keeps its own
+behaviour. The setting holds a program's name (letters, digits, `.`, `_`, `+`, `-`), installed when
+set; the user's session runs it as them. The login screen's compositor gets the same keyboard.
 
 A seat may keep a keyboard of its own (`keyboard`, kept in memory.json, an XKB layout and
 variant checked against `base.lst`). It goes where Hyprseat wrote the configuration (`Live::ours`:
@@ -246,3 +288,50 @@ plugged again on the same port (or re-enumerated by a resume) is isolated for th
 seat's thread listens to udev's events (netlink) and, on any input event, reconciles: nodes udev
 isolated for the seat (`ID_SEAT`) and not given yet go to the compositor; nodes that are gone are
 revoked and removed. A device on another port, or a new one, is the admin's until `assign`.
+
+## Bluetooth devices that are off
+A Bluetooth claim is an address: `assign`, `start` and a setup take it whether the device is
+connected or not, and its rules wait for it. For an admin to give one to a seat before turning it
+on, `devices` lists the keyboards and mice paired with the computer that are not connected and that
+no seat holds: as a device not plugged in (`present: false`) with no seat, once each. A client that
+knew unplugged devices reads them as such.
+
+They come from the files BlueZ keeps, `/var/lib/bluetooth/<adapter>/<device>/info`
+(`daemon/src/paired.rs`); bluetoothd is asked nothing. The same file holds the keys of the pairing,
+so of each only these are taken: `[General]`'s `Name`, `Class` and `Appearance`, and whether a group
+of keys that pairs it is there (`[LinkKey]`, `[LongTermKey]`): BlueZ has a file of the devices it
+only knows, too. The keys are not parsed, kept, logged or sent. What was read of a file is wiped
+from memory once those values are out of it, and a file is read again only when it has changed,
+however often `devices` is asked. Links, files that are not root's or that others may write, and
+files that are too big or make no sense are passed over; how many devices are looked at, and listed,
+is bounded.
+
+BlueZ keeps a directory for every adapter the computer ever had, and a device connects only through
+the one it was paired with: only those of the adapters there now count. sysfs does not say their
+addresses, so the kernel is asked on a raw HCI socket (`daemon/src/adapters.rs`), which sends nothing
+to an adapter and works with one that is switched off; it is asked again only when
+`/sys/class/bluetooth` changes, or while an adapter has no address. One with no address of its own
+has its directory named `static-<address>`, after one BlueZ made up. If the kernel does not say, all
+the directories count. With no adapter at all (switched off by a key, or not back yet after a
+suspend) nothing is listed, and what was paired through any of them still is. So it is with one that
+is being set up, just plugged in or just back: the kernel has neither its address yet nor the sizes
+of its buffers, which tells it from one that has no address.
+
+A device of a seat may lose its pairing: removed in the admin's settings, or left with an adapter
+that is gone. Then turning it on does nothing, and `devices` says so (`unpaired: true`), unless some
+of the directories could not be read. Its name and what it is stay: `memory.json` keeps them from
+when it was given to the seat.
+
+What is paired with the computer is the admins' to know, as BlueZ itself is (`security.md`): a seat
+user is not told of a device that is off unless their seat holds it, not even its name; what they ask
+about its address gets the answer any address gets. `watch` says to everyone that `devices` changed,
+and never what. `hyprseat report` leaves them out; `doctor`, which is part of it, says only that a
+keyboard or a mouse is paired and off.
+
+The main seat's last keyboard and mouse stay, off or not: with none connected (a desktop PC whose
+only keyboard is a Bluetooth one, asleep), the paired ones that are off and nobody's stand for it,
+and the last of them is not given away. A setup that starts by itself counts only what is connected:
+at sign-in nothing may be awake yet, and what it takes is what an admin saved in it.
+
+The tests give the daemon a directory and adapters of their own (`--bluetooth-dir`, `none`: not
+read; `--bluetooth-adapter`, once for each): nothing of the computer's own is read or asked.

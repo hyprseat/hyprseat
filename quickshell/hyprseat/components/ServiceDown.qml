@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import qs.services
 
-// The service does not answer: the seats go on as they are, but nothing can be changed from here.
+// The service does not answer, or not us: the seats go on as they are, but nothing can be changed from
+// here.
 Rectangle {
     id: root
 
@@ -38,6 +39,15 @@ Rectangle {
                 text: T.tr("Hyprseat’s service does not answer")
                 color: Theme.onerrc
                 font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+                Accessible.ignored: true
+            }
+            Txt {
+                Layout.fillWidth: true
+                size: 13
+                visible: Service.why !== ""
+                text: Service.why
+                color: Theme.onerrc
                 wrapMode: Text.Wrap
             }
             Txt {

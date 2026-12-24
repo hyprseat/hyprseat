@@ -149,6 +149,8 @@ fn the_polkit_rule_names_seat_users_only() {
     let json = |l: &[&str]| serde_json::to_string(l).unwrap();
     assert!(r.contains(&format!("var never = {};", json(hyprseatd::polkit::NEVER))));
     assert!(r.contains(&format!("var admin = {};", json(hyprseatd::polkit::ADMIN))));
+    assert!(r.contains("if (any(seat))\n        return polkit.Result.YES;"));
+    assert!(r.contains(&format!("var seat = {};", json(hyprseatd::polkit::SEAT))));
     assert_eq!(r.matches('{').count(), r.matches('}').count());
     assert_eq!(r.matches('(').count(), r.matches(')').count());
     assert!(hyprseatd::polkit::rules(&[]).contains("var users = [];"));
@@ -161,6 +163,8 @@ fn answers(action: &str) -> &'static str {
         "no"
     } else if any(hyprseatd::polkit::ADMIN) {
         "admin"
+    } else if any(hyprseatd::polkit::SEAT) {
+        "yes"
     } else {
         "polkit's"
     }
@@ -235,11 +239,19 @@ fn what_changes_the_computer_for_everyone_needs_an_admin() {
 }
 
 #[test]
+fn sound_at_a_seat_is_as_quick_as_at_the_computers_own_screen() {
+    // polkit gives it to local sessions only, and a seat's is not one
+    for a in ["acquire-real-time", "acquire-high-priority"] {
+        let a = format!("org.freedesktop.RealtimeKit1.{a}");
+        assert_eq!(answers(&a), "yes", "{a}");
+    }
+    assert_eq!(answers("org.freedesktop.RealtimeKit"), "polkit's");
+}
+
+#[test]
 fn what_a_seat_needs_is_left_to_polkit() {
     for a in [
-        // audio, lockers before sleep, players, the user's own records and namespaces
-        "org.freedesktop.RealtimeKit1.acquire-real-time",
-        "org.freedesktop.RealtimeKit1.acquire-high-priority",
+        // lockers before sleep, players, the user's own records and namespaces
         "org.freedesktop.login1.inhibit-delay-sleep",
         "org.freedesktop.login1.inhibit-delay-shutdown",
         "org.freedesktop.login1.inhibit-block-idle",
@@ -309,5 +321,29 @@ fn the_bus_policy_is_written_when_it_changes() {
     let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode & 0o644, 0o644);
     assert!(!dir.join("hyprseat.conf.new").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_bus_policy_makes_its_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    // Arch's dbus brings no /etc/dbus-1/system.d: only a few other packages do
+    let dir = std::env::temp_dir().join(format!("hyprseat-bus-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = dir.join("dbus-1/system.d/hyprseat.conf");
+    let users = vec!["bob".to_string()];
+    assert!(!hyprseatd::dbus::in_place(&f, &users));
+    assert!(hyprseatd::dbus::write(&f, &users).unwrap());
+    assert!(hyprseatd::dbus::in_place(&f, &users));
+    // the bus, which is not root, reads it
+    let mode = std::fs::metadata(f.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o005, 0o005, "{mode:o}");
+    // a policy for other users, or a file someone changed, is not in place
+    assert!(!hyprseatd::dbus::in_place(&f, &[]));
+    std::fs::write(&f, "<busconfig/>\n").unwrap();
+    assert!(!hyprseatd::dbus::in_place(&f, &users));
     std::fs::remove_dir_all(&dir).unwrap();
 }

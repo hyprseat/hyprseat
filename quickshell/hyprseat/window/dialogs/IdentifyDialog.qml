@@ -26,8 +26,15 @@ Dialog {
                     root.before = root.found;
                 root.found = a.identified;
             }
-            Qt.callLater(root.listen);
+            a.ok ? Qt.callLater(root.listen) : relisten.restart();
         });
+    }
+    // the service did not listen (it is starting again?): asked again in a moment, not at once
+    Timer {
+        id: relisten
+
+        interval: 1000
+        onTriggered: root.listen()
     }
 
     Component.onCompleted: listen()
@@ -125,7 +132,8 @@ Dialog {
                 Layout.leftMargin: Theme.px(54)
                 spacing: Theme.px(8)
                 Btn {
-                    visible: Service.admin && !!root.d
+                    // (what hangs from a seat's hub goes where the hub goes)
+                    visible: Service.admin && !!root.d && !(Model.hubOf(root.d) || {}).seat
                     kind: "tonal"
                     size: "sm"
                     icon: "swap_horiz"

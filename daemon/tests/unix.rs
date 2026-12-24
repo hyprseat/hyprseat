@@ -59,6 +59,57 @@ fn listen_connect_accept() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// As the service does with who has too many connections: one answer to whatever they ask, which is
+/// left unread. When it hangs up, before or after they have asked, they read that answer all the same.
+#[test]
+fn who_is_answered_before_they_ask_reads_the_answer() {
+    let second = Some(Duration::from_secs(1));
+    let (us, them) = seqpacket_pair().unwrap();
+    send(&us, b"no", &[]).unwrap();
+    drop(us);
+    assert_eq!(ask(&them, b"status", 64, second).unwrap().data, b"no");
+
+    for round in 0..200 {
+        let (us, them) = seqpacket_pair().unwrap();
+        let service = std::thread::spawn(move || {
+            assert!(readable(&us, second).unwrap());
+            send(&us, b"no", &[]).unwrap();
+        });
+        let said = ask(&them, b"status", 64, second);
+        assert_eq!(said.unwrap().data, b"no", "round {round}");
+        service.join().unwrap();
+    }
+
+    // one that says nothing has hung up, and one that is slow is not waited for
+    let (us, them) = seqpacket_pair().unwrap();
+    drop(us);
+    assert!(ask(&them, b"status", 64, second).unwrap().hangup());
+    let (_us, them) = seqpacket_pair().unwrap();
+    let e = ask(&them, b"status", 64, Some(Duration::from_millis(50))).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+}
+
+/// Whoever listens there may never accept: the kernel makes who connects wait, for ever.
+#[test]
+fn a_program_that_never_accepts_is_not_waited_for() {
+    let dir = std::env::temp_dir().join(format!("hyprseat-unix-full-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s");
+    let _l = listen_stream(&path, 0o600).unwrap();
+    let since = std::time::Instant::now();
+    let mut waiting = Vec::new();
+    let e = loop {
+        match connect_within(&path, Duration::from_millis(200)) {
+            Ok(s) => waiting.push(s),
+            Err(e) => break e,
+        }
+        assert!(waiting.len() < 5000);
+    };
+    assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
+    assert!(since.elapsed() < Duration::from_secs(5));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn tempfile() -> OwnedFd {
     let fd = unsafe { libc_memfd(c"t".as_ptr(), 0) };
     assert!(fd >= 0);

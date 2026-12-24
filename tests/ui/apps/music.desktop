@@ -5,4 +5,4 @@ Name[it]=Musica
 Comment=Listen to your music
 Comment[it]=Ascolta la tua musica
 Icon=multimedia-audio-player
-Exec=true
+Exec=household-app music

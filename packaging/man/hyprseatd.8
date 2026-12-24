@@ -62,8 +62,20 @@ The program that opens a user's PAM session, the PAM configuration, the login sc
 The polkit rule the service writes from the policy, that keeps seat users from suspending or
 powering off the computer (\fI/etc/polkit\-1/rules.d/50\-hyprseat.rules\fR).
 .TP
+.BR \-\-bus\-policy " \fIpath\fR|" none
+The rule for the system bus the service writes from the policy, that keeps seat users from BlueZ:
+pairing is the admins' (\fI/etc/dbus\-1/system.d/hyprseat.conf\fR).
+.TP
 .BR \-\-audio " \fIuser\fR|" none
 The sound broker's account (\fBhyprseat\-audio\fR, when it exists).
+.TP
+.BI \-\-audio\-config " dir" "\fR, " \-\-audio\-run\-dir " dir" "\fR, " \-\-audio\-user\-runtime " dir"
+The broker's configuration (\fI/opt/hyprseat/share/hyprseat/audio\fR), its runtime directory
+(\fI/run/hyprseat\-audio\fR), and where the users' are (\fI/run/user\fR).
+.TP
+.BI \-\-audio\-output " output" = "node" "\fR, " \-\-audio\-device " port" = "node\fR[,\fInode\fR]" "\fR, " \-\-audio\-no\-cards
+For tests: the broker's node that plays an output's sound, or those of a shared device, instead of
+the ones it finds; and the screens' sound cards left alone. The first two may be repeated.
 .TP
 .BR \-\-setups " \fIpath\fR|" none
 The saved setups (\fI/var/lib/hyprseat/setups.json\fR).
@@ -73,16 +85,29 @@ What the service remembers between runs: the devices it has seen (to name a clai
 is unplugged), each seat's number and colour, and the settings for the whole computer
 (\fI/var/lib/hyprseat/memory.json\fR).
 .TP
+.BR \-\-bluetooth\-dir " \fIdir\fR|" none
+BlueZ's directory of paired devices (\fI/var/lib/bluetooth\fR): the keyboards and mice paired
+there, through an adapter the computer has, that are off are listed to admins, to give one to a seat
+before it is turned on. Of each the name and the kind are taken, never the keys.
+.TP
+.BI \-\-bluetooth\-adapter " address"
+A Bluetooth adapter the computer has, once for each, in place of those the kernel says (for tests).
+.TP
 .BI \-\-overlay " path" "\fR, " \-\-panel " path\fR|" none
 The program that shows a seat's name on its screens, and the panel started in the desktop of
 whoever signs in at a seat (next to the service).
 .TP
-.BR \-\-login\-screen " \fIpath\fR|" none ", " \-\-login\-screen\-user " \fIname\fR, " \-\-login\-screen\-compositor " \fIpath"
+.BR \-\-login\-screen " \fIpath\fR|" none ", " \-\-login\-screen\-user " \fIname\fR, " \-\-login\-screen\-compositor " \fIpath\fR, " \-\-login\-screen\-manager " \fIpath"
 The SDDM drop-in that puts this computer's login screen on Hyprseat's compositor when an admin
 asks (\fI/etc/sddm.conf.d/hyprseat.conf\fR;
 .BR none :
 never), for SDDM's account (\fBsddm\fR), running
 .BR hyprseat\-login\-compositor .
+Only where the display manager's link
+(\fI/etc/systemd/system/display\-manager.service\fR) is to SDDM.
+.TP
+.BR "\-\-guard none"
+Without the program that keeps each seat from the other screens' pictures (see SAFETY).
 .TP
 .BR \-\-version ", " \-\-help
 .SH FILES
@@ -90,16 +115,33 @@ never), for SDDM's account (\fBsddm\fR), running
 .I /etc/hyprseat/policy.conf
 Roles: admin, user, greeter, lender; and
 .B allow\-port
-for ports the firmware does not report removable. Edited with
+for ports the firmware does not report removable. The roles are edited with
 .BR "hyprseat policy add" | remove .
+The service reads the file when it starts: after a line written by hand,
+.B systemctl restart hyprseatd
+(the seats keep running).
 .TP
 .I /run/udev/rules.d/72\-seat\-hyprseat\-*.rules
-The isolation of each seat's devices, while it runs.
+The isolation of each seat's devices, while it runs; root's, for they name what it holds.
+.TP
+.I /run/hyprseat/seat\-hyprseat\-*.greeter.log, /run/hyprseat/seat\-hyprseat\-*.log
+What the compositor of each seat's login screen wrote, and the program that opens its sessions;
+root's. Written anew each time one starts; they stay after the seat ends, until the computer
+restarts. What a user's desktop writes is in the journal, as that user's:
+.B journalctl \-t seat\-hyprseat\-\fIseat\fR
 .TP
 .I /var/lib/hyprseat/setups.json, /var/lib/hyprseat/memory.json
 The saved setups, and what the service remembers between runs; root's. Each says which layout it
 is in: an older one is read and brought up to date, a newer one (after a downgrade) is left as it
 is and not written over.
+.TP
+.I /var/lib/bluetooth/*/*/info
+BlueZ's, read and never written: of each Bluetooth device paired with the computer, its name and
+what it is (the
+.B General
+group's
+.BR Name ", " Class " and " Appearance );
+the keys of the pairing, in the same file, are not taken.
 .TP
 .I /run/hyprseat/seats.json
 The seats that run, for the next
@@ -109,14 +151,30 @@ to take over; root's.
 .I /etc/pam.d/hyprseat, /etc/pam.d/hyprseat\-login
 PAM services of the seats' sessions and logins.
 .TP
-.I /etc/sysusers.d/hyprseat.conf
+.I /etc/polkit\-1/rules.d/50\-hyprseat.rules, /etc/dbus\-1/system.d/hyprseat.conf
+What keeps seat users from the whole computer: they may not suspend, power off or restart it, nor
+reach BlueZ, and what changes it for everyone (its network, disks, software) needs an admin. The
+service writes both from the policy.
+.TP
+.I /usr/lib/sysusers.d/hyprseat.conf
 The accounts
 .B hyprseat\-audio
 and
 .BR hyprseat\-greeter .
+An install from the sources puts it in
+.IR /etc/sysusers.d .
 .SH SAFETY
 Built\-in keyboards and touchpads, power buttons and internal devices are never taken; ports the
 firmware calls fixed are refused. Seat users are never root and get no extra groups.
+.PP
+To the kernel a seat's desktop could read and show what the other screens of the card show. The
+service loads a small BPF program that refuses the reading, and ends a desktop that shows another's
+picture and tells the admin whose seat it is; it needs
+.B bpf
+in \fI/sys/kernel/security/lsm\fR, as Arch's kernels have it.
+.B hyprseat doctor
+says whether it is on.
+.PP
 .B hyprseat recover
 gives back whatever no seat holds.
 .SH SEE ALSO

@@ -1,0 +1,61 @@
+From 8f8d465cf5d83ad3ef7207c6be46bd78ede2b798 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 21:15:01 +0100
+Subject: [PATCH] drm-lease: take back a screen plugged again while it is lent
+
+A monitor that is switched off and on while a lease has it is another CMonitor afterwards. Two things
+kept its desktop from having it back until the lessee gave it up:
+
+The rule a monitor is off by as it connects was not kept as the one in force, so that one which only
+takes back what was lent was the same as none, and changed nothing. (A state request of the output
+would have applied that same empty rule, and ended the lease.)
+
+The lease to revoke was looked up by the monitor it was asked with. Aquamarine knows which lease a
+connector is under, and says it on the new output.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/output/Monitor.cpp     | 3 +++
+ src/protocols/DRMLease.cpp | 7 +++++--
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 0940e4083..24e820b1e 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -301,6 +301,9 @@ void CMonitor::onConnect(bool noRule) {
+ 
+         m_listeners.frame.reset();
+ 
++        // the rule it is off by: without it, one that says no more than that it is back on seems to change nothing
++        m_activeMonitorRule = monitorRule;
++
+         if (monitorRule.m_leasable)
+             offerForLease();
+         return;
+diff --git a/src/protocols/DRMLease.cpp b/src/protocols/DRMLease.cpp
+index 7ea7b7c16..d67c610aa 100644
+--- a/src/protocols/DRMLease.cpp
++++ b/src/protocols/DRMLease.cpp
+@@ -381,12 +381,15 @@ void CDRMLeaseProtocol::withdraw(PHLMONITOR monitor) {
+         }
+     }
+ 
+-    // the compositor takes the output back: revoke leases that include it
++    // the compositor takes the output back: revoke leases that include it. Unplugged and plugged back meanwhile, it is
++    // another monitor here than the one that was asked for: its output says which lease has it
++    const auto HELDBY = monitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM ? sc<Aquamarine::CDRMOutput*>(monitor->m_output.get())->lease.lock() : nullptr;
++
+     for (auto const& l : m_leases) {
+         if (!l->m_lease || !l->m_lease->active)
+             continue;
+ 
+-        if (std::ranges::any_of(l->m_requested, [monitor](const auto& c) { return c && c->m_monitor == monitor; })) {
++        if (l->m_lease == HELDBY || std::ranges::any_of(l->m_requested, [monitor](const auto& c) { return c && c->m_monitor == monitor; })) {
+             LOG(Log::DEBUG, "Revoking the lease of {}: the output is no longer leasable", monitor->m_name);
+             l->m_lease->terminate();
+         }
+-- 
+2.98.0
+

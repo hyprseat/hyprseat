@@ -85,6 +85,7 @@ Variants {
                 Text {
                     anchors.centerIn: parent
                     text: win.look.number
+                    textFormat: Text.PlainText
                     color: win.k
                     font.family: Theme.font
                     font.weight: Font.Bold
@@ -101,6 +102,7 @@ Variants {
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: 12
                 text: T.f("Bye, {user}", { user: Service.me })
+                textFormat: Text.PlainText
                 color: "#e7e3f1"
                 font.family: Theme.font
                 font.weight: Font.Bold
@@ -110,6 +112,7 @@ Variants {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: hello.y + hello.height / 2 + 74 * win.u - height / 2
                 text: T.f("{seat} is closing", { seat: Service.mySeat })
+                textFormat: Text.PlainText
                 color: "#b8b4c3"
                 font.family: Theme.font
                 font.pixelSize: 24 * win.u
@@ -127,6 +130,7 @@ Variants {
                 x: 72 * win.u
                 y: parent.height - 43 * win.u - height / 2
                 text: "Hyprseat"
+                textFormat: Text.PlainText
                 color: Theme.alpha("#e7e3f1", 0.7)
                 font.family: Theme.font
                 font.pixelSize: 15 * win.u
@@ -136,6 +140,7 @@ Variants {
                 anchors.rightMargin: 40 * win.u
                 y: parent.height - 43 * win.u - height / 2
                 text: [Model.outputName(win.o), Qt.formatTime(new Date(), "hh:mm")].filter(x => x).join(" • ")
+                textFormat: Text.PlainText
                 color: Theme.alpha("#e7e3f1", 0.7)
                 font.family: Theme.font
                 font.pixelSize: 15 * win.u

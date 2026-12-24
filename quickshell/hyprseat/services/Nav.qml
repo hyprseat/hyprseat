@@ -28,6 +28,9 @@ Singleton {
     // keys, new-seat
     property string dialog: ""
     property var dialogArgs: ({})
+    // the dialog is in the middle of something it has to tell the end of: neither Esc nor a click
+    // beside it closes it
+    property bool busy: false
     // how much of the window's bottom the snacks and the service's banner cover: the pages scroll
     // past it, so that their last row can come out from under them
     property real covered: 0
@@ -50,6 +53,12 @@ Singleton {
         root.dialog = "";
         root.windowOpen = true;
         root.panelOpen = false;
+    }
+
+    // Esc, a click beside the dialog
+    function dismiss(): void {
+        if (!root.busy)
+            root.dialog = "";
     }
 
     function openSeat(name: string): void {

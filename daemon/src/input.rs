@@ -22,11 +22,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,71 @@ pub struct Host {
     pub allow_ports: Vec<String>,
     /// The audio broker's uid: the sound cards of shared devices are its own.
     pub broker: Option<u32>,
+    /// The USB 3 hubs seen whole.
+    pub halves: Halves,
+}
+
+/// The two halves of a USB 3 hub, by model (`vendor:product` each): learnt whenever one is there
+/// whole (`with_peer`), to know what its claim holds while one of its halves is off, or both. A model
+/// can be half of several (hubs of two makes with the same chip for USB 2). The daemon remembers them
+/// (`memory`).
+#[derive(Clone, Debug, Default)]
+pub struct Halves(Arc<Mutex<Vec<Pair>>>);
+
+pub type Pair = (String, String);
+
+impl Halves {
+    /// The last ones learnt: nobody has as many hubs, a device that lies may.
+    const MOST: usize = 128;
+
+    pub fn new(known: &[Pair]) -> Self {
+        let model = |s: &str| {
+            s.split_once(':')
+                .is_some_and(|(v, p)| valid_hex4(v) && valid_hex4(p))
+        };
+        let known = known.iter().filter(|(a, b)| model(a) && model(b));
+        let from = known.clone().count().saturating_sub(Self::MOST);
+        Halves(Arc::new(Mutex::new(known.skip(from).cloned().collect())))
+    }
+
+    pub fn known(&self) -> Vec<Pair> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// `one` and `other` are the two halves of a hub.
+    fn saw(&self, one: &Claim, other: &Claim) {
+        let model = |c: &Claim| c.kind.as_ref().map(|(v, p)| format!("{v}:{p}"));
+        let (Some(a), Some(b)) = (model(one), model(other)) else {
+            return;
+        };
+        let mut known = self.0.lock().unwrap();
+        if known
+            .iter()
+            .any(|(x, y)| (x, y) == (&a, &b) || (x, y) == (&b, &a))
+        {
+            return;
+        }
+        known.push((a, b));
+        if known.len() > Self::MOST {
+            known.remove(0);
+        }
+    }
+
+    /// What the other half of a hub can be whose one half is of this vendor and product.
+    fn others(&self, (vendor, product): &(String, String)) -> Vec<(String, String)> {
+        let this = format!("{vendor}:{product}");
+        let known = self.0.lock().unwrap();
+        known
+            .iter()
+            .filter_map(|(a, b)| match () {
+                _ if *a == this => Some(b),
+                _ if *b == this => Some(a),
+                _ => None,
+            })
+            .filter_map(|other| other.split_once(':'))
+            .map(|(v, p)| (v.to_string(), p.to_string()))
+            .collect()
+    }
 }
 
 /// The daemon's own seat, where shared devices are.
@@ -89,6 +155,7 @@ impl Host {
             udevadm: Some("/usr/bin/udevadm".into()),
             allow_ports: Vec::new(),
             broker: None,
+            halves: Halves::default(),
         }
     }
 }
@@ -175,6 +242,14 @@ impl Claim {
         check_claim(&c).ok().map(|_| c)
     }
 
+    /// Whatever is on `port`.
+    fn on(port: &str) -> Claim {
+        Claim {
+            port: port.to_string(),
+            kind: None,
+        }
+    }
+
     pub fn device(id: &UsbId) -> Claim {
         Claim {
             port: id.port.clone(),
@@ -207,6 +282,11 @@ impl Claim {
             }
         }
         self.covers(&other.port) || other.covers(&self.port)
+    }
+
+    /// The claim holds `dev`: it is on the claimed port and of the claimed kind, or plugged in below.
+    pub fn holds(&self, dev: &UsbDevice) -> bool {
+        self.covers(&dev.id.port) && (dev.id.port != self.port || self.matches(dev))
     }
 
     /// The device on the port, if one is there and it is of the claimed kind.
@@ -269,6 +349,18 @@ pub struct Node {
 
 fn read_trim(p: &Path) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+}
+
+/// Whether a character of the name a device gives itself is shown: not one that breaks the line,
+/// nor one that turns the direction of the text around it. (U+200D, which joins emoji, is.)
+pub fn shown(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn name_of(said: &str) -> String {
+    let shown: String = said.chars().filter(|c| shown(*c)).collect();
+    shown.trim().to_string()
 }
 
 fn valid_port(port: &str) -> bool {
@@ -378,7 +470,7 @@ fn bt_device(host: &Host, address: &str) -> Option<UsbDevice> {
             vendor: hex4()?,
             product: hex4()?,
         },
-        name: ev.get("HID_NAME").cloned().unwrap_or_default(),
+        name: ev.get("HID_NAME").map(|n| name_of(n)).unwrap_or_default(),
         removable: Removable::Removable,
         sysfs: dir,
         hub: false,
@@ -398,7 +490,7 @@ fn device_at(host: &Host, port: &str) -> Option<UsbDevice> {
             vendor,
             product,
         },
-        name: read_trim(&link.join("product")).unwrap_or_default(),
+        name: read_trim(&link.join("product")).map_or_else(String::new, |n| name_of(&n)),
         removable: match read_trim(&link.join("removable")).as_deref() {
             Some("removable") => Removable::Removable,
             Some("fixed") => Removable::Fixed,
@@ -450,7 +542,22 @@ fn port_dir(host: &Host, port: &str) -> Option<PathBuf> {
 /// The port a port shares its connector with: a USB 3 connector is a USB 2 port and a USB 3 port,
 /// on two buses (`usb3-port6` and `usb4-port2`), and what is plugged there shows up on either.
 pub fn peer_port(host: &Host, port: &str) -> Option<String> {
-    let peer = fs::canonicalize(port_dir(host, port)?.join("peer")).ok()?;
+    let linked = port_dir(host, port).and_then(|d| fs::canonicalize(d.join("peer")).ok());
+    let Some(peer) = linked else {
+        let Some((hub, n)) = port.rsplit_once('.') else {
+            return peer_by_place(host, port);
+        };
+        // the kernel links the ports of a hub that is there whole; while a half of it is off, or on
+        // another controller: the two halves number them alike
+        let hub = peer_port(host, hub)?;
+        let other = format!("{hub}.{n}");
+        let alike = match (port_dir(host, port), port_dir(host, &other)) {
+            (Some(a), Some(b)) => !b.join("peer").exists() && location(&a) == location(&b),
+            (_, Some(_)) => true,
+            (_, None) => device_at(host, &hub).is_none_or(|d| !d.hub),
+        };
+        return alike.then_some(other);
+    };
     let name = peer.file_name()?.to_str()?;
     let (parent, n) = name.rsplit_once("-port")?;
     let p = match parent.strip_prefix("usb") {
@@ -458,6 +565,43 @@ pub fn peer_port(host: &Host, port: &str) -> Option<String> {
         None => format!("{parent}.{n}"),
     };
     valid_port(&p).then_some(p)
+}
+
+/// Where the firmware says a port is, if it does.
+fn location(port: &Path) -> Option<String> {
+    read_trim(&port.join("location")).filter(|l| !["0x00000000", "0x80000000"].contains(&&l[..]))
+}
+
+/// The other port of a connector whose two ports are of two controllers, as a USB-C one's can be (the
+/// chipset's and the processor's): the kernel links those of one controller only. The firmware gives
+/// the two one place, and no other port: one is USB 2, one USB 3.
+fn peer_by_place(host: &Host, port: &str) -> Option<String> {
+    let place = location(&port_dir(host, port)?)?;
+    let mut there: Vec<(String, bool)> = Vec::new();
+    for e in fs::read_dir(host.sys.join("bus/usb/devices"))
+        .ok()?
+        .flatten()
+    {
+        let hub = e.file_name().to_string_lossy().into_owned();
+        let Some(bus) = hub.strip_prefix("usb") else {
+            continue;
+        };
+        let speed = read_trim(&e.path().join("speed")).and_then(|s| s.parse::<u32>().ok());
+        let usb3 = speed.is_some_and(|mbit| mbit >= 5000);
+        let ports = fs::read_dir(e.path().join(format!("{bus}-0:1.0")));
+        for p in ports.into_iter().flatten().flatten() {
+            let name = p.file_name().to_string_lossy().into_owned();
+            if let Some(n) = name.strip_prefix(&format!("{hub}-port")) {
+                if location(&p.path()).as_ref() == Some(&place) {
+                    there.push((format!("{bus}-{n}"), usb3));
+                }
+            }
+        }
+    }
+    match &there[..] {
+        [(a, x), (b, y)] if x != y => Some(if a == port { b } else { a }.clone()),
+        _ => None,
+    }
 }
 
 /// The other half of a USB 3 hub: one is a USB 3 hub and one a USB 2 hub, on the two ports of
@@ -470,28 +614,59 @@ pub fn peer_hub(host: &Host, dev: &UsbDevice) -> Option<UsbDevice> {
 }
 
 /// A claim and what else it means: a port claim holds its connector, so its peer port too; a
-/// hub's claim, its other half.
-pub fn with_peer(host: &Host, c: &Claim) -> Vec<Claim> {
+/// hub's claim, its other half, whether or not either is there now (`Halves`).
+fn whole(host: &Host, c: &Claim) -> Vec<Claim> {
     let mut out = vec![c.clone()];
     match &c.kind {
-        None => {
-            if let Some(p) = peer_port(host, &c.port) {
-                out.push(Claim {
-                    port: p,
-                    kind: None,
-                });
-            }
-        }
-        Some(_) => {
-            if let Some(h) = device_at(host, &c.port)
-                .filter(|d| c.matches(d))
-                .and_then(|d| peer_hub(host, &d))
-            {
-                out.push(Claim::device(&h.id));
+        None => out.extend(peer_port(host, &c.port).map(|p| Claim::on(&p))),
+        Some(kind) => {
+            let here = device_at(host, &c.port).filter(|d| c.matches(d));
+            if let Some(h) = here.as_ref().and_then(|d| peer_hub(host, d)) {
+                let other = Claim::device(&h.id);
+                host.halves.saw(c, &other);
+                out.push(other);
+            } else if here.is_none_or(|d| d.hub) {
+                let kinds = host.halves.others(kind);
+                let port = (!kinds.is_empty()).then(|| peer_port(host, &c.port));
+                out.extend(port.flatten().iter().flat_map(|port| {
+                    kinds.iter().map(|kind| Claim {
+                        port: port.clone(),
+                        kind: Some(kind.clone()),
+                    })
+                }));
             }
         }
     }
     out
+}
+
+/// A claim and what else it means (`whole`), but for a half that is built in: nobody takes that, and
+/// a claim of the whole is refused (`resolve_claim`). It can turn out so once a hub that was off when
+/// its claim was taken is there: it stays the main desktop's then.
+pub fn with_peer(host: &Host, c: &Claim) -> Vec<Claim> {
+    let mut out = whole(host, c);
+    let halves = out.split_off(1);
+    out.extend(halves.into_iter().filter(|h| !built_in(host, h)));
+    out
+}
+
+/// The claim and its other half, as far as what was claimed is there now. While its own device is not,
+/// a claim has nothing: what was plugged in its place, and what is on that, is somebody else's.
+pub fn here(host: &Host, c: &Claim) -> Vec<Claim> {
+    let mut out = with_peer(host, c);
+    out.retain(|c| present(host, c).is_some());
+    out
+}
+
+/// The claim has `dev` now: it is what was claimed, or plugged in below that.
+pub fn holds_now(host: &Host, c: &Claim, dev: &UsbDevice) -> bool {
+    here(host, c).iter().any(|c| c.holds(dev))
+}
+
+/// What is on the claim's port now, or on the one that shares its connector (where a USB 3 stick
+/// shows up).
+pub fn plugged_in(host: &Host, c: &Claim) -> Option<UsbDevice> {
+    with_peer(host, c).iter().find_map(|c| present(host, c))
 }
 
 /// `claims` with their peers, once each.
@@ -505,49 +680,87 @@ pub fn with_peers(host: &Host, claims: &[Claim]) -> Vec<Claim> {
     out
 }
 
-/// Whether a claim may be taken: below a removable device (an external hub), or itself a
-/// removable device or a hot-plug port; an unknown one only if root's policy allows it.
-pub fn resolve_claim(host: &Host, c: &Claim) -> Result<()> {
-    check_claim(c)?;
-    if c.bluetooth().is_some() {
-        return Ok(()); // never built in; paired or not, connected or not
-    }
+/// Where what is on a port is, for the firmware.
+enum Place {
+    /// Below a removable device (an external hub), or a removable device or a hot-plug port itself.
+    Outside,
+    /// Built in, and what says so.
+    BuiltIn(String),
+    /// It does not say, of this port.
+    Unsaid(String),
+}
+
+/// Where a claim is; None if there is no such port.
+fn place(host: &Host, c: &Claim) -> Option<Place> {
     let here = device_at(host, &c.port);
+    let dir = port_dir(host, &c.port);
     // a device claim may name a device not plugged in now (another may be on its port): what is
     // judged then is the port, as for a port claim
-    if here.is_none() && port_dir(host, &c.port).is_none() {
-        return Err(Error::Refused(format!("no port {}", c.port)));
+    if here.is_none() && dir.is_none() {
+        // on a hub that is off, or away: judged by the port the hub goes on, in its turn (what is
+        // on it is plugged in there too)
+        let (hub, _) = c.port.rsplit_once('.')?;
+        let away = device_at(host, hub).is_none_or(|d| !d.hub);
+        return away.then(|| place(host, &Claim::on(hub)))?;
     }
     // inside an external hub: everything below it can be plugged and unplugged
     let mut up = c.port.as_str();
     while let Some((parent, _)) = up.rsplit_once('.') {
         if device_at(host, parent).is_some_and(|d| d.removable == Removable::Removable) {
-            return Ok(());
+            return Some(Place::Outside);
         }
         up = parent;
     }
-    let allowed = || host.allow_ports.contains(&c.port);
-    match here.map(|d| d.removable) {
-        Some(Removable::Removable) => return Ok(()),
-        Some(Removable::Fixed) => return Err(Error::Refused(format!("{c} is built in"))),
-        _ => {}
-    }
-    let connect = port_dir(host, &c.port).and_then(|d| read_trim(&d.join("connect_type")));
-    match connect.as_deref() {
-        Some("hotplug") => Ok(()),
-        Some("hardwired") | Some("not used") => {
-            Err(Error::Refused(format!("{c}: a built-in port")))
+    let connect = dir.and_then(|d| read_trim(&d.join("connect_type")));
+    Some(match (here.map(|d| d.removable), connect.as_deref()) {
+        (Some(Removable::Removable), _) => Place::Outside,
+        (Some(Removable::Fixed), _) => Place::BuiltIn(format!("{c} is built in")),
+        (_, Some("hotplug")) => Place::Outside,
+        (_, Some("hardwired") | Some("not used")) => {
+            Place::BuiltIn(format!("{c}: a built-in port"))
         }
-        _ if allowed() => Ok(()),
-        _ => Err(Error::Refused(format!(
-            "{c}: the firmware does not say whether its port is removable"
-        ))),
+        _ => Place::Unsaid(c.port.clone()),
+    })
+}
+
+fn built_in(host: &Host, c: &Claim) -> bool {
+    matches!(place(host, c), Some(Place::BuiltIn(_)))
+}
+
+/// Whether a claim may be taken, with all it holds: below a removable device (an external hub), or
+/// itself a removable device or a hot-plug port; one the firmware says nothing about only if root's
+/// policy allows it.
+pub fn resolve_claim(host: &Host, c: &Claim) -> Result<()> {
+    check_claim(c)?;
+    if c.bluetooth().is_some() {
+        return Ok(()); // never built in; paired or not, connected or not
     }
+    for c in whole(host, c) {
+        let port = match place(host, &c) {
+            None => return Err(Error::Refused(format!("no port {}", c.port))),
+            Some(Place::BuiltIn(why)) => return Err(Error::Refused(why)),
+            Some(Place::Outside) => continue,
+            Some(Place::Unsaid(port)) => port,
+        };
+        // the policy names the port, or what was asked for on its hub, which is off; either port of
+        // a connector is for both
+        let on_the_way = |p: &str| Claim::on(&port).covers(p) && Claim::on(p).covers(&c.port);
+        let allowed = host
+            .allow_ports
+            .iter()
+            .any(|p| on_the_way(p) || peer_port(host, p).is_some_and(|other| on_the_way(&other)));
+        if !allowed {
+            return Err(Error::Refused(format!(
+                "{port}: the firmware does not say whether its port is removable"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn parse_uevent(p: &Path) -> BTreeMap<String, String> {
-    fs::read_to_string(p)
-        .unwrap_or_default()
+    // the kernel cuts a long HID_NAME anywhere, a character in two too
+    String::from_utf8_lossy(&fs::read(p).unwrap_or_default())
         .lines()
         .filter_map(|l| {
             l.split_once('=')
@@ -630,6 +843,41 @@ pub fn nodes(host: &Host, dev: &UsbDevice) -> io::Result<Vec<Node>> {
     Ok(out)
 }
 
+/// The directories of the interfaces of the USB device at `sysfs` (`port`), in order.
+fn interfaces(sysfs: &Path, port: &str) -> Vec<PathBuf> {
+    let prefix = format!("{port}:");
+    let mut all: Vec<PathBuf> = fs::read_dir(sysfs)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    all.sort();
+    all
+}
+
+/// What a USB device says it is to a computer's firmware: the boot protocols of its HID
+/// interfaces, in order. The first is what its maker sells it as (a gaming mouse has a keyboard
+/// interface too, for its macros).
+fn boot(sysfs: &Path, port: &str) -> Vec<&'static str> {
+    interfaces(sysfs, port)
+        .iter()
+        .filter(|i| {
+            read_trim(&i.join("bInterfaceClass")).as_deref() == Some("03")
+                && read_trim(&i.join("bInterfaceSubClass")).as_deref() == Some("01")
+        })
+        .filter_map(
+            |i| match read_trim(&i.join("bInterfaceProtocol"))?.as_str() {
+                "01" => Some("keyboard"),
+                "02" => Some("pointer"),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
 /// What a USB device is, for people: the first kind is the one to show it as, the others are
 /// what else it does (a receiver is a keyboard and a mouse; a headset is audio and has keys).
 /// Kinds: "hub", "keyboard", "pointer" (a mouse), "touchpad", "controller", "audio", "webcam",
@@ -648,20 +896,8 @@ pub fn kinds(host: &Host, dev: &UsbDevice) -> Vec<&'static str> {
         "storage",
     ];
     let mut found: BTreeSet<&'static str> = BTreeSet::new();
-    // the boot protocol of the first HID interface: what the maker says the device is (a gaming
-    // mouse also has a keyboard interface, for its macros)
-    let mut boot: Option<&'static str> = None;
-    let prefix = format!("{}:", dev.id.port);
-    let mut ifaces: Vec<PathBuf> = fs::read_dir(&dev.sysfs)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    ifaces.sort();
-    for i in &ifaces {
+    let boot = boot(&dev.sysfs, &dev.id.port).first().copied();
+    for i in &interfaces(&dev.sysfs, &dev.id.port) {
         match read_trim(&i.join("bInterfaceClass"))
             .unwrap_or_default()
             .as_str()
@@ -674,15 +910,6 @@ pub fn kinds(host: &Host, dev: &UsbDevice) -> Vec<&'static str> {
             }
             "08" => {
                 found.insert("storage");
-            }
-            "03" if boot.is_none()
-                && read_trim(&i.join("bInterfaceSubClass")).as_deref() == Some("01") =>
-            {
-                boot = match read_trim(&i.join("bInterfaceProtocol")).as_deref() {
-                    Some("01") => Some("keyboard"),
-                    Some("02") => Some("pointer"),
-                    _ => None,
-                };
             }
             _ => {}
         }
@@ -723,6 +950,16 @@ pub fn kinds(host: &Host, dev: &UsbDevice) -> Vec<&'static str> {
     out
 }
 
+/// The USB device something is on, from its directory in sysfs (`.../3-2.1/3-2.1:1.0/host6/...`):
+/// the nearest one above it.
+pub fn device_above(host: &Host, sysfs: &Path) -> Option<UsbDevice> {
+    sysfs
+        .ancestors()
+        .filter_map(|d| d.file_name()?.to_str())
+        .find(|n| valid_port(n))
+        .and_then(|port| device_at(host, port))
+}
+
 /// The devices of a claim that are there now: the claimed device (or whatever is on a claimed
 /// port), the root of the claimed subtree.
 pub fn present(host: &Host, c: &Claim) -> Option<UsbDevice> {
@@ -734,6 +971,8 @@ pub fn present(host: &Host, c: &Claim) -> Option<UsbDevice> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MainInput {
     pub keyboard: bool,
+    /// It may be a mouse's keys: enough to say that there is a keyboard, not that one is left.
+    pub doubtful: bool,
     /// A mouse, touchpad, pointing stick or tablet.
     pub pointer: bool,
     /// The USB devices it hangs from, nearest first (its own, then the hubs up to the root):
@@ -748,6 +987,57 @@ fn input_bt(input: &Path) -> Option<String> {
     (read_trim(&input.join("id/bustype"))? == "0005").then_some(())?;
     let a = read_trim(&input.join("uniq"))?.to_ascii_lowercase();
     valid_bt(&a).then_some(a)
+}
+
+impl MainInput {
+    /// Whether one of `claims` (with their peers) has it.
+    pub fn under(&self, claims: &[Claim]) -> bool {
+        claims.iter().any(|c| match c.bluetooth() {
+            Some(a) => self.bt.as_deref() == Some(a),
+            None => self.usb.iter().any(|id| {
+                id.port == c.port
+                    && c.kind
+                        .as_ref()
+                        .is_none_or(|(v, p)| id.vendor == *v && id.product == *p)
+            }),
+        })
+    }
+}
+
+/// What a device with both a keyboard and a mouse is, one of which may be nobody's to work with: the
+/// keys that a gaming mouse's macros press, the mouse that a keyboard's knob moves.
+enum Both {
+    /// Each is one.
+    Real,
+    /// A mouse with keys; `true` when its name says that it may have a real keyboard too.
+    Mouse(bool),
+    /// A keyboard with a mouse in it.
+    Keyboard,
+}
+
+/// What the USB device at `sysfs` (`port`) is, with a keyboard and a mouse: what it says it is first,
+/// unless its name says that it is both, as a set with one receiver is.
+fn both(sysfs: &Path, port: &str) -> Both {
+    let name = read_trim(&sysfs.join("product"))
+        .unwrap_or_default()
+        .to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    match boot(sysfs, port).first() {
+        Some(&"pointer") if !says(&["keyboard", "combo", "kb"]) => {
+            Both::Mouse(name.is_empty() || says(&["receiver", "dongle", "wireless", "2.4g"]))
+        }
+        // a receiver, or one with no name, counts as a mouse: most come with one, and a desktop
+        // can do without
+        Some(&"keyboard")
+            if !name.is_empty()
+                && !says(&[
+                    "receiver", "dongle", "2.4g", "combo", "mouse", "track", "touch",
+                ]) =>
+        {
+            Both::Keyboard
+        }
+        _ => Both::Real,
+    }
 }
 
 /// The main seat's keyboards and pointers now.
@@ -780,10 +1070,16 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
             continue; // a seat's, or shared
         }
         let on = |k: &str| rec.props.get(k).is_some_and(|v| v == "1");
-        let keyboard = on("ID_INPUT_KEYBOARD");
-        let pointer = ["MOUSE", "TOUCHPAD", "POINTINGSTICK", "TABLET"]
-            .iter()
-            .any(|k| on(&format!("ID_INPUT_{k}")));
+        let its_own = dir.ancestors().find_map(|a| {
+            let port = a.file_name()?.to_str()?;
+            valid_port(port).then_some((a, port))
+        });
+        let both = its_own.map_or(Both::Real, |(sysfs, port)| both(sysfs, port));
+        let keyboard = on("ID_INPUT_KEYBOARD") && !matches!(both, Both::Mouse(false));
+        let pointer = on("ID_INPUT_MOUSE") && !matches!(both, Both::Keyboard)
+            || ["TOUCHPAD", "POINTINGSTICK", "TABLET"]
+                .iter()
+                .any(|k| on(&format!("ID_INPUT_{k}")));
         if keyboard || pointer {
             let usb = dir
                 .ancestors()
@@ -799,6 +1095,7 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
                 .collect();
             out.push(MainInput {
                 keyboard,
+                doubtful: matches!(both, Both::Mouse(_)),
                 pointer,
                 usb,
                 bt,
@@ -810,23 +1107,13 @@ pub fn main_inputs(host: &Host) -> Vec<MainInput> {
 
 /// What taking `claims` (with their peers) off the main seat would leave it without: "keyboard"
 /// or "pointer", when it has one now and would have none. Its last ones stay, as its last screen
-/// does: they are the way back in.
+/// does: they are the way back in. With a keyboard that is one for certain, one that may be only a
+/// mouse's keys is not enough.
 pub fn main_loses(main: &[MainInput], claims: &[Claim]) -> Option<&'static str> {
-    let taken = |i: &MainInput| {
-        claims.iter().any(|c| match c.bluetooth() {
-            Some(a) => i.bt.as_deref() == Some(a),
-            None => i.usb.iter().any(|id| {
-                id.port == c.port
-                    && c.kind
-                        .as_ref()
-                        .is_none_or(|(v, p)| id.vendor == *v && id.product == *p)
-            }),
-        })
-    };
     let loses = |is: fn(&MainInput) -> bool| {
-        main.iter().any(is) && !main.iter().any(|i| is(i) && !taken(i))
+        main.iter().any(is) && !main.iter().any(|i| is(i) && !i.under(claims))
     };
-    if loses(|i| i.keyboard) {
+    if loses(|i| i.keyboard && !i.doubtful) || loses(|i| i.keyboard) {
         Some("keyboard")
     } else if loses(|i| i.pointer) {
         Some("pointer")
@@ -1182,9 +1469,15 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// A software unplug and replug of what a claim holds, on both halves of a USB 3 hub or port: no
+/// descriptor open on it before is good after.
+pub fn replug(host: &Host, c: &Claim) -> Result<()> {
+    replug_all(host, &with_peer(host, c))
+}
+
 /// A software unplug and replug of the claim's port: the device there is removed and enumerates
 /// again. Returns once it is back and udev has processed its events.
-pub fn replug(host: &Host, c: &Claim) -> Result<()> {
+fn replug_here(host: &Host, c: &Claim) -> Result<()> {
     check_claim(c)?;
     if let Some(a) = c.bluetooth() {
         rebind(host, a)?;
@@ -1244,8 +1537,8 @@ fn rebind(host: &Host, address: &str) -> Result<()> {
     Ok(())
 }
 
-/// `replug` of several claims at once: their ports go down together and come back together, so a
-/// start or a stop waits for one enumeration, not one per claim (a USB 3 hub is two). A claim on
+/// `replug_here` of several claims at once: their ports go down together and come back together, so
+/// a start or a stop waits for one enumeration, not one per claim (a USB 3 hub is two). A claim on
 /// a port below another's comes back with it. Bluetooth devices are bound again first.
 pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
     for a in claims.iter().filter_map(Claim::bluetooth) {
@@ -1277,7 +1570,7 @@ pub fn replug_all(host: &Host, claims: &[Claim]) -> Result<()> {
         }
     };
     for (i, (pending, port, rel)) in ports.iter().enumerate() {
-        // as in `replug`: a port left disabled is enabled again at the next start
+        // as in `replug_here`: a port left disabled is enabled again at the next start
         let down = fs::write(pending, rel.as_os_str().as_encoded_bytes())
             .and_then(|()| fs::write(port.join("disable"), "1"));
         if let Err(e) = down {
@@ -1387,7 +1680,15 @@ pub fn enable_pending_ports(host: &Host) -> Result<Vec<String>> {
 fn write_rules(host: &Host, seat: &str, text: &str) -> Result<()> {
     let path = rules_path(host, seat);
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, text)?;
+    // udevd reads it as root; nobody else has to know what the seat waits for (a keyboard that is
+    // off, by its address)
+    let _ = fs::remove_file(&tmp);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?
+        .write_all(text.as_bytes())?;
     if let Err(e) = udevadm(
         host,
         &["verify", "--no-style", tmp.to_str().unwrap_or_default()],
@@ -1485,16 +1786,18 @@ fn take_over(host: &Host, seat: &str, c: &Claim, user: Option<u32>) -> Result<()
     if present(host, c).is_none() {
         return Ok(());
     }
-    replug(host, c)?;
+    replug_here(host, c)?;
     check_taken(host, seat, c, user)
 }
 
-/// Whether what is on a claim, replugged into the seat's rules, came back isolated.
+/// Whether what is on a claim, replugged into the seat's rules, came back isolated. We may hold its
+/// nodes already (`hold.rs`).
 fn check_taken(host: &Host, seat: &str, c: &Claim, user: Option<u32>) -> Result<()> {
     let Some(dev) = present(host, c) else {
         return Ok(());
     };
-    let v = check_isolated(host, &dev, seat, &[], Owners::of(host, seat, user))?;
+    let us = [std::process::id()];
+    let v = check_isolated(host, &dev, seat, &us, Owners::of(host, seat, user))?;
     if v.is_empty() {
         Ok(())
     } else {
@@ -1551,7 +1854,7 @@ fn hand_back(host: &Host, seat: &str, c: &Claim, v: &mut Vec<String>) -> Result<
     if present(host, c).is_none() {
         return Ok(());
     }
-    replug(host, c)?;
+    replug_here(host, c)?;
     let dev = present(host, c).ok_or_else(|| Error::Timeout(format!("{c} is gone")))?;
     v.extend(check_released(host, &dev, seat)?);
     Ok(())
@@ -1622,6 +1925,76 @@ pub fn set_user(host: &Host, seat: &str, claims: &[Claim], user: Option<u32>) ->
     udevadm(host, &["settle", "--timeout=10"])
 }
 
+/// Brings a seat's rules in line with its claims, where they name others: without the other half of a
+/// hub nobody had seen whole when they were written, or as a daemon that died in the middle of a move
+/// left them. What changes hands is plugged again, whatever becomes of the rest: `hold` is asked for it
+/// first, and what it returns kept until then. No rules: nothing to do.
+pub fn align<H>(
+    host: &Host,
+    seat: &str,
+    claims: &[Claim],
+    user: Option<u32>,
+    hold: impl FnOnce(&[Claim]) -> H,
+) -> Result<()> {
+    let text = match fs::read_to_string(rules_path(host, seat)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let have = parse_rules(&text);
+    // what is on the other port of a claimed hub's connector is the rest of that hub, which this
+    // daemon has not seen whole: it knows it from now on, once it is there to see that it is a hub
+    let rest_of = |c: &Claim| {
+        let peer = peer_port(host, &c.port)?;
+        claims.iter().find(|w| w.port == peer)
+    };
+    let known = with_peers(host, claims);
+    for c in have.iter().filter(|c| !known.contains(c)) {
+        if let (Some(w), Some(d)) = (rest_of(c), present(host, c)) {
+            if d.hub {
+                host.halves.saw(w, c);
+            }
+        }
+    }
+    let mut claims_now = with_peers(host, claims);
+    let missing: Vec<Claim> = claims_now
+        .iter()
+        .filter(|c| !have.contains(c))
+        .cloned()
+        .collect();
+    let (half, extra): (Vec<_>, Vec<_>) = have
+        .into_iter()
+        .filter(|c| !claims_now.contains(c))
+        .partition(|c| rest_of(c).is_some() && !built_in(host, c));
+    if missing.is_empty() && extra.is_empty() {
+        return Ok(());
+    }
+    claims_now.extend(half);
+    let _held = hold(&[&missing[..], &extra[..]].concat());
+    write_rules(
+        host,
+        seat,
+        &rules(seat, &claims_now, Owners::of(host, seat, user))?,
+    )?;
+    let mut first_err = None;
+    let mut left = Vec::new();
+    for c in &extra {
+        if let Err(e) = hand_back(host, seat, c, &mut left) {
+            first_err.get_or_insert(e);
+        }
+    }
+    for c in &missing {
+        if let Err(e) = take_over(host, seat, c, user) {
+            first_err.get_or_insert(e);
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None if !left.is_empty() => Err(Error::Verify(left)),
+        None => Ok(()),
+    }
+}
+
 /// Whether anything of the claim is the seat user's now: a node systemd granted them.
 pub fn has_user_nodes(host: &Host, c: &Claim) -> bool {
     with_peer(host, c)
@@ -1641,16 +2014,33 @@ fn has_user_nodes_here(host: &Host, c: &Claim) -> bool {
     })
 }
 
+/// An evdev node udev has isolated for a seat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatNode {
+    pub node: Node,
+    pub id: NodeIdentity,
+    /// Held for the seat's compositor alone (`compositors_alone`).
+    pub alone: bool,
+}
+
+/// Whether what a seat's evdev node sends is for the seat's compositor alone. It is, unless systemd
+/// grants the node to the seat's user and it is no keyboard: a controller, which their games read
+/// by themselves, and which a compositor takes too if it has a few keys (volume, media).
+pub fn compositors_alone(rec: &UdevRecord) -> bool {
+    let is = |k: &str| rec.props.get(k).map(String::as_str) == Some("1");
+    is("ID_INPUT_KEYBOARD") || !is(USER_NODE)
+}
+
 /// The evdev nodes of a claim udev has isolated for `seat`, as they are now: what the seat's
 /// compositor may have. Nothing there, or not yet processed by udev: none.
-pub fn seat_evdev(host: &Host, seat: &str, c: &Claim) -> Vec<(Node, NodeIdentity)> {
+pub fn seat_evdev(host: &Host, seat: &str, c: &Claim) -> Vec<SeatNode> {
     with_peer(host, c)
         .iter()
         .flat_map(|c| seat_evdev_here(host, seat, c))
         .collect()
 }
 
-fn seat_evdev_here(host: &Host, seat: &str, c: &Claim) -> Vec<(Node, NodeIdentity)> {
+fn seat_evdev_here(host: &Host, seat: &str, c: &Claim) -> Vec<SeatNode> {
     let Some(dev) = present(host, c) else {
         return Vec::new();
     };
@@ -1658,13 +2048,28 @@ fn seat_evdev_here(host: &Host, seat: &str, c: &Claim) -> Vec<(Node, NodeIdentit
         .unwrap_or_default()
         .into_iter()
         .filter(|n| n.kind == NodeKind::Evdev)
-        .filter(|n| {
-            udev_record(host, n)
-                .props
-                .get("ID_SEAT")
-                .map(String::as_str)
-                == Some(seat)
-        })
-        .filter_map(|n| NodeIdentity::of(&n.path).ok().map(|i| (n, i)))
+        .filter_map(|node| seat_node(host, seat, node))
+        .collect()
+}
+
+fn seat_node(host: &Host, seat: &str, node: Node) -> Option<SeatNode> {
+    let rec = udev_record(host, &node);
+    if rec.props.get("ID_SEAT").map(String::as_str) != Some(seat) {
+        return None;
+    }
+    let id = NodeIdentity::of(&node.path).ok()?;
+    let alone = compositors_alone(&rec);
+    Some(SeatNode { node, id, alone })
+}
+
+/// As `seat_evdev`, of all the seat's claims at once, whichever they are now.
+pub fn seat_nodes(host: &Host, seat: &str) -> Vec<SeatNode> {
+    let Ok(rd) = fs::read_dir(host.sys.join("class/input")) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter(|e| kind_of(&e.file_name().to_string_lossy()) == Some(NodeKind::Evdev))
+        .filter_map(|e| node_from(host, &e.path(), NodeKind::Evdev))
+        .filter_map(|node| seat_node(host, seat, node))
         .collect()
 }

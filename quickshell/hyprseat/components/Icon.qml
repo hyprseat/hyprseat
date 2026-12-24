@@ -8,6 +8,7 @@ Text {
     property bool fill: false
 
     text: name
+    textFormat: Text.PlainText
     color: Theme.on
     font.family: Theme.icons
     font.pixelSize: Theme.px(size)
