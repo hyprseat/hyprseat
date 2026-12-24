@@ -17,19 +17,22 @@
 #   run hyprseat-overlay ...  # a program in that Hyprland's session
 #   hlog virtual|permission   # the lines of Hyprland's log that match
 #   END
+# or a program in that session instead of the commands, whose exit code is then this one's:
+#   tests/ui/shot.sh <out dir> -- <program> ...                 (as tests/ui/test.sh does)
 # SHOT_SIZE (1600x1000), SHOT_SCALE (1), SHOT_APP_SIZE (1120x780, the window's), SHOT_CARD (1; 2: the
 # second test card, for two runs side by side), SHOT_PALETTE: caelestia (default: its scheme as on this computer),
 # hyprseat (no source), light; SHOT_AS / SHOT_SEAT: the person and the seat the interface is
 # for (the stand-in answers as them); SHOT_ADMIN: another name for the admin than yours;
 # SHOT_LANG=en: the household's names in English; SHOT_SETTINGS: an app.json to use; HYPRLAND: the binary;
 # SHOT_PIPEWIRE=1: a PipeWire of its own (tests/ui/pipewire.conf), for the panel's volume.
+# SHOT_A11Y=1: the interface tells what is on the screen as it would a screen reader (tests/ui/atspi.py).
 # SHOT_WINDOW=1: that Hyprland in a window of this desktop instead (no VKMS needed), to use the
 # interface by hand: the commands first (`ipc window new-seat`), then it stays until the window
 # closes. Its keyboard layout is this desktop's. As before, nothing of this desktop is touched.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-out=$(realpath "${1:?out dir}")
+out=$(realpath -m "${1:?out dir}")
 mkdir -p "$out"
 # this desktop's Wayland display, for SHOT_WINDOW (an absolute path: the runtime directory changes)
 if [[ -n ${SHOT_WINDOW:-} && -z ${SHOT_PARENT:-} ]]; then
@@ -87,7 +90,8 @@ esac
 socket=$run/api.sock
 export HYPRSEAT_FIXTURES=$run/fix
 fake() {
-    HYPRSEAT_SHOT_AS=${SHOT_AS:-} HYPRSEAT_SHOT_ADMIN=${SHOT_ADMIN:-} HYPRSEAT_SHOT_LANG=${SHOT_LANG:-} python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >>"$run/fake.log" 2>&1 &
+    HYPRSEAT_SHOT_AS=${SHOT_AS:-} HYPRSEAT_SHOT_ADMIN=${SHOT_ADMIN:-} HYPRSEAT_SHOT_LANG=${SHOT_LANG:-} \
+        HYPRSEAT_SHOT_ASKED=$run/asked python3 "$here/fake_service.py" "$socket" "$HYPRSEAT_FIXTURES" >>"$run/fake.log" 2>&1 &
     fakepid=$!
     pids+=($!)
 }
@@ -150,8 +154,21 @@ if [[ -n ${SHOT_PIPEWIRE:-} ]]; then
     pw-metadata -n default 0 default.audio.sink '{ "name": "hdmi_tv" }' Spa:String:JSON >/dev/null
 fi
 config=$root/quickshell/hyprseat
+# what a screen reader would see of it, on the test's bus: tests/ui/atspi.py reads it
+if [[ -n ${SHOT_A11Y:-} ]]; then
+    export AT_SPI_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+    /usr/lib/at-spi2-registryd >"$run/registry.log" 2>&1 & pids+=($!)
+    sleep 0.3
+fi
 qs -p "$config" >"$run/qs.log" 2>&1 & pids+=($!)
 sleep 2
+if [[ ${2:-} == -- ]]; then
+    export SHOT_OUT=$out SHOT_CONFIG=$config
+    status=0
+    "${@:3}" || status=$?
+    (( status == 0 )) || cp "$run/qs.log" "$out/qs.log"
+    exit "$status"
+fi
 
 while read -r cmd rest; do
     case $cmd in

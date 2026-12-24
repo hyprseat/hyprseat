@@ -178,6 +178,7 @@ ColumnLayout {
         implicitHeight: Math.max(Theme.px(root.dense ? 36 : 44), inner.implicitHeight)
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
+        Accessible.description: subtitle
         Accessible.checkable: true
         Accessible.checked: root.selected === number
         Keys.onSpacePressed: root.picked(root.selected === number ? -1 : number)
@@ -194,6 +195,7 @@ ColumnLayout {
                 size: root.dense ? "s" : "m"
                 number: picker.number
                 colour: picker.colour
+                Accessible.ignored: true
             }
             Icon {
                 visible: picker.icon !== ""
@@ -209,12 +211,14 @@ ColumnLayout {
                     Layout.fillWidth: true
                     style: "t3"
                     text: picker.title
+                    Accessible.ignored: true
                 }
                 Txt {
                     Layout.fillWidth: true
                     visible: !root.dense && text !== ""
                     style: "sub"
                     text: picker.subtitle
+                    Accessible.ignored: true
                 }
             }
         }

@@ -6,6 +6,8 @@
 - The scales of a screen follow the language chosen for the app: in English 1.25, whatever the
   computer's language.
 - The main seat's row names all its kinds of devices, without cutting the last.
+- A screen reader reads all there is on a page: titles, states, what the rows say. Before, it was
+  told the buttons and little else.
 
 ## 1.0.0-beta.1 — 2026-12-23
 

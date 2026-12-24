@@ -83,7 +83,7 @@ msgstr "Stanza"
 msgid "Free"
 msgstr "Libero"
 
-#: quickshell/hyprseat/components/RoomView.qml:191 quickshell/hyprseat/components/SeatList.qml:278
+#: quickshell/hyprseat/components/RoomView.qml:191 quickshell/hyprseat/components/SeatList.qml:282
 #: quickshell/hyprseat/components/SeatMenu.qml:17 quickshell/hyprseat/services/Actions.qml:113
 #: quickshell/hyprseat/services/Actions.qml:125 quickshell/hyprseat/services/Actions.qml:142
 #: quickshell/hyprseat/services/Actions.qml:169 quickshell/hyprseat/window/ShowOverlay.qml:181
@@ -108,7 +108,7 @@ msgid "lent"
 msgstr "prestato"
 
 #: quickshell/hyprseat/components/RoomView.qml:196 quickshell/hyprseat/components/RoomView.qml:202
-#: quickshell/hyprseat/components/SeatList.qml:294 quickshell/hyprseat/components/SeatList.qml:298
+#: quickshell/hyprseat/components/SeatList.qml:298 quickshell/hyprseat/components/SeatList.qml:302
 #: quickshell/hyprseat/window/pages/PeoplePage.qml:354
 #: quickshell/hyprseat/window/pages/SeatPage.qml:103
 msgid "you"
@@ -215,7 +215,7 @@ msgstr "Stato"
 msgid "free screen"
 msgstr "schermo libero"
 
-#: quickshell/hyprseat/components/SeatList.qml:149 quickshell/hyprseat/components/SeatList.qml:332
+#: quickshell/hyprseat/components/SeatList.qml:149 quickshell/hyprseat/components/SeatList.qml:336
 #, rust-format
 msgid "Show {seat} in the room"
 msgstr "Mostra {seat} nella stanza"
@@ -231,11 +231,11 @@ msgstr "Prestato dal tuo desktop: nessuna postazione lo usa"
 msgid "Take back"
 msgstr "Riprendi"
 
-#: quickshell/hyprseat/components/SeatList.qml:399
+#: quickshell/hyprseat/components/SeatList.qml:403
 msgid "Open your seat"
 msgstr "Apri la tua postazione"
 
-#: quickshell/hyprseat/components/SeatList.qml:399
+#: quickshell/hyprseat/components/SeatList.qml:403
 #, rust-format
 msgid "Open {seat}"
 msgstr "Apri {seat}"
@@ -4153,14 +4153,14 @@ msgstr[1] ""
 "salvate."
 
 #: quickshell/hyprseat/components/RoomView.qml:196 quickshell/hyprseat/components/RoomView.qml:198
-#: quickshell/hyprseat/components/SeatList.qml:294 quickshell/hyprseat/components/SeatList.qml:296
+#: quickshell/hyprseat/components/SeatList.qml:298 quickshell/hyprseat/components/SeatList.qml:300
 #: quickshell/hyprseat/services/Model.qml:110
 msgctxt "feminine"
 msgid "In use"
 msgstr "Occupata"
 
 #: quickshell/hyprseat/components/RoomView.qml:198 quickshell/hyprseat/components/RoomView.qml:203
-#: quickshell/hyprseat/components/SeatList.qml:296 quickshell/hyprseat/components/SeatList.qml:301
+#: quickshell/hyprseat/components/SeatList.qml:300 quickshell/hyprseat/components/SeatList.qml:305
 #: quickshell/hyprseat/services/Model.qml:108 quickshell/hyprseat/window/panel/QuickPanel.qml:579
 msgctxt "feminine"
 msgid "Free"

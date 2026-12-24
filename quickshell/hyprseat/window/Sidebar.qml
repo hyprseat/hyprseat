@@ -191,6 +191,7 @@ Item {
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: label
+        Accessible.description: warn && count > 0 ? count : ""
         Keys.onReturnPressed: clicked()
         Keys.onSpacePressed: clicked()
 
@@ -232,6 +233,7 @@ Item {
                 text: nb.label
                 font.weight: nb.plain ? Font.Normal : Font.Medium
                 color: nb.current ? Theme.onsc : nb.plain ? Theme.onv : Theme.on
+                Accessible.ignored: true
             }
             Icon {
                 visible: nb.external
@@ -255,6 +257,7 @@ Item {
                     size: 11
                     font.weight: Font.DemiBold
                     color: Theme.onwarnc
+                    Accessible.ignored: true
                 }
             }
         }

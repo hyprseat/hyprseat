@@ -4,10 +4,12 @@ four seats (tv, studio, bimbi, ospite), a laptop with a monitor, a lent screen, 
 disk, three setups. For looking at the interface without a daemon, seats or hardware:
     fake_service.py <socket> <fixtures dir>
 HYPRSEAT_SHOT_AS: answer as that person (default: the admin, who is whoever runs it, or
-HYPRSEAT_SHOT_ADMIN). HYPRSEAT_SHOT_LANG=en: the household's names in English. It also writes the
+HYPRSEAT_SHOT_ADMIN). HYPRSEAT_SHOT_LANG=en: the household's names in English. HYPRSEAT_SHOT_ASKED: a
+file that gets a line for each request to change something, as it came. It also writes the
 bridge's fixtures (sessions, dpms, accounts, doctor, started) into <fixtures dir>, and changes them when a
 seat starts or stops. Everything it is asked to do changes what it reports, and watchers hear of
 it; nothing real is touched."""
+import copy
 import getpass
 import json
 import os
@@ -22,6 +24,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 with open(os.path.join(ROOT, "Cargo.toml")) as f:
     VERSION = re.search(r'^version = "(.+)"$', f.read(), re.M).group(1)
 ME = os.environ.get("HYPRSEAT_SHOT_AS") or ADMIN
+ASKED = os.environ.get("HYPRSEAT_SHOT_ASKED")
 FIX = sys.argv[2] if len(sys.argv) > 2 else None
 NOW = int(time.time())
 
@@ -337,9 +340,34 @@ def layout(req):
     return {"ok": True, "layout": {"seat": name, **lay}}
 
 
+# what only asks how things are
+READS = {"hello", "status", "outputs", "devices", "media", "audio", "policy", "setups", "notices", "watch", "again"}
+TIMERS = []
+
+
+def remember(req):
+    if ASKED and req.get("op") not in READS and set(req) - {"op", "id"}:
+        with open(ASKED, "a") as f:
+            f.write(json.dumps(req) + "\n")
+
+
+def again():
+    """The household as it was at the start, for the next test."""
+    while TIMERS:
+        TIMERS.pop().cancel()
+    for now, first in zip((S, NUMBERS, COLOURS), copy.deepcopy(START)):
+        now.clear()
+        now.update(first)
+    changed("seats", "outputs", "devices", "media", "audio", "policy", "setups", "settings")
+
+
 def answer(req):
     op = req.get("op")
     ok = {"ok": True}
+    remember(req)
+    if op == "again":
+        again()
+        return ok
     if op == "layout":
         return layout(req)
     if op == "keyboard":
@@ -437,7 +465,8 @@ def answer(req):
             s["stopping"] = int(time.time()) + req["grace"]
             notice("stopping", s["user"], seat=s["seat"], by=ME, until=s["stopping"], name=s["seat"])
             changed("seats")
-            threading.Timer(req["grace"], lambda: (LOCK.acquire(), stop(req["seat"]), LOCK.release())).start()
+            TIMERS.append(threading.Timer(req["grace"], lambda: (LOCK.acquire(), stop(req["seat"]), LOCK.release())))
+            TIMERS[-1].start()
             return {**ok, "until": s["stopping"]}
         return stop(req["seat"])
     if op == "start":
@@ -703,6 +732,8 @@ def main():
     if os.path.exists(path):
         os.unlink(path)
     household()
+    global START
+    START = copy.deepcopy((S, NUMBERS, COLOURS))
     fixtures()
     notices_later()
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)

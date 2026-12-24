@@ -271,7 +271,7 @@ for whatever is plugged in there.
 | `docs/` | design notes and the compositor supervisor protocol |
 | `site/` | the documentation site (Astro Starlight, English and Italian): `npm ci && npm run dev` |
 | `tests/e2e/` | end-to-end tests on VKMS and USB gadgets (`sudo scripts/e2e.sh`; they need throwaway test accounts) |
-| `tests/ui/` | the interface against a stand-in service, in a nested Hyprland: screenshots; the tray icon |
+| `tests/ui/` | the interface against a stand-in service, in a nested Hyprland: used with a mouse and a keyboard, screenshots; the tray icon |
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security issues: [`SECURITY.md`](SECURITY.md).
 Changes by release: [`CHANGELOG.md`](CHANGELOG.md).

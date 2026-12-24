@@ -22,6 +22,7 @@ Item {
     activeFocusOnTab: enabled
     Accessible.role: radio ? Accessible.RadioButton : Accessible.CheckBox
     Accessible.name: label
+    Accessible.description: hint
     Accessible.checked: checked
     Keys.onSpacePressed: toggled()
     Keys.onReturnPressed: toggled()
@@ -93,6 +94,7 @@ Item {
                 text: root.label
                 font.weight: Font.Medium
                 wrapMode: Text.Wrap
+                Accessible.ignored: true
             }
             Txt {
                 Layout.fillWidth: true
@@ -100,6 +102,7 @@ Item {
                 style: "sub"
                 text: root.hint
                 wrapMode: Text.Wrap
+                Accessible.ignored: true
             }
         }
     }

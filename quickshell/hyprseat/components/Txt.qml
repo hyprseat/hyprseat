@@ -4,6 +4,7 @@ import qs.services
 // Text in Hyprseat's type (Theme.type): `style` is body (14), t1 (28), t2 (18), t3 (15), sub (12.5,
 // the quieter colour), h (12.5, semibold, the quieter colour: a section's heading, in sentence
 // case), mono, or lbl (12, capitals: the older label, not for new screens).
+// A screen reader reads each one: inside a control whose own name says it, `Accessible.ignored: true`.
 Text {
     property string style: "body"
     property real size: style === "lbl" ? 12 : (Theme.type[style] || Theme.type.body).size
@@ -19,6 +20,9 @@ Text {
     textFormat: Text.PlainText
     elide: Text.ElideRight
     wrapMode: Text.NoWrap
+    Accessible.role: Accessible.StaticText
+    Accessible.name: text
+    Accessible.ignored: text === ""
 
     Behavior on color {
         ColorAnimation {

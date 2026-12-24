@@ -41,6 +41,11 @@ reads are at its top). To use it by hand, its Hyprland in a window of your deskt
 needed): `echo 'ipc window new-seat' | SHOT_WINDOW=1 tests/ui/shot.sh <out dir>`; it ends when the
 window closes. `tests/ui/tray.sh` checks the tray icon on a bus of its own.
 
+`tests/ui/test.sh` uses it as a person does, with a mouse and a keyboard, and checks what the service
+is asked to do. It finds things by what a screen reader calls them, so whatever can be used needs a
+name (`Accessible.name`) and every text a `Txt`. A change to what a person can do in the interface
+comes with a test in `tests/ui/test_interface.py`.
+
 ## Style
 
 - Rust 2021, `cargo fmt`, no clippy warnings. Errors are `Result<_, String>` with a reason a

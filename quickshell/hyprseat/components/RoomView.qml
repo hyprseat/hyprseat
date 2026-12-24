@@ -306,6 +306,7 @@ Rectangle {
                 size: "s"
                 number: scr.m.num
                 colour: scr.m.colour
+                Accessible.ignored: true
             }
             Icon {
                 id: mark
@@ -326,6 +327,7 @@ Rectangle {
                 size: 12.5
                 font.weight: Font.DemiBold
                 text: scr.label
+                Accessible.ignored: true
             }
             Column {
                 anchors.left: parent.left
@@ -340,6 +342,7 @@ Rectangle {
                     size: 12.5
                     font.weight: Font.DemiBold
                     text: scr.label
+                    Accessible.ignored: true
                 }
                 Txt {
                     width: parent.width
@@ -347,6 +350,7 @@ Rectangle {
                     size: 12
                     color: scr.gone ? Theme.warn : Theme.onv
                     text: scr.sub
+                    Accessible.ignored: true
                 }
             }
 

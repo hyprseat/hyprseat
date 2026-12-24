@@ -17,7 +17,7 @@ Rectangle {
     implicitWidth: row.implicitWidth + Theme.px(8)
     radius: height / 2
     color: tray
-    Accessible.role: Accessible.RadioButton
+    Accessible.role: Accessible.Grouping
     Accessible.name: label
 
     RowLayout {
