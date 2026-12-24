@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/hyprseat/hyprseat/security/advisories/new
+    about: Report it in private, not in an issue
+  - name: The guide
+    url: https://hyprseat.github.io/hyprseat/help/troubleshooting/
+    about: What to do when the service, a screen, a device or the login screen misbehaves

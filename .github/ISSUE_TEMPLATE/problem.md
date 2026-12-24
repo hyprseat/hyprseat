@@ -9,20 +9,10 @@ about: A seat, a device, the app or the install did not do what you expected
 **What happened, and what you expected**
 
 
-**This computer**
-- GPU(s) and driver:
-- Kernel (`uname -r`):
-- Hyprland (`/opt/hyprseat/bin/Hyprland --version | head -1`):
-- Hyprseat (`hyprseat --version`):
+**The report**
 
-**`hyprseat doctor` and `hyprseat status`**
-```
+Run `hyprseat report` soon after it happens and drag `hyprseat-report.txt` here. It has the versions,
+the graphics cards, the devices and the service's last log lines. Account names, home folders and
+hardware addresses are replaced; it still names your devices and screens, so read it first.
 
-```
-
-**The service's log around it** (`journalctl -u hyprseatd -b --since "10 min ago"`)
-```
-
-```
-
-A security problem? Not here: see SECURITY.md.
+If it does not run: your graphics card and driver, `uname -r` and `pacman -Q | grep -i hypr`.
