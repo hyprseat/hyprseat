@@ -117,6 +117,21 @@ def hidg(gadget="hyprseat-test"):
     return next(p for p in Path("/dev").glob("hidg*") if os.stat(p).st_rdev == os.makedev(major, minor))
 
 
+def move_mouse(node, x=20, y=10):
+    """Moves the test mouse whose reports `node` sends. As from a real mouse, what nobody reads is
+    lost: a write that waits would wait for ever without a desktop on seat0 (tests/e2e/vm)."""
+    fd = os.open(node, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        for _ in range(5):
+            try:
+                os.write(fd, bytes([0, x & 255, y & 255, 0]))
+            except BlockingIOError:
+                pass
+            time.sleep(0.02)
+    finally:
+        os.close(fd)
+
+
 @unittest.skipIf(SKIP, SKIP or "")
 class InputIsolation(unittest.TestCase):
     def setUp(self):
@@ -269,10 +284,7 @@ class IsolatedMouseDrivesB(unittest.TestCase):
         return fd, self.b.supervisor.request(self.harness.Supervisor.INPUT_ADD, fd=fd, device=device)
 
     def move(self):
-        with open(hidg(), "wb", buffering=0) as g:
-            for _ in range(5):
-                g.write(bytes([0, 20, 10, 0]))
-                time.sleep(0.02)
+        move_mouse(hidg())
 
     def test_b_gets_the_mouse_and_its_cursor_moves(self):
         self.start_b()

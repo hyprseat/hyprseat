@@ -9,6 +9,7 @@
 # hyprland package's build dependencies, i.e. cmake, ninja, hyprutils, hyprlang, hyprcursor,
 # hyprgraphics, hyprwayland-scanner, hyprwire, at the versions of Hyprland 0.57) and network for
 # the sources. $HYPRSEAT_BUILD_DIR keeps the sources and builds (a temporary directory otherwise).
+# $HYPRSEAT_BUILD_JOBS caps the parallel jobs (one for each processor otherwise).
 set -euo pipefail
 
 AQUAMARINE_TAG=${AQUAMARINE_TAG:-v0.16.0}
@@ -21,7 +22,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 [[ ! -e $stage$PREFIX ]] || { echo "$stage$PREFIX exists: give an empty stage" >&2; exit 1; }
 work=${HYPRSEAT_BUILD_DIR:-$(mktemp -d)}
 mkdir -p "$work"
-jobs=$(nproc)
+jobs=${HYPRSEAT_BUILD_JOBS:-$(nproc)}
 
 fetch() { # <name> <url> <tag> <patch dir>
     local src=$work/$1

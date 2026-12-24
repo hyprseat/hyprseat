@@ -1,6 +1,6 @@
 # Builds, lints and unit-tests Hyprseat on Arch Linux, the distribution it is made on. The
-# end-to-end tests need a kernel to themselves (VKMS, dummy_hcd, root): they run on a real machine
-# (scripts/e2e.sh), not here.
+# end-to-end tests need a kernel to themselves (VKMS, dummy_hcd, root): e2e.yml runs them in a VM
+# (tests/e2e/vm/run.sh).
 name: CI
 
 on:
@@ -17,13 +17,23 @@ jobs:
           pacman -Syu --noconfirm --needed
           base-devel git rust gtk4 libadwaita pango cairo wayland wayland-protocols
           libxkbcommon systemd gettext appstream desktop-file-utils shellcheck cargo-deny
+          acl cmake dosfstools exfatprogs ninja rsync
       - uses: actions/checkout@v5
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Unit tests
-        run: cargo test --locked
+        # As anyone but root: the scripts that build and release Hyprseat refuse root. A test that
+        # misses something skips itself, and says so; here nothing is to be missing.
+        run: |
+          useradd --create-home tester
+          chown -R tester: . "$HOME/.cargo"
+          setpriv --reuid tester --regid tester --init-groups \
+            env HOME=/home/tester CARGO_HOME="$HOME/.cargo" \
+            cargo test --locked -- --show-output > /tmp/tests.log 2>&1 || { cat /tmp/tests.log; exit 1; }
+          grep "^test " /tmp/tests.log
+          if grep "^skipped: " /tmp/tests.log | grep -v "this is the public tree"; then exit 1; fi
       - name: Crates
         # RustSec's advisories, the licences and the sources deny.toml allows
         run: cargo deny --locked check
@@ -37,7 +47,7 @@ jobs:
           appstreamcli validate --no-net packaging/metainfo/*.metainfo.xml
       - name: Scripts
         run: |
-          for s in scripts/*.sh packaging/sddm/hyprseat-login-compositor; do bash -n "$s"; done
+          for s in scripts/*.sh tests/e2e/*.sh tests/e2e/vm/*.sh packaging/sddm/hyprseat-login-compositor; do bash -n "$s"; done
           sh -n packaging/arch/hyprseat-compositor-check
-          shellcheck -S error scripts/*.sh packaging/sddm/hyprseat-login-compositor
+          shellcheck -S error scripts/*.sh tests/e2e/*.sh tests/e2e/vm/*.sh packaging/sddm/hyprseat-login-compositor
           shellcheck -S error -s sh packaging/arch/hyprseat-compositor-check

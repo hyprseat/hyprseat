@@ -4,12 +4,13 @@
 # As yourself:
 #   sudo tests/e2e/vkms.sh up && cargo build -p hyprseat-app
 #   tests/ui/test.sh [test_seats | test_seats.Seats.test_... ...]
-# A test that fails leaves a picture and what was on the screen in HYPRSEAT_UI_OUT (default: a new
-# directory, named at the end).
+# Each file ends with how many tests passed, failed and were skipped (../e2e/run.py); one that hangs
+# fails after a minute and a half. A test that fails leaves a picture and what was on the screen in
+# HYPRSEAT_UI_OUT (default: a new directory, named at the end).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath -m "${HYPRSEAT_UI_OUT:-$(mktemp -d)}")
-export PYTHONPATH=$here PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH=$here PYTHONDONTWRITEBYTECODE=1 HYPRSEAT_TEST_TIME=90
 export SHOT_A11Y=1 SHOT_ADMIN=elena SHOT_LANG=en LANG=en_US.UTF-8 SHOT_PALETTE=hyprseat
 
 (( $# )) || { cd "$here"; set -- test_*.py; cd "$OLDPWD"; }
@@ -27,7 +28,7 @@ session() {
     read -ra tests_of_it <<<"${tests[$2]}"
     mkdir -p "$out/$2"
     env SHOT_CARD="$1" "${who[@]}" "$here/shot.sh" "$out/$2" -- \
-        python3 -m unittest -v "${tests_of_it[@]}" >"$out/$2/log" 2>&1 && echo ok >"$out/$2/result" || echo failed >"$out/$2/result"
+        python3 "$here/../e2e/run.py" "${tests_of_it[@]}" >"$out/$2/log" 2>&1 && echo ok >"$out/$2/result" || echo failed >"$out/$2/result"
 }
 # the next file goes to whichever card is free
 names=("${!tests[@]}")

@@ -1,0 +1,60 @@
+# The end-to-end tests (scripts/e2e.sh), which need a kernel of their own: tests/e2e/vm/run.sh boots
+# an Arch Linux VM with KVM on the runner and runs them there, as it does on anyone's computer. The
+# compositor it builds is kept for the next runs while the patches and the releases they are for stay
+# the same; run.sh builds it again once Arch's libraries have moved on and it does not start.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    if: github.repository == 'hyprseat/hyprseat'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HYPRSEAT_VM_DIR: target/vm
+    steps:
+      - uses: actions/checkout@v5
+      - name: QEMU and KVM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils
+          sudo chmod 666 /dev/kvm
+          df -h .
+      - name: The compositor built before
+        id: compositor
+        uses: actions/cache/restore@v6
+        with:
+          path: target/vm/compositor
+          # a cache is never written over: the newest of these patches is taken
+          key: compositor-${{ hashFiles('patches/**', 'scripts/build-compositor.sh') }}-${{ github.run_id }}
+          restore-keys: compositor-${{ hashFiles('patches/**', 'scripts/build-compositor.sh') }}-
+      - name: End-to-end tests
+        id: tests
+        run: tests/e2e/vm/run.sh
+      - name: Counts
+        if: always() && steps.tests.outcome != 'skipped'
+        run: cat target/vm/runs/*/logs/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the compositor
+        # the one this run built, if it did, whatever the tests said
+        if: always() && hashFiles('target/vm/runs/*/logs/compositor.log') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: target/vm/compositor
+          key: ${{ steps.compositor.outputs.cache-primary-key }}
+      - name: Logs
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs
+          path: target/vm/runs/*/logs/

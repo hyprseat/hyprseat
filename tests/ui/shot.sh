@@ -111,6 +111,12 @@ JSON
 fi
 
 size=${SHOT_SIZE:-1600x1000}
+hyprland=${HYPRLAND:-/opt/hyprseat/bin/Hyprland}
+# hyprctl for the programs here: the one that came with that Hyprland (where it is installed, or in
+# its build), whether or not this computer has another
+mkdir "$run/bin"
+for ctl in "$(dirname "$hyprland")"/{hyprctl/,}hyprctl; do [[ ! -f $ctl ]] || ln -sf "$(realpath "$ctl")" "$run/bin/hyprctl"; done
+export PATH=$run/bin:$PATH
 if [[ -n ${SHOT_WINDOW:-} ]]; then
     cat >"$run/hl.lua" <<LUA
 hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true },
@@ -118,7 +124,7 @@ hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = tr
 hl.monitor({ output = "WAYLAND-1", mode = "$size", position = "0x0", scale = "1" })
 LUA
     # Hyprland on this desktop's Wayland display: a window of it
-    WAYLAND_DISPLAY=$SHOT_PARENT "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" --config "$run/hl.lua" >"$run/hyprland.log" 2>&1 &
+    WAYLAND_DISPLAY=$SHOT_PARENT "$hyprland" --config "$run/hl.lua" >"$run/hyprland.log" 2>&1 &
     hlpid=$!
     pids+=($!)
 else
@@ -132,7 +138,7 @@ hl.monitor({ output = "${outputs[0]}", mode = "$size@60", position = "0x0", scal
 hl.monitor({ output = "${outputs[1]}", disabled = true })
 hl.window_rule({ match = { class = "^org.quickshell$", title = "^Hyprseat$" }, float = true, center = true, size = { ${app%x*}, ${app#*x} } })
 LUA
-    python3 "$here/supervise.py" "${HYPRLAND:-/opt/hyprseat/bin/Hyprland}" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
+    python3 "$here/supervise.py" "$hyprland" "$run/hl.lua" "$run/hyprland.log" >"$run/sup.log" 2>&1 & pids+=($!)
 fi
 for _ in $(seq 100); do
     sig=$(command ls "$run/hypr" 2>/dev/null | head -1 || true)
@@ -161,7 +167,12 @@ if [[ -n ${SHOT_A11Y:-} ]]; then
     sleep 0.3
 fi
 qs -p "$config" >"$run/qs.log" 2>&1 & pids+=($!)
-sleep 2
+# until it can be asked something: longer on a computer that has just started
+for _ in $(seq 150); do
+    if qs -p "$config" ipc show 2>/dev/null | grep -q hyprseat; then break; fi
+    sleep 0.2
+done
+sleep 1
 if [[ ${2:-} == -- ]]; then
     export SHOT_OUT=$out SHOT_CONFIG=$config
     status=0

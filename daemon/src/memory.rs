@@ -122,11 +122,16 @@ impl Memory {
 
     /// Remembers a device as seen now; true if that changed what is remembered.
     pub fn saw(&mut self, claim: &str, name: &str, kinds: &[&str], now: u64) -> bool {
+        let mut name = name.to_string();
         let mut kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
-        // seen while it goes (its interfaces gone first): not a reason to forget what it is
-        if kinds == ["other"] {
-            if let Some(k) = self.devices.get(claim).filter(|k| !k.kinds.is_empty()) {
+        // seen while it goes (its interfaces gone first, then its name): not a reason to forget
+        // what it is
+        if let Some(k) = self.devices.get(claim) {
+            if kinds == ["other"] && !k.kinds.is_empty() {
                 kinds = k.kinds.clone();
+            }
+            if name.is_empty() {
+                name = k.name.clone();
             }
         }
         let same = self
@@ -136,7 +141,7 @@ impl Memory {
         let entry = self.devices.entry(claim.to_string()).or_default();
         // the time alone is not worth a write more than once an hour
         let stale = now.saturating_sub(entry.seen) > 3600;
-        entry.name = name.to_string();
+        entry.name = name;
         entry.kinds = kinds;
         if !same || stale {
             entry.seen = now;
@@ -257,6 +262,9 @@ mod tests {
         // half gone: still a controller
         assert!(!m.saw("1-2:045e:0b12", "Xbox", &["other"], 5002));
         assert_eq!(m.devices["1-2:045e:0b12"].kinds, ["controller"]);
+        // and its name gone too: still the Xbox one
+        assert!(!m.saw("1-2:045e:0b12", "", &["other"], 5003));
+        assert_eq!(m.devices["1-2:045e:0b12"].name, "Xbox");
         for i in 0..MAX_DEVICES {
             m.saw(
                 &format!("3-{i}:0001:0001"),

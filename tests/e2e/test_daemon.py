@@ -114,11 +114,8 @@ class Mouse:
     def id(self):
         return f"{self.port}:{self.vendor}:{self.product}"
 
-    def move(self):
-        with open(self.hidg, "wb", buffering=0) as g:
-            for _ in range(5):
-                g.write(bytes([0, 20, 10, 0]))
-                time.sleep(0.02)
+    def move(self, x=20, y=10):
+        test_input.move_mouse(self.hidg, x, y)
 
 
 class Token:
@@ -1809,9 +1806,10 @@ class DaemonSeat(unittest.TestCase):
         admin = pwd.getpwuid(self.user[0]).pw_name
         self.assertNotEqual(may("CanSuspend", admin), "no", "the admin still may")
 
-        def check(action, user):
-            """pkcheck's answer for a process of `user`: 0 yes, 1 no, 2 only with a password."""
-            return subprocess.run(["sh", "-c", 'exec pkcheck --action-id "$1" --process $$', "sh", action],
+        def check(action, user, process="$$"):
+            """pkcheck's answer for a process of `user` (a new one of the tests' session, if not
+            said): 0 yes, 1 no, 2 only with a password."""
+            return subprocess.run(["sh", "-c", f'exec pkcheck --action-id "$1" --process {process}', "sh", action],
                                   capture_output=True, text=True, timeout=30,
                                   user=ids(user)[0], group=ids(user)[1], extra_groups=[]).returncode
 
@@ -2247,7 +2245,7 @@ class DaemonSeat(unittest.TestCase):
         held.kill()
         held.wait()
         wait_for(lambda: not os.path.ismount(door), 15, "the stick ejected once its file is closed")
-        self.assertEqual(st.mounted(), [])
+        wait_for(lambda: st.mounted() == [], 5, "the stick mounted nowhere, once its door is gone")
         for who in (ids("mslab14"), None):
             wait_for(lambda: "unplug\tHyprseat test stick" in self.cli("notices", user=who).stdout, 5,
                      "a notice that it can be unplugged")

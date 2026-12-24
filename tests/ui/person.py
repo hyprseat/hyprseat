@@ -66,7 +66,9 @@ class Ui:
                 return True
         return False
 
-    def see(self, name, role=None, within=None, timeout=4):
+    # these come back as soon as it is so: the time is for a slow computer
+
+    def see(self, name, role=None, within=None, timeout=15):
         """Waits for it to be on the screen, and still."""
         until, last = time.monotonic() + timeout, None
         while time.monotonic() < until:
@@ -77,7 +79,7 @@ class Ui:
             time.sleep(0.05)
         raise AssertionError(f"not on the screen: {role or 'anything'} called {name if isinstance(name, str) else '…'!r}")
 
-    def gone(self, name, role=None, timeout=4):
+    def gone(self, name, role=None, timeout=15):
         until = time.monotonic() + timeout
         while self.find(name, role):
             if time.monotonic() > until:
@@ -154,7 +156,7 @@ class Ui:
             request.pop("id", None)
         return [r for r in said if op in (None, r["op"])]
 
-    def will_ask(self, op, timeout=3, **fields):
+    def will_ask(self, op, timeout=15, **fields):
         """Waits for the service to be asked that, with these fields among the others."""
         until = time.monotonic() + timeout
         while time.monotonic() < until:
@@ -167,6 +169,7 @@ class Ui:
     def start_over(self, there="New seat"):
         """The first page (which has a button called `there`), the household as it was."""
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as s:
+            s.settimeout(10)
             s.connect(os.environ["HYPRSEAT_SOCKET"])
             s.send(b'{"op": "again"}')
             s.recv(1 << 16)

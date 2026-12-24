@@ -11,6 +11,10 @@
 - The panel and the icon cost next to nothing while nobody looks at them. Before, they started a
   dozen programs every two seconds to ask who was signed in; now the system tells them.
 
+**For contributors**
+- `tests/e2e/vm/run.sh` runs the end-to-end tests and the interface's in a clean Arch Linux virtual
+  machine: no test accounts or kernel modules on your computer. GitHub runs them so at each change.
+
 ## 1.0.0-beta.1 — 2026-12-23
 
 **A restart keeps the seats**

@@ -30,10 +30,23 @@ cargo test
 ```
 
 The end-to-end tests drive the real kernel on a virtual GPU (VKMS) and emulated USB devices
-(`dummy_hcd`): `sudo scripts/e2e.sh test_lease test_input test_daemon`. They need throwaway test
-accounts (see `tests/e2e/test_daemon.py`), a Hyprseat compositor in `/opt/hyprseat`, and no seat
-running: they stop the test accounts' compositors. Never run them on a computer someone is using
-for a seat.
+(`dummy_hcd`). Run them as CI does on every push to `main`, in a throwaway Arch Linux VM:
+
+```sh
+tests/e2e/vm/run.sh               # as yourself, with QEMU and KVM
+tests/e2e/vm/run.sh test_input    # some of them; --keep leaves the VM up, to look into it
+tests/e2e/vm/run.sh ui            # the interface's alone (tests/ui/test.sh, below)
+```
+
+It downloads Arch's official cloud image, and builds the patched compositor in the VM (the longest
+part by far) unless `--packages DIR` has it; both are kept for the next runs, in
+`~/.cache/hyprseat/vm`, with each run's logs. It ends with how many tests passed, failed and were
+skipped; one skipped fails the run too, since the VM has all they need.
+
+On a computer set up for them, `sudo scripts/e2e.sh test_lease test_input test_daemon`. They need
+throwaway test accounts (see `tests/e2e/test_daemon.py`), a Hyprseat compositor in `/opt/hyprseat`,
+and no seat running: they stop the test accounts' compositors. Never run them on a computer someone
+is using for a seat.
 
 The interface can be looked at without any of that, against a stand-in service, in a nested
 Hyprland on the VKMS test device: `echo 'ipc window seats' | tests/ui/shot.sh <out dir>` (screenshots; the commands it
