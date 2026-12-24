@@ -44,7 +44,7 @@ window closes. `tests/ui/tray.sh` checks the tray icon on a bus of its own.
 `tests/ui/test.sh` uses it as a person does, with a mouse and a keyboard, and checks what the service
 is asked to do. It finds things by what a screen reader calls them, so whatever can be used needs a
 name (`Accessible.name`) and every text a `Txt`. A change to what a person can do in the interface
-comes with a test in `tests/ui/test_interface.py`.
+comes with a test in one of its `test_*.py`.
 
 ## Style
 

@@ -1,9 +1,6 @@
-"""The interface used as a person uses it: with a pointer and a keyboard, finding things by what a
-screen reader calls them (atspi.py), against the stand-in service (fake_service.py), which writes
-down what it is asked to do. In a session of its own (shot.sh), so nothing here touches this desktop:
-
-    sudo tests/e2e/vkms.sh up && cargo build -p hyprseat-app
-    tests/ui/test.sh [Admin.test_...]
+"""Somebody who uses the interface: with a pointer and a keyboard (hands.py), finding things by what a
+screen reader calls them (atspi.py), against the stand-in service (fake_service.py), which writes down
+what it is asked to do. The tests (test_*.py, run by test.sh) are written with it.
 
 A test that fails leaves a picture of the screen, and what was on it, in $SHOT_OUT."""
 
@@ -198,51 +195,3 @@ class Interface(unittest.TestCase):
             name = OUT / self.id().rpartition(".")[2]
             subprocess.run(["grim", f"{name}.png"], check=False)
             Path(f"{name}.txt").write_text("\n".join(map(str, self.ui.things())) + "\n\nasked: " + json.dumps(self.ui.asked()) + "\n")
-
-
-@unittest.skipIf(os.environ.get("SHOT_AS"), "the session is somebody else's")
-class Admin(Interface):
-    """Whoever the computer belongs to."""
-
-    def test_stopping_a_seat_asks_first_and_esc_changes_nothing(self):
-        ui = self.ui
-        ui.click("Open tv")
-        ui.click("Stop", "push button")
-        ui.see("Stop tv?", "alert message")
-        ui.press("Escape")
-        ui.gone("Stop tv?", "alert message")
-        self.assertEqual(ui.asked("stop"), [])
-        ui.click("Stop", "push button")
-        ui.click("Ask and stop")
-        self.assertEqual(ui.will_ask("stop", seat="tv")["grace"], 60)
-
-    def test_everything_a_person_can_use_has_a_name(self):
-        nameless = []
-        for page in ("seats", "screens", "devices", "drives", "setups", "people", "system", "settings"):
-            self.ui.ipc("window", page)
-            time.sleep(0.6)
-            nameless += [f"{page}: {t}" for t in self.ui.things() if t.role in USED and not t.name.strip()]
-        self.assertEqual(nameless, [])
-
-
-@unittest.skipUnless(os.environ.get("SHOT_AS"), "the session is the admin's")
-class SeatUser(Interface):
-    """Whoever is signed in at a seat (giulia, at tv): they see their own seat, and change little."""
-
-    def start_over(self):
-        self.ui.start_over("Open your seat")
-
-    def test_sees_no_admin_page(self):
-        there = {t.name for t in self.ui.things() if t.role == "push button"}
-        self.assertLessEqual({"Seats", "Drives", "Settings"}, there)
-        self.assertFalse(there & {"Screens", "Devices", "Setups", "People", "System", "New seat"})
-
-    def test_of_the_others_sees_only_whether_they_are_free(self):
-        said = " ".join(f"{t.name} {t.about}" for t in self.ui.things())
-        self.assertIn("In use", said)
-        for theirs in ("marco", "sara", "elena", "LG 27GL850", "Epson projector"):
-            self.assertNotIn(theirs, said)
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
