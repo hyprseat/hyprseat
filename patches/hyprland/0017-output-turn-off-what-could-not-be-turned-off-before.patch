@@ -1,0 +1,77 @@
+From e3a49ed6c27181b80b8111284ed6ded757042037 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Nico=20Marin=C3=B2?=
+ <65745897+ImJstNickDev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:46:35 +0100
+Subject: [PATCH] output: turn off what could not be turned off before
+
+Only the session in front may change what a card shows. A screen lent while another one was, or
+plugged in then with a rule that keeps it off, went off here alone: the kernel refused, the rule was
+the one in force all the same, and nobody tried again. As its session came back the screen was lit
+once more, and every lease of it refused from then on: "disable it before leasing".
+
+Aquamarine knows whether an output is lit. One that is, though it is off here, is not as its rule
+says: the rule is applied again with the others, as the session comes back.
+
+Claude-Session: https://claude.ai/code/session_015h3Ve1TE5sYFSYhN4Z177L
+---
+ src/config/shared/monitor/MonitorRuleManager.cpp | 3 ++-
+ src/output/Monitor.cpp                           | 9 +++++++++
+ src/output/Monitor.hpp                           | 1 +
+ 3 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/config/shared/monitor/MonitorRuleManager.cpp b/src/config/shared/monitor/MonitorRuleManager.cpp
+index 8eecf14a2..b8113d7ab 100644
+--- a/src/config/shared/monitor/MonitorRuleManager.cpp
++++ b/src/config/shared/monitor/MonitorRuleManager.cpp
+@@ -173,7 +173,8 @@ void CMonitorRuleManager::ensureMonitorStatus() {
+                 mustApplySoft = true;
+         }
+ 
+-        auto cmp = rule.compare(m->m_activeMonitorRule);
++        // (one that could not be turned off is not as its rule says, though that rule is the one in force)
++        auto cmp = m->stillLit() ? COMPARISON_NO_MATCH : rule.compare(m->m_activeMonitorRule);
+ 
+         if (!mustApplySoft && cmp == COMPARISON_FULL_MATCH)
+             continue;
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 24e820b1e..a08b35bf3 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -55,6 +55,7 @@
+ #include "MonitorFrameScheduler.hpp"
+ #include "OutputCommitCoordinator.hpp"
+ #include <aquamarine/output/Output.hpp>
++#include <aquamarine/backend/DRM.hpp>
+ #include "debug/log/Logger.hpp"
+ #include "notification/NotificationOverlay.hpp"
+ #include "MonitorFrameScheduler.hpp"
+@@ -538,6 +539,14 @@ static NColorManagement::eTransferFunction chooseTF(NTransferFunction::eTF tf) {
+     }
+ }
+ 
++// Off here, lit all the same: it could not be turned off while another session was in front, and nobody can lease it.
++bool CMonitor::stillLit() const {
++    if (m_enabled || m_isBeingLeased || !m_output || m_output->nonDesktop || m_output->getBackend()->type() != Aquamarine::AQ_BACKEND_DRM)
++        return false;
++
++    return sc<Aquamarine::CDRMOutput*>(m_output.get())->enabledState;
++}
++
+ void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf) {
+     // SDR presets must not carry EDID HDR metadata, or clients see headroom an SDR transfer function can't encode
+     const bool                                                        hdrPreset           = cmType == NCMType::CM_HDR || cmType == NCMType::CM_HDR_EDID;
+diff --git a/src/output/Monitor.hpp b/src/output/Monitor.hpp
+index d0ee497b7..ddcf6fac0 100644
+--- a/src/output/Monitor.hpp
++++ b/src/output/Monitor.hpp
+@@ -264,6 +264,7 @@ namespace Monitor {
+         void         onDisconnect(bool destroy = false);
+         void         offerForLease();
+         void         withdrawFromLease();
++        bool         stillLit() const;
+         void         applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
+         void         addDamage(const pixman_region32_t* rg);
+         void         addDamage(const CRegion& rg);
+-- 
+2.98.0
+

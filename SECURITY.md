@@ -11,8 +11,8 @@ Please report a vulnerability privately, through GitHub: **Security → Report a
 public issue. Say what an attacker needs (a seat user's account, a local user, physical access to
 a USB port) and what they get.
 
-You will get an answer within a week. Fixes go into the next release: only the latest one is
-supported.
+You will get an answer within a week. Hyprseat is in beta: only the latest version is supported, and
+fixes go into the next one.
 
 ## What Hyprseat promises
 

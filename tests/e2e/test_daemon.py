@@ -1248,8 +1248,8 @@ class DaemonSeat(unittest.TestCase):
             os.kill(b, signal.SIGCONT)
         wait_for(lambda: "the compositor answers again" in self.daemon.tail(20), 10, "B's late answers")
         a.eval('hl.monitor({ output = "Virtual-2", leasable = true })')
-        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, f"B to have its screen again\n{self.daemon.tail(20)}")
-        wait_for(lambda: self.b_mice("mslab14") == {mouse.name}, 10, f"B to have its mouse again\n{self.daemon.tail(20)}")
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, lambda: f"B to have its screen again\n{self.daemon.tail(20)}")
+        wait_for(lambda: self.b_mice("mslab14") == {mouse.name}, 10, lambda: f"B to have its mouse again\n{self.daemon.tail(20)}")
         before = self.b_hyprctl("cursorpos")
         # up and to the left: it may be in the corner where the screen's return put it
         mouse.move(-20, -10)
@@ -1518,14 +1518,14 @@ class DaemonSeat(unittest.TestCase):
         r = self.cli("layout", "e2e", "Virtual-2", "--at", "500x300", "--scale", "2", "--rotate", "90")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("kept: preferred at 500x300, scale 2, rotated 90", r.stdout)
-        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"B to put Virtual-2 there (it has {v2()})")
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, lambda: f"B to put Virtual-2 there (it has {v2()})")
         expect("layouts")
         # B's configuration reloaded drops runtime rules: the daemon puts it again
         self.b_hyprctl("reload")
-        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"the layout back after a reload (B has {v2()})")
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, lambda: f"the layout back after a reload (B has {v2()})")
         # the user signed in there changes their own seat's; someone else may not
         self.assertEqual(self.as_seat_user("mslab14", "layout", "e2e", "Virtual-2", "--scale", "1").returncode, 0)
-        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, f"B to take the seat user's change (it has {v2()})")
+        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, lambda: f"B to take the seat user's change (it has {v2()})")
         other = pwd.getpwnam("mslab15")
         r = self.cli("layout", "e2e", "Virtual-2", "--at", "0x0", user=(other.pw_uid, other.pw_gid))
         self.assertNotEqual(r.returncode, 0)
@@ -1539,7 +1539,7 @@ class DaemonSeat(unittest.TestCase):
             self.assertIn("cannot say which screens its configuration places", status)
         # forgotten: where B's configuration puts it again
         self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--forget").returncode, 0)
-        wait_for(lambda: v2() == theirs, 10, f"B to place Virtual-2 as its configuration says, {theirs} (it has {v2()})")
+        wait_for(lambda: v2() == theirs, 10, lambda: f"B to place Virtual-2 as its configuration says, {theirs} (it has {v2()})")
         self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--at", "100x0").returncode, 0)
         wait_for(lambda: v2() and v2()[0] == 100, 10, "placed again")
         self.assertEqual(self.b_proc(), b, "B lives through it all")
@@ -1567,10 +1567,10 @@ class DaemonSeat(unittest.TestCase):
             mons = json.loads(self.b_hyprctl("-j", "monitors", user=GREETER) or "[]")
             m = next((m for m in mons if m["name"] == "Virtual-2"), None)
             return m and (m["x"], m["y"], m["scale"], m["transform"])
-        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, f"the login screen to put Virtual-2 there (it has {v2()})")
+        wait_for(lambda: v2() == (500, 300, 2.0, 1), 10, lambda: f"the login screen to put Virtual-2 there (it has {v2()})")
         # changed while it shows: at once
         self.assertEqual(self.cli("layout", "e2e", "Virtual-2", "--scale", "1").returncode, 0)
-        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, f"the login screen to take the change (it has {v2()})")
+        wait_for(lambda: v2() == (500, 300, 1.0, 1), 10, lambda: f"the login screen to take the change (it has {v2()})")
         status = self.cli("layout", "e2e").stdout
         self.assertNotIn("not running", status)
         self.assertRegex(status, r"Virtual-2\tkept: preferred at 500x300, scale 1, rotated 90\tnow: \S+ at 500x300")
@@ -1600,14 +1600,14 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
         self.seats.append("e2e")
         wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen")
-        wait_for(lambda: kb(GREETER) == ("us", "intl"), 10, f"the login screen's keyboard (it has {kb(GREETER)})")
+        wait_for(lambda: kb(GREETER) == ("us", "intl"), 10, lambda: f"the login screen's keyboard (it has {kb(GREETER)})")
         self.assertIn("its login screen takes it", self.cli("keyboard", "e2e").stdout)
         # changed while it shows: at once; forgotten: the computer's
         self.assertEqual(self.cli("keyboard", "e2e", "de").returncode, 0)
-        wait_for(lambda: kb(GREETER) == ("de", ""), 10, f"the change (it has {kb(GREETER)})")
+        wait_for(lambda: kb(GREETER) == ("de", ""), 10, lambda: f"the change (it has {kb(GREETER)})")
         if computer:
             self.assertEqual(self.cli("keyboard", "e2e", "--forget").returncode, 0)
-            wait_for(lambda: kb(GREETER)[0] == computer, 10, f"the computer's (it has {kb(GREETER)})")
+            wait_for(lambda: kb(GREETER)[0] == computer, 10, lambda: f"the computer's (it has {kb(GREETER)})")
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.seats.remove("e2e")
         # a user's own configuration says its own
@@ -1839,7 +1839,7 @@ class DaemonSeat(unittest.TestCase):
             r = self.cli("reclaim", o)
             self.assertEqual(r.returncode, 0, r.stderr)
             wait_for(lambda: a.monitors().get(o), 10, f"{o} back")
-        wait_for(lambda: where() == before, 10, f"the screens where they were: {before}, not {where()}")
+        wait_for(lambda: where() == before, 10, lambda: f"the screens where they were: {before}, not {where()}")
         self.assertEqual(mons()["Virtual-2"]["colorManagementPreset"], "wide")
 
     def test_lending_and_taking_back_screens_leaves_the_others_as_they_were(self):
@@ -1869,7 +1869,7 @@ class DaemonSeat(unittest.TestCase):
                 time.sleep(1.5)
                 steps.append((verb, o, state()))
                 self.assertEqual(state()["Virtual-2"], before["Virtual-2"], f"Virtual-2 changed: {steps}")
-            wait_for(lambda: state() == before, 10, f"as before: {before}, not {state()} ({steps})")
+            wait_for(lambda: state() == before, 10, lambda: f"as before: {before}, not {state()} ({steps})")
 
     def test_show_puts_a_seats_name_on_its_screen(self):
         self.start_a()
@@ -3327,7 +3327,7 @@ class DaemonSeat(unittest.TestCase):
                 time.sleep(2.5)
             # the others' go on: a panel comes with the desktop, a login screen's layout, sound
             self.start_seat("e2e2", "mslab15", "Virtual-3", 1)
-            wait_for(lambda: self.panel_of("mslab15"), 20, f"mslab15's seat panel\n{self.daemon.tail(20)}")
+            wait_for(lambda: self.panel_of("mslab15"), 20, lambda: f"mslab15's seat panel\n{self.daemon.tail(20)}")
             lock.write_text(f"{pid}\n{display}\n")
         finally:
             os.close(fuse)  # whoever waits in there hears that it is gone
@@ -3557,7 +3557,7 @@ class DaemonSeat(unittest.TestCase):
         st.make("journal")
         image.write_text(str(st.image))
         (st.dir / "UDC").write_text(st.udc)
-        wait_for(lambda: os.path.ismount(door), 20, f"the other stick\n{self.daemon.tail(10)}")
+        wait_for(lambda: os.path.ismount(door), 20, lambda: f"the other stick\n{self.daemon.tail(10)}")
         self.assertEqual(self.as_user("mslab14", "cat", f"{door}/note").stdout, "written on Linux\n")
         self.assertIn(f"\tmslab14\t{door}\tread-only\n\t-\tread-only: not ejected where it was used last", mine())
 
@@ -3566,7 +3566,7 @@ class DaemonSeat(unittest.TestCase):
         st = self.stick("parted")
         self.start_with_stick(st)
         door = self.door("mslab14")
-        wait_for(lambda: os.path.ismount(door), 15, f"mslab14's door to the partition\n{self.daemon.tail(10)}")
+        wait_for(lambda: os.path.ismount(door), 15, lambda: f"mslab14's door to the partition\n{self.daemon.tail(10)}")
         self.assertEqual(self.as_user("mslab14", "sh", "-c", f"echo hi > '{door}/note'").returncode, 0)
         media = self.cli("media", user=ids("mslab14")).stdout
         self.assertEqual(media.count(f"{st.port}:1209:5ef2\t"), 1, media)
@@ -4688,7 +4688,7 @@ print("and nobody ended it", file=said, flush=True)
 
         def login_screen():
             wait_for(lambda: state() == "greeter" and self.b_outputs(GREETER) == {"Virtual-2"}, 20,
-                     f"the login screen on Virtual-2\n{self.daemon.tail(20)}")
+                     lambda: f"the login screen on Virtual-2\n{self.daemon.tail(20)}")
             wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
 
         def sign_in():
@@ -4744,7 +4744,7 @@ print("and nobody ended it", file=said, flush=True)
 
     def wait_login_screen(self, *outputs, timeout=20):
         wait_for(lambda: self.cli("status").stdout.startswith("e2e\tgreeter\t") and self.b_outputs(GREETER) == set(outputs),
-                 timeout, f"the login screen on {outputs}\n{self.daemon.tail(20)}\n{self.agent_log('e2e')}")
+                 timeout, lambda: f"the login screen on {outputs}\n{self.daemon.tail(20)}\n{self.agent_log('e2e')}")
 
     def sign_in(self, *outputs):
         self.wait_login_screen(*outputs)
@@ -4825,7 +4825,7 @@ print("and nobody ended it", file=said, flush=True)
             self.assertEqual(self.b_proc("mslab15"), b, "it crashed")
             self.front(elsewhere)
             wait_for(lambda: mode() == before and self.master.scanout(self.pipes[1]), 15,
-                     f"mslab15's desktop to show itself again\n{self.b_hyprctl('monitors', 'all', user='mslab15')}")
+                     lambda: f"mslab15's desktop to show itself again\n{self.b_hyprctl('monitors', 'all', user='mslab15')}")
         self.assertEqual(self.b_proc("mslab15"), b)
 
     def test_two_screens_switched_on_together(self):
@@ -4868,7 +4868,7 @@ print("and nobody ended it", file=said, flush=True)
         wait_for(lambda: "only screen of this session" in self.daemon.tail(6), 15, "the refusal")
         self.switch("on", 0)
         since = time.monotonic()
-        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, f"B to show Virtual-2 again\n{self.daemon.tail(20)}")
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, lambda: f"B to show Virtual-2 again\n{self.daemon.tail(20)}")
         self.assertLess(time.monotonic() - since, 10, "it asked only by itself")
         self.assertEqual(a.monitors(), {"Virtual-1": True, "Virtual-2": False})
         self.assertEqual(self.b_proc(), b)
@@ -4882,7 +4882,7 @@ print("and nobody ended it", file=said, flush=True)
         wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2")
         self.plug(3)
         both = {"Virtual-2", "Virtual-3"}
-        wait_for(lambda: self.b_outputs() == both, 20, f"B to show both\n{self.agent_log('e2e')}")
+        wait_for(lambda: self.b_outputs() == both, 20, lambda: f"B to show both\n{self.agent_log('e2e')}")
         self.assertEqual(a.monitors(), {"Virtual-1": True, "Virtual-2": False, "Virtual-3": False})
         self.switch("off", 1, 2)
         time.sleep(2)
@@ -4893,7 +4893,7 @@ print("and nobody ended it", file=said, flush=True)
         a = self.start_a(outputs=1, name="A2", leasable=False, config=config)
         wait_for(lambda: "none of the outputs offered yet" in self.agent_log("e2e"), 15, "the seat to ask again")
         self.switch("on", 1, 2)
-        wait_for(lambda: self.b_outputs() == both, 20, f"B to show both again\n{self.agent_log('e2e')}")
+        wait_for(lambda: self.b_outputs() == both, 20, lambda: f"B to show both again\n{self.agent_log('e2e')}")
         self.assertEqual(a.monitors(), {"Virtual-1": True, "Virtual-2": False, "Virtual-3": False})
         self.assertEqual(self.b_proc(), b)
         # the desktop never had them: they come to it as its configuration says, on or off

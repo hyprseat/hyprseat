@@ -1,6 +1,6 @@
 //! What is written about the service: every operation of the API is in the table the site sends
-//! client writers to, every option in the man page and on the site, and the man pages name no page
-//! that is not there.
+//! client writers to, every option in the man page and on the site, the man pages name no page that
+//! is not there, and the security pages say how far along this version is.
 
 use hyprseatd::api::Request;
 use std::collections::BTreeSet;
@@ -82,6 +82,30 @@ fn every_option_of_the_service_is_documented() {
             .collect();
         let missing: Vec<_> = options.difference(&words).collect();
         assert!(missing.is_empty(), "{f} lacks {missing:?}");
+    }
+}
+
+/// As scripts/release.sh asks of them, which stops there: a release is no time to find out.
+#[test]
+fn the_security_pages_say_how_far_along_this_version_is() {
+    let version = env!("CARGO_PKG_VERSION");
+    let stage = ["alpha", "beta"]
+        .into_iter()
+        .find(|s| version.contains(&format!("-{s}")));
+    for page in [
+        "SECURITY.md",
+        "site/src/content/docs/help/security.md",
+        "site/src/content/docs/it/help/security.md",
+    ] {
+        let said: BTreeSet<String> = read(page)
+            .split(|c: char| !c.is_alphanumeric())
+            .map(str::to_lowercase)
+            .filter(|w| w == "alpha" || w == "beta")
+            .collect();
+        assert!(
+            said.iter().map(String::as_str).eq(stage),
+            "{page} says {said:?}, and this is {version}"
+        );
     }
 }
 

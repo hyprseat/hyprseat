@@ -106,6 +106,8 @@
   hub no longer stays open to who left.
 - After a suspend the seats ask for their screens until they have them: before, those of a seat
   could stay black when somebody else's session was in front on the computer's own screens.
+- A screen lent, or a TV switched on, while somebody else's session is in front there goes to its seat
+  once your desktop is back. Before, the seat could wait for it until you signed out.
 - Who gives a device to a seat that is ending hears so at once, and whoever asks something of a seat
   that is stuck hears so within a minute or two: before, the request waited for as long as it took.
 - Should the service end in the middle of moving a device to a seat, the device works at your desktop

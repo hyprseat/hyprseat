@@ -471,6 +471,35 @@ class LeasableOutput(Lent):
         os.close(self.granted(agent))
         self.assertTrue(a.alive())
 
+    def test_a_screen_lent_while_a_is_away_is_leased_once_it_is_back(self):
+        """On another VT A cannot turn a screen off, and one that is lit is not leased: it goes off as A comes
+        back (Hyprland 0017). What is lent and taken back meanwhile is A's as before."""
+        a = self.spawn(self.compositor("A"))
+        fd = os.dup(self.master.fd)
+        self.assertEqual(a.give_drm(fd), 0)
+        os.close(fd)
+        a.wait_ready()
+
+        def lend(yes):
+            a.eval(f'hl.monitor({{ output = "Virtual-2", inherit = true, leasable = {str(yes).lower()} }})')
+            wait_for(lambda: a.monitors().get("Virtual-2") is not yes, 10, f"A to {'let go of' if yes else 'take back'} Virtual-2")
+
+        self.assert_shows(a, self.v2, "Virtual-2")
+        self.master.away()
+        lend(True)
+        lend(False)
+        self.back(a)
+        self.assert_shows(a, self.v2, "Virtual-2")
+
+        self.master.away()
+        lend(True)
+        agent = self.start_agent(a)
+        self.assertEqual(agent.next_event(), (AgentChannel.DENIED, -1))
+        self.back(a)
+        self.dark("as A comes back")
+        os.close(self.granted(agent))
+        self.assertTrue(a.alive())
+
     def test_a_lease_that_ends_while_a_is_away_ends_as_it_comes_back(self):
         """On another VT A is told nothing of its lessees, and may not revoke a lease."""
         a = self.start_a()

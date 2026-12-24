@@ -15,7 +15,7 @@ jobs:
       - name: Dependencies
         run: >-
           pacman -Syu --noconfirm --needed
-          base-devel git rust clang libbpf gtk4 libadwaita pango cairo wayland wayland-protocols
+          base-devel git rust clang libbpf glib2 pango cairo wayland wayland-protocols qt6-declarative
           libxkbcommon systemd gettext appstream desktop-file-utils shellcheck ruff cargo-deny
           acl cmake dosfstools exfatprogs ntfsprogs btrfs-progs xfsprogs f2fs-tools ninja rsync
           bash-completion fish tcsh zsh
@@ -40,6 +40,12 @@ jobs:
         run: cargo deny --locked check
       - name: Lease agent
         run: make -C agent
+      - name: Interface
+        # What keeps it from loading at all; whether it works is the end-to-end tests' to say
+        run: >-
+          find quickshell -name '*.qml' -print0 | xargs -0 /usr/lib/qt6/bin/qmllint
+          --ignore-settings --only-explicit-categories --syntax error --duplicate-property-binding error
+          --duplicate-inline-component error --alias-cycle error --inheritance-cycle error
       - name: Translations
         run: msgfmt --check-format --statistics -o /dev/null gui/po/it.po
       - name: Launcher entries and AppStream

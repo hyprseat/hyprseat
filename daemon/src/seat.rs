@@ -2722,6 +2722,14 @@ mod tests {
         DaemonMessage::InformationMessage(what.into())
     }
 
+    /// Whether a process runs. One that has ended is still in the list where nobody asks how it did:
+    /// in a container whose first program does not.
+    fn runs(pid: u32) -> bool {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, s)| !s.starts_with(['Z', 'X']))
+    }
+
     #[test]
     fn a_seat_goes_on_while_somebody_signs_in() {
         let d = Scratch::new("waits");
@@ -2744,10 +2752,9 @@ mod tests {
         assert!(since.elapsed() < LOGIN / 4);
         assert_eq!(hears(&screen), DaemonMessage::LoginFailed);
         assert_eq!(d.read("passwords"), "synthetic.");
-        let waits: libc::pid_t = d.read("waits").trim().parse().unwrap();
+        let waits = d.read("waits").trim().parse().unwrap();
         let until = Instant::now() + Duration::from_secs(5);
-        // SAFETY: plain query.
-        while unsafe { libc::kill(waits, 0) } == 0 {
+        while runs(waits) {
             assert!(Instant::now() < until, "what PAM started still runs");
             thread::sleep(Duration::from_millis(20));
         }
