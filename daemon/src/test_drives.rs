@@ -1,13 +1,17 @@
 //! For the tests: a USB tree of a test's own, with sticks and card readers in it, and tools that only
 //! write down how they were called.
 
+use std::ffi::CString;
 use std::fs;
-use std::io;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::io::{self, Read};
+use std::os::fd::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use crate::input::{Claim, Host};
+use crate::input::{Claim, Host, USER_NODE};
 use crate::seat;
 use crate::storage::{Config, Mount, Storage};
 use crate::volumes::Tools;
@@ -16,6 +20,18 @@ use crate::volumes::Tools;
 pub const LUKS: &str = "E:ID_FS_TYPE=crypto_LUKS\nE:ID_FS_USAGE=crypto\n";
 pub const FOTO: &str =
     "E:ID_FS_TYPE=exfat\nE:ID_FS_USAGE=filesystem\nE:ID_FS_LABEL=FOTO\nE:ID_FS_UUID=1234-5678\n";
+
+/// What `f` has at last, or None after ten seconds.
+pub fn soon<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let has = f();
+        if has.is_some() || Instant::now() > end {
+            return has;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 
 pub struct Drives {
     pub root: PathBuf,
@@ -34,7 +50,13 @@ impl Drives {
         let root =
             std::env::temp_dir().join(format!("hyprseat-drives-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        for d in ["sys/bus/usb/devices", "sys/class/block", "dev", "rules"] {
+        for d in [
+            "sys/bus/usb/devices",
+            "sys/class/block",
+            "sys/block",
+            "dev",
+            "rules",
+        ] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
         let f = Drives {
@@ -81,6 +103,52 @@ echo "{tool} $*$held" >> "{root}/ran"
         fs::read_to_string(self.root.join(rel)).unwrap()
     }
 
+    /// Makes `rel` a pipe: who writes there waits for `given`, who reads it for `asked`. (A thread that
+    /// may wait there is not a scoped one: the test would wait for it, for ever, instead of failing.)
+    pub fn pipe(&self, rel: &str) {
+        let p = self.root.join(rel);
+        let _ = fs::remove_file(&p);
+        let c = CString::new(p.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a C string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
+    /// What is written to a pipe, by who waits there to write it.
+    pub fn given(&self, rel: &str) -> String {
+        let mut pipe = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(self.root.join(rel))
+            .unwrap();
+        let mut said = [0; 64];
+        let n = soon(|| pipe.read(&mut said).ok().filter(|n| *n > 0));
+        // (or nobody writes there)
+        let n = n.expect(rel);
+        String::from_utf8_lossy(&said[..n]).into_owned()
+    }
+
+    /// The end to write to of a pipe that somebody reads, who waits until it is dropped.
+    pub fn asked(&self, rel: &str) -> fs::File {
+        let pipe = self.root.join(rel);
+        let mut open = fs::OpenOptions::new();
+        let open = open.write(true).custom_flags(libc::O_NONBLOCK);
+        // (or nobody reads it)
+        soon(|| open.open(&pipe).ok()).expect(rel)
+    }
+
+    /// Says whether somebody opened `rel` since it was last asked.
+    pub fn opened(&self, rel: &str) -> impl Fn() -> bool {
+        let c = CString::new(self.root.join(rel).as_os_str().as_bytes()).unwrap();
+        // SAFETY: it makes a descriptor, or fails.
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        assert!(fd >= 0);
+        // SAFETY: just made, and nobody else's.
+        let seen = unsafe { fs::File::from_raw_fd(fd) };
+        // SAFETY: a C string that outlives the call.
+        assert!(unsafe { libc::inotify_add_watch(fd, c.as_ptr(), libc::IN_OPEN) } >= 0);
+        move || (&seen).read(&mut [0; 512]).is_ok_and(|n| n > 0)
+    }
+
     /// The directory of the device at `port`, under the hubs it goes through.
     pub fn dir(port: &str) -> String {
         let bus = port.split('-').next().unwrap();
@@ -111,6 +179,31 @@ echo "{tool} $*$held" >> "{root}/ran"
     pub fn hub_port(&self, hub: &str, n: u32) {
         let dir = format!("{}/{hub}:1.0/{hub}-port{n}", Drives::dir(hub));
         self.write(&format!("{dir}/connect_type"), "unknown");
+    }
+
+    /// A device whose node is its seat's user's (a webcam, say). Returns where the node is.
+    pub fn webcam(&self, id: &str) -> &'static str {
+        self.usb(id, "ef");
+        let dir = Drives::dir(id.split(':').next().unwrap());
+        let node = "bus/usb/003/010";
+        self.write(
+            &format!("{dir}/uevent"),
+            &format!("MAJOR=189\nMINOR=9\nDEVNAME={node}\n"),
+        );
+        self.write(&format!("{dir}/dev"), "189:9\n");
+        self.write("udev/c189:9", &format!("E:{USER_NODE}=1\n"));
+        "dev/bus/usb/003/010"
+    }
+
+    /// The port of the computer that a device is in. Returns the file that turns it off ("1") and on.
+    pub fn port(&self, port: &str) -> String {
+        let device = Drives::dir(port);
+        let (usb, _) = device.rsplit_once('/').unwrap();
+        let (bus, n) = port.split_once('-').unwrap();
+        let dir = format!("{usb}/{bus}-0:1.0/usb{bus}-port{n}");
+        self.write(&format!("{dir}/disable"), "0");
+        self.link(&format!("{device}/port"), &dir);
+        format!("{dir}/disable")
     }
 
     /// Unplugs what is at `port`, and what is on it.
@@ -186,30 +279,8 @@ echo "{tool} $*$held" >> "{root}/ran"
         udev: &str,
     ) {
         let dir = Drives::disk(port, slot, disk);
-        for (dir, name, minor, size) in [
-            (dir.clone(), disk.to_string(), minor, 131072),
-            (
-                format!("{dir}/{disk}1"),
-                format!("{disk}1"),
-                minor + 1,
-                129024,
-            ),
-        ] {
-            self.write(&format!("{dir}/dev"), &format!("8:{minor}\n"));
-            self.write(&format!("{dir}/uevent"), &format!("DEVNAME={name}\n"));
-            self.write(&format!("{dir}/size"), &format!("{size}\n"));
-            symlink(
-                self.root.join("sys/class/block"),
-                self.root.join(&dir).join("subsystem"),
-            )
-            .unwrap();
-            let by_number = self.root.join(format!("sys/dev/block/8:{minor}"));
-            fs::create_dir_all(by_number.parent().unwrap()).unwrap();
-            let _ = fs::remove_file(&by_number);
-            symlink(self.root.join(&dir), by_number).unwrap();
-        }
-        self.write(&format!("{dir}/{disk}1/partition"), "1\n");
-        self.write(&format!("{dir}/{disk}1/start"), "2048\n");
+        self.block(&dir, minor, 131072);
+        self.link(&format!("sys/block/{disk}"), &dir);
         if let Some(n) = seq {
             self.write(&format!("{dir}/diskseq"), &format!("{n}\n"));
         }
@@ -217,7 +288,34 @@ echo "{tool} $*$held" >> "{root}/ran"
         self.write(&format!("{dir}/../../delete"), "");
         symlink("../..", self.root.join(&dir).join("device")).unwrap();
         self.card(disk, 1 << 20, 0x12345678);
-        self.write(&format!("udev/b8:{}", minor + 1), udev);
+        self.partition(port, slot, (disk, minor), 1, udev);
+    }
+
+    /// The partition `n` of a card (`slot` makes the first).
+    pub fn partition(&self, port: &str, slot: u32, (disk, minor): (&str, u32), n: u32, udev: &str) {
+        let dir = format!("{}/{disk}{n}", Drives::disk(port, slot, disk));
+        self.block(&dir, minor + n, 129024);
+        self.write(&format!("{dir}/partition"), &format!("{n}\n"));
+        self.write(&format!("{dir}/start"), &format!("{}\n", 2048 * n));
+        self.write(&format!("udev/b8:{}", minor + n), udev);
+    }
+
+    /// A block device, at the directory that has its name.
+    fn block(&self, dir: &str, minor: u32, sectors: u32) {
+        let name = dir.rsplit('/').next().unwrap();
+        self.write(&format!("{dir}/dev"), &format!("8:{minor}\n"));
+        self.write(&format!("{dir}/uevent"), &format!("DEVNAME={name}\n"));
+        self.write(&format!("{dir}/size"), &format!("{sectors}\n"));
+        self.link(&format!("{dir}/subsystem"), "sys/class/block");
+        self.link(&format!("sys/dev/block/8:{minor}"), dir);
+    }
+
+    /// Makes `rel` lead to `to`, whatever it did before.
+    pub fn link(&self, rel: &str, to: &str) {
+        let p = self.root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&p);
+        symlink(self.root.join(to), p).unwrap();
     }
 
     /// The card that is in a slot now: an exFAT filesystem of that serial number (`FOTO`'s: 0x12345678)

@@ -72,4 +72,7 @@ hl.window_rule({ match = { class = ".*" }, fullscreen = true })
 $provide
 EOF
 [ -z "${HYPRSEAT_CONFIG_ONLY:-}" ] || { cat "$conf"; exit 0; }
+# a login screen is no desktop: Hyprland would start the user services that go with one, and those
+# enabled for everybody (a bar, Hyprseat's own icon) are the greeter's account's too
+export HYPRLAND_NO_SD_TARGET=1
 exec "$compositor" --config "$conf"

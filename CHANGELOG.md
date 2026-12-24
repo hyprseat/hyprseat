@@ -48,14 +48,15 @@
   Taken out before it is ready, it is said to be erased and to be formatted again.
 - A card taken out of its reader without ejecting it was still taken for the one in there: what was
   not written to it yet went to the next card, which lost its files. Now it closes at once, like a
-  stick that is pulled out, and the next card opens as itself.
+  stick that is pulled out, and the next card opens as itself. A reader that starts again, as when the
+  computer wakes up, has two seconds to find its card, and a disc drive twenty: its files stay open.
 - Of two sticks on a hub, each is ejected, unlocked and listed by itself; before, ejecting one
   closed both, and a stick already open was also shown as one to format.
 - A stick ejected, pulled out and put back within two seconds opens: it stayed closed, as if it were
   still the one just ejected.
 - Moving or sharing a stick or its hub, or signing out, in the middle of a format left it erased
   and without a filesystem. Now it is neither moved nor shared until it is ready, and a seat that
-  stops waits for it, a minute at most.
+  stops waits for it, a minute at most; so does the service.
 - What is plugged into the port of a device that a seat is still waiting for is no longer listed as
   that seat's.
 - Format's dialog stays until it is done and says what went wrong; Tab reaches the name too. In
@@ -224,6 +225,8 @@
   what keeps seat users off the computer is missing, changed, or not read by the system bus.
 
 **The login screen**
+- What is set to start with everybody's desktop (`systemctl --global enable`: a bar, Hyprseat's own
+  icon) no longer starts on the login screens too, the computer's and the seats'.
 - `hyprseat login-screen on` and `off`, Settings and the guide say when the change counts: once SDDM or
   the computer restarts, or from the second sign-out.
 - `login-screen on` is refused where SDDM is not the display manager, and says how to use it. Where
@@ -241,6 +244,11 @@
   Full HD at scale 1 is one.
 - Press-a-key (and `hyprseat identify`) hears a device plugged in, or turned on, while it waits.
 - The search says which device a move is about, by its port or address.
+- **Move** opens its list of seats where all of it is in the window, and scrolls it when they are more
+  than fit. Before, the last rows' opened under the window's edge.
+- **Open** finds a stick's folder whatever its name has in it: a `#` or a `%`, too.
+- With two admins signed in, each with their own colours, the seats' stay as the last one has them.
+  Before, the two interfaces went on changing them back.
 - A device's name is shown as it is, never as markup; so is a file's in a notice.
 - The devices a new seat may take keep the keyboard's place in the list while it is looked at again.
 - **Icon and panel at sign-in** can be turned off, for you alone, and stays off. Before, it went back on

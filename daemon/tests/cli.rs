@@ -4,7 +4,7 @@
 use hyprseatd::{api, unix};
 use serde_json::{json, Value};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::chown;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -69,6 +69,11 @@ impl Service {
     /// Runs `hyprseat <line>`: how it ended, and what it asked meanwhile. It is far from the desktop
     /// of whoever runs the tests: no compositor, no hyprlock or loginctl to lock or end it with.
     fn hyprseat(&self, line: &str) -> (Output, Vec<Value>) {
+        self.hyprseat_in(line, None)
+    }
+
+    /// As `hyprseat`, by a program of logind's session `session`.
+    fn hyprseat_in(&self, line: &str, session: Option<&str>) -> (Output, Vec<Value>) {
         self.asked.lock().unwrap().clear();
         let mut hyprseat = Command::new(env!("CARGO_BIN_EXE_hyprseat"));
         if let Some(id) = somebody() {
@@ -83,6 +88,7 @@ impl Service {
             .env("HYPRSEAT_HYPRCTL", self.dir.join("nothing/hyprctl"))
             .env("WAYLAND_DISPLAY", self.dir.join("wayland"))
             .env("HOME", &self.dir)
+            .envs(session.map(|id| ("XDG_SESSION_ID", id)))
             .current_dir(&self.dir)
             .stdin(Stdio::null())
             .output()
@@ -256,13 +262,66 @@ fn applying_a_setup_says_first_which_seats_stop() {
     assert!(!out.status.success() && asked.is_empty(), "{out:?}");
 }
 
-/// A desktop whose compositor answers every question with `answer`.
-fn desktop(service: &Service, answer: &str) -> OwnedFd {
+/// Puts `script` where the command looks for the program `name`. Written by another process: a child
+/// that another test starts meanwhile would have ours open, and it could not be run.
+fn program(service: &Service, name: &str, script: &str) {
     let bin = service.dir.join("nothing");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("hyprctl"), format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
-    std::fs::set_permissions(bin.join("hyprctl"), PermissionsExt::from_mode(0o755)).unwrap();
+    let written = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '#!/bin/sh\\n%s\\n' \"$1\" >\"$0\" && chmod 755 \"$0\"",
+        ])
+        .arg(bin.join(name))
+        .arg(script)
+        .status();
+    assert!(written.unwrap().success());
+}
+
+/// A desktop whose compositor answers every question with `answer`.
+fn desktop(service: &Service, answer: &str) -> OwnedFd {
+    program(service, "hyprctl", &format!("echo '{answer}'"));
     unix::listen_stream(&service.dir.join("wayland"), 0o666).unwrap()
+}
+
+/// What a person runs with their desktop (`on-main-seat`, for the user services) is not for a seat,
+/// nor for a login screen: SDDM's is on seat0, as the desktop is.
+#[test]
+fn what_goes_with_a_desktop_stays_off_the_seats_and_the_login_screen() {
+    let service = Service::new("main-seat");
+    for (sessions, is_a_desktop) in [
+        (&[("seat0", "user"), ("", "manager")][..], true),
+        // a program over ssh is of no seat, and the desktop is there all the same
+        (&[("", "user"), ("seat0", "user")], true),
+        (&[("", "user"), ("", "manager")], false),
+        (&[("seat0", "greeter"), ("", "manager-early")], false),
+        (&[("", "greeter")], false),
+        // logind cannot tell
+        (&[("", "manager")], true),
+        (&[], true),
+    ] {
+        let (mut all, mut each) = (String::new(), String::new());
+        for (i, (seat, class)) in sessions.iter().enumerate() {
+            all += &format!(" c{i}");
+            each += &format!("'show-session c{i} '*) echo Seat={seat}; echo Class={class} ;;\n");
+        }
+        program(
+            &service,
+            "loginctl",
+            &format!("case $* in\nshow-user*) echo{all} ;;\n{each}*) exit 1 ;;\nesac"),
+        );
+        let (out, _) = service.hyprseat("on-main-seat");
+        assert_eq!(out.status.success(), is_a_desktop, "{sessions:?}: {out:?}");
+        // from the session itself
+        for (i, (seat, class)) in sessions.iter().enumerate() {
+            if class.starts_with("manager") {
+                continue;
+            }
+            let (out, _) = service.hyprseat_in("on-main-seat", Some(&format!("c{i}")));
+            let theirs = (*seat, *class) == ("seat0", "user");
+            assert_eq!(out.status.success(), theirs, "{seat} {class}: {out:?}");
+        }
+    }
 }
 
 #[test]

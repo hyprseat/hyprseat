@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::input::{self, Claim, Host, UsbDevice};
 use crate::seat::User;
 use crate::secret::Secret;
-use crate::volumes::{self, Became, Block, Held, Medium, UnlockError};
+use crate::volumes::{self, Became, Block, Held, Medium, UnlockError, CARD, DISC};
 
 /// A filesystem on a claimed device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -452,11 +452,21 @@ struct State {
     unlocked: BTreeMap<String, Instant>,
     /// Drives being formatted, and until when who would cut that off waits (from the first who does).
     formatting: Vec<(UsbDevice, Option<Instant>)>,
+    /// The daemon stops: nothing is formatted any more.
+    stopping: bool,
 }
 
-/// How long a format is waited for by what cannot be refused, as the end of its seat. Within the 90
-/// seconds systemd gives the daemon to stop.
-const FORMAT_WAIT: Duration = Duration::from_secs(60);
+/// How long a format is waited for by what cannot be refused, as the end of its seat. The service's unit
+/// gives the daemon more to stop (`TimeoutStopSec`).
+pub const FORMAT_WAIT: Duration = Duration::from_secs(60);
+
+/// Until when who would cut off a format waits for it.
+fn wait_until((drive, until): &mut (UsbDevice, Option<Instant>)) -> Instant {
+    *until.get_or_insert_with(|| {
+        log(format!("waiting for {} to be formatted", drive.id));
+        Instant::now() + FORMAT_WAIT
+    })
+}
 
 pub struct Storage {
     cfg: Config,
@@ -492,7 +502,7 @@ impl Drop for Hold {
 }
 
 /// While alive, a drive is being formatted: what would replug it is refused (`being_formatted`) or
-/// waits (`wait_formatted`).
+/// waits (`hold`).
 pub struct Formatting {
     storage: Arc<Storage>,
     drive: UsbDevice,
@@ -525,7 +535,8 @@ impl Storage {
         Ok(s)
     }
 
-    /// Unmounts the doors and filesystems of a previous run (found in mountinfo).
+    /// Unmounts the doors and filesystems of a previous run (found in mountinfo), and has the kernel look
+    /// by itself again at the readers it held.
     fn clear_leftovers(&self, st: &mut State) {
         let mounts = mountinfo(&self.host);
         let neutral: Vec<&MountLine> = mounts
@@ -547,17 +558,32 @@ impl Storage {
             let card = on.and_then(|on| Some((Arc::new(Held::new(on.disk())?), on)));
             leave(st, card, &n.point);
         }
+        let held: Vec<&Path> = (st.leaving.iter())
+            .map(|l| l.on.disk().sysfs.as_path())
+            .collect();
+        volumes::look_by_itself(&self.host, &held);
     }
 
     /// Lets go of what is mounted from a card that is no longer in its reader. What was not written to
     /// it yet is lost, as when a stick is pulled out; it must not be written to the next card, so the
-    /// kernel gives up the reader's disk first, and then finds it again as it is.
-    fn let_go(&self, st: &mut State) {
+    /// kernel gives up the reader's disk first, and then finds it again as it is. Returns the disks (by
+    /// their sysfs directories) whose drive does not say what is in it, for now: they are left as they are.
+    fn let_go(&self, st: &mut State) -> BTreeSet<PathBuf> {
+        let mut unsure = BTreeSet::new();
+        let mut became = |on: &mut Medium, held: Option<&Held>| {
+            // (a disc is not held: nothing is written there)
+            let patience = if held.is_some() { CARD } else { DISC };
+            let became = on.now(held, patience);
+            if became == Became::Unsure {
+                unsure.insert(on.disk().sysfs.clone());
+            }
+            became
+        };
         let out: Vec<String> = st
             .mounted
             .iter_mut()
             .filter_map(|(k, m)| {
-                (m.fs.on.now(m.held.as_deref()) == Became::TakenOut).then(|| k.clone())
+                (became(&mut m.fs.on, m.held.as_deref()) == Became::TakenOut).then(|| k.clone())
             })
             .collect();
         let mut readers = BTreeSet::new();
@@ -573,7 +599,7 @@ impl Storage {
             if l.end.came() {
                 return false;
             }
-            let became = l.on.now(Some(&l.held));
+            let became = became(&mut l.on, Some(&l.held));
             if became == Became::TakenOut {
                 log(format!(
                     "{}: taken out of its reader with a file still open",
@@ -581,7 +607,7 @@ impl Storage {
                 ));
                 forget(&l.on);
             }
-            became == Became::Same
+            matches!(became, Became::Same | Became::Unsure)
         });
         for m in out
             .iter()
@@ -600,14 +626,20 @@ impl Storage {
                 log(format!("{}: {e}", r.display()));
             }
         }
-        // (nothing is written there: these can wait)
-        st.ejected.retain(|_, f| f.on.now(None) == Became::Same);
-        st.failed.retain(|_, f| f.fs.on.now(None) == Became::Same);
+        // (nothing is written there: these can wait. And while something else is mounted from such a disk
+        // nobody may open it, as this does)
+        let stays = |f: &mut Fs| {
+            unsure.contains(&f.on.disk().sysfs)
+                || matches!(f.on.now(None, CARD), Became::Same | Became::Unsure)
+        };
+        st.ejected.retain(|_, f| stays(f));
+        st.failed.retain(|_, f| stays(&mut f.fs));
+        unsure
     }
 
     /// Looks whether the cards in use are still in their readers, and lets go of those that are not
-    /// (`Daemon::watch_cards`).
-    pub fn look_at_cards(&self) {
+    /// (`Daemon::watch_cards`). Returns how long to wait before the next look.
+    pub fn look_at_cards(&self) -> Duration {
         let st = self.state.lock().unwrap();
         let cards: Vec<Arc<Held>> = (st.mounted.values())
             .filter_map(|m| m.held.clone())
@@ -618,24 +650,46 @@ impl Storage {
         for held in cards {
             held.look();
         }
-        self.let_go(&mut self.state.lock().unwrap());
+        let unsure = self.let_go(&mut self.state.lock().unwrap());
+        Duration::from_millis(if unsure.is_empty() { 2000 } else { 200 })
+    }
+
+    /// Whether a claim has this filesystem's drive.
+    fn has(&self, c: &Claim, f: &Fs) -> bool {
+        drive_of(&self.host, &f.sysfs).is_some_and(|d| input::holds_now(&self.host, c, &d))
     }
 
     /// Whether what holds something unmounted (`hold`) is this filesystem's drive: the other sticks of
     /// a hub stay open while one is moved or formatted.
     fn is_held(&self, st: &State, f: &Fs) -> bool {
-        !st.held.is_empty()
-            && drive_of(&self.host, &f.sysfs)
-                .is_some_and(|d| st.held.iter().any(|h| input::holds_now(&self.host, h, &d)))
+        st.held.iter().any(|h| self.has(h, f))
     }
 
-    /// Marks `drive` as being formatted, until what this returns is dropped.
-    pub fn formatting(self: &Arc<Self>, drive: &UsbDevice) -> Formatting {
+    /// Marks `drive` as being formatted, until what this returns is dropped. Refused while somebody holds
+    /// it, who is about to replug it, and once the daemon stops.
+    pub fn formatting(self: &Arc<Self>, drive: &UsbDevice) -> Result<Formatting, String> {
         let mut st = self.state.lock().unwrap();
+        if st.stopping {
+            return Err("hyprseatd is stopping".into());
+        }
+        if (st.held.iter()).any(|h| input::holds_now(&self.host, h, drive)) {
+            let drive = Claim::device(&drive.id);
+            return Err(format!("{drive} is being moved: try again in a moment"));
+        }
         st.formatting.push((drive.clone(), None));
-        Formatting {
+        Ok(Formatting {
             storage: Arc::clone(self),
             drive: drive.clone(),
+        })
+    }
+
+    /// The daemon stops: from now on no drive is formatted, and for those that are the time runs
+    /// (`FORMAT_WAIT`), whoever waits for them.
+    pub fn last_formats(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.stopping = true;
+        for f in &mut st.formatting {
+            wait_until(f);
         }
     }
 
@@ -661,12 +715,7 @@ impl Storage {
                 .filter(|(d, _)| {
                     claims.is_none_or(|cs| cs.iter().any(|c| input::holds_now(&self.host, c, d)))
                 })
-                .map(|(d, until)| {
-                    *until.get_or_insert_with(|| {
-                        log(format!("waiting for {} to be formatted", d.id));
-                        now + FORMAT_WAIT
-                    })
-                })
+                .map(wait_until)
                 .filter(|until| *until > now)
                 .max();
             let Some(until) = until else { return };
@@ -675,8 +724,16 @@ impl Storage {
     }
 
     /// Unmounts the filesystems of `claims` (doors gone at once, whoever uses them) and keeps them
-    /// unmounted until the hold is dropped: for moving a device, which replugs it.
+    /// unmounted until the hold is dropped: for moving a device, which replugs it. Nor is any drive of
+    /// theirs formatted from now on; one that already is, is waited for (`wait_formatted`).
     pub fn hold(self: &Arc<Self>, claims: &[Claim]) -> Hold {
+        let hold = self.unmounted(claims);
+        self.wait_formatted(Some(&hold.claims));
+        hold
+    }
+
+    /// `hold`, without waiting for anything.
+    fn unmounted(self: &Arc<Self>, claims: &[Claim]) -> Hold {
         let claims: Vec<Claim> = claims
             .iter()
             .flat_map(|c| input::with_peer(&self.host, c))
@@ -684,10 +741,9 @@ impl Storage {
         let mut st = self.state.lock().unwrap();
         self.let_go(&mut st);
         st.held.extend(claims.iter().cloned());
-        let under: Vec<String> = claims
-            .iter()
-            .flat_map(|c| claim_filesystems(&self.host, c))
-            .map(|f| f.key())
+        let under: Vec<String> = (st.mounted.iter())
+            .filter(|(_, m)| claims.iter().any(|c| self.has(c, &m.fs)))
+            .map(|(k, _)| k.clone())
             .collect();
         for k in under {
             if let Some(m) = st.mounted.remove(&k) {
@@ -708,11 +764,17 @@ impl Storage {
     /// door, each wanted door there (unless its user closed it), everything else unmounted.
     pub fn reconcile(&self, wanted: &Wanted) {
         let mut st = self.state.lock().unwrap();
-        self.let_go(&mut st);
+        let unsure = self.let_go(&mut st);
+        let unsure = |f: &Fs| unsure.contains(&f.on.disk().sysfs);
         let mut present = BTreeSet::new();
         let mut want: BTreeMap<String, (Fs, Vec<Door>)> = BTreeMap::new();
         for (c, doors) in wanted {
-            for f in claim_filesystems(&self.host, c) {
+            let mut its = claim_filesystems(&self.host, c);
+            // where the drive does not say what is in it, what is mounted stays, and nothing else is
+            its.retain(|f| !unsure(f));
+            let mounted = st.mounted.values().map(|m| &m.fs);
+            its.extend(mounted.filter(|f| unsure(f) && self.has(c, f)).cloned());
+            for f in its {
                 if self.is_held(&st, &f) {
                     continue;
                 }
@@ -731,8 +793,8 @@ impl Storage {
             }
         }
         // a closed door opens again once its filesystem is gone and back
-        st.ejected.retain(|(k, _), _| present.contains(k));
-        st.failed.retain(|k, _| present.contains(k));
+        (st.ejected).retain(|(k, _), f| present.contains(k) || unsure(f));
+        (st.failed).retain(|k, f| present.contains(k) || unsure(&f.fs));
         if st.present != present {
             st.failed.values_mut().for_each(|f| f.tries = 0);
             st.present = present;
@@ -932,15 +994,18 @@ impl Storage {
         st.inside.get(&b.mapping()).cloned()
     }
 
-    /// Erases a claim's disk and makes a new filesystem on it, while `_hold` keeps it unmounted.
+    /// Erases the disk of the drive that `what` is about, unmounted meanwhile, and makes a new filesystem
+    /// on it.
     pub fn format(
-        &self,
-        _hold: &Hold,
+        self: &Arc<Self>,
+        what: &Formatting,
         disk: &Block,
         fstype: &str,
         label: &str,
     ) -> Result<(), String> {
         log(format!("{}: formatting ({fstype})", disk.dev.display()));
+        // (`hold` would wait for this very format)
+        let _hold = self.unmounted(&[Claim::device(&what.drive.id)]);
         volumes::format(&self.cfg.tools, disk, fstype, label)
     }
 
@@ -964,7 +1029,7 @@ impl Storage {
             .filter(|k| {
                 st.mounted
                     .get(k)
-                    .is_some_and(|m| m.doors.contains_key(&uid))
+                    .is_some_and(|m| m.fs.on.untouched() && m.doors.contains_key(&uid))
             })
             .collect();
         if keys.is_empty() {
@@ -1105,13 +1170,14 @@ impl Storage {
         open_under(&self.host, &doors, uid)
     }
 
-    /// Unmounts everything (the daemon stops).
+    /// Unmounts everything (the daemon stops), and leaves every reader to the kernel.
     pub fn stop(&self) {
         let mut st = self.state.lock().unwrap();
         self.let_go(&mut st);
         for (_, m) in std::mem::take(&mut st.mounted) {
             self.unmount(&mut st, m, true);
         }
+        st.leaving.clear();
     }
 
     /// `others`: the disks it is on beside its own (btrfs).
@@ -1748,12 +1814,36 @@ impl Storage {
             st.ejected.insert((fs.key(), uid), fs);
         }
     }
+
+    /// Looks until the kernel looks at a disk by itself again (`polls`: its events_poll_msecs). It tells that
+    /// a filesystem is gone once nobody has it open, not even a program that another test is starting.
+    fn look_until_let_go(&self, polls: &Path) {
+        crate::test_drives::soon(|| {
+            self.look_at_cards();
+            (fs::read_to_string(polls).unwrap() == "-1").then_some(())
+        })
+        .expect("still held");
+    }
+
+    /// As if the drives that do not say what is in them had been silent for `time` more.
+    fn as_if_silent_for(&self, time: Duration) {
+        let st = &mut *self.state.lock().unwrap();
+        for m in st.mounted.values_mut() {
+            m.fs.on.silent_for(time);
+        }
+        for l in &mut st.leaving {
+            l.on.silent_for(time);
+        }
+        for f in st.ejected.values_mut() {
+            f.on.silent_for(time);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_drives::{Drives, FOTO};
+    use crate::test_drives::{soon, Drives, FOTO};
 
     fn claim(c: &str) -> Claim {
         Claim::parse(c).unwrap()
@@ -1827,6 +1917,11 @@ mod tests {
                 // and an empty reader has nothing to open, though its partition is still there
                 let has = claim_filesystems(&st.host, &claim(reader));
                 assert_eq!(has.is_empty(), sectors == 0, "{what}");
+                if card.is_none() {
+                    // (the reader has a moment to find it: the next test)
+                    st.look_at_cards();
+                    st.as_if_silent_for(CARD);
+                }
                 for _ in 0..2 {
                     st.look_at_cards();
                     if !stays {
@@ -1848,6 +1943,8 @@ mod tests {
                     assert_eq!(polls(), if stays { "0" } else { "-1" }, "{what}");
                 }
                 // put in again, it opens
+                st.as_if_silent_for(CARD);
+                st.look_at_cards();
                 assert_eq!(
                     st.state.lock().unwrap().ejected.is_empty(),
                     !stays,
@@ -1857,12 +1954,235 @@ mod tests {
         }
     }
 
+    /// A reader that was reset has to find its card again. Its files stay open meanwhile, whatever else is
+    /// asked, until it says that it has another one, or has said nothing for too long.
+    #[test]
+    fn a_reader_that_was_reset_has_a_moment_to_find_its_card() {
+        let reader = "3-2:05e3:0749";
+        // (the kernel's idea of it: as it was, or that there is no card, as somebody else opened the disk)
+        for (size, seq) in [("131072\n", "14\n"), ("0\n", "15\n")] {
+            for (card, stays) in [
+                (Some(0x12345678), true),
+                (Some(0x87654321), false),
+                (None, false),
+            ] {
+                let what = format!("{size}{card:?}");
+                let f = Drives::new("moment");
+                f.stick(reader, "sda", 0, Some(14), FOTO);
+                f.partition("3-2", 0, ("sda", 0), 2, FOTO);
+                f.partition("3-2", 0, ("sda", 0), 3, FOTO);
+                let st = f.storage();
+                st.as_if_mounted(&claim(reader), me().uid, Path::new("/nonexistent"));
+                // (of its partitions one is mounted, one was ejected, and one is still to be mounted)
+                st.as_if_ejected(&claim(reader), me().uid);
+                let state = || st.state.lock().unwrap();
+                state().mounted.retain(|_, m| m.fs.sysfs.ends_with("sda1"));
+                state().ejected.retain(|_, fs| fs.sysfs.ends_with("sda2"));
+                assert_eq!(listed(&st), ["sda1", "sda2"]);
+                let disk = Drives::disk("3-2", 0, "sda");
+                let deleted = || f.read(&format!("{disk}/../../delete"));
+                f.write("dev/sda", "");
+                f.write(&format!("{disk}/size"), size);
+                f.write(&format!("{disk}/diskseq"), seq);
+                let opened = f.opened("dev/sda");
+                assert_eq!(st.look_at_cards(), Duration::from_millis(200), "{what}");
+                for _ in 0..2 {
+                    st.reconcile(&wanted(&[reader]));
+                    let open = state()
+                        .mounted
+                        .values()
+                        .map(|m| m.doors.len())
+                        .sum::<usize>();
+                    assert_eq!((state().mounted.len(), open), (1, 1), "{what}");
+                    assert_eq!(state().ejected.len(), 1, "{what}");
+                    assert!(!listed(&st).contains(&"sda1".into()), "{what}");
+                    let e = st.eject(&[claim(reader)], me().uid, true).unwrap_err();
+                    assert!(e.to_string().contains("nothing of it is mounted"), "{e}");
+                }
+                assert_eq!(deleted(), "", "{what}");
+                // (or the kernel would write there again, before it is known what is in there)
+                assert!(!opened(), "{what}");
+                assert_eq!(f.read(&format!("{disk}/events_poll_msecs")), "0", "{what}");
+                f.write(&format!("{disk}/size"), "131072\n");
+                match card {
+                    Some(serial) => f.card("sda", 1 << 20, serial),
+                    None => st.as_if_silent_for(CARD),
+                }
+                assert_eq!(st.look_at_cards(), Duration::from_secs(2), "{what}");
+                assert_eq!(state().mounted.len(), usize::from(stays), "{what}");
+                assert_eq!(deleted(), if stays { "" } else { "1" }, "{what}");
+                assert_eq!(listed(&st).contains(&"sda1".into()), stays, "{what}");
+                if stays {
+                    // (found, it is not read again until it does not answer another time)
+                    f.write("dev/sda", "");
+                    st.reconcile(&wanted(&[reader]));
+                    assert!(listed(&st).contains(&"sda1".into()), "{what}");
+                }
+            }
+        }
+        // nobody wants it any more: it does not wait
+        let f = Drives::new("moment-over");
+        f.stick(reader, "sda", 0, Some(14), FOTO);
+        let st = f.storage();
+        for held in [false, true] {
+            st.as_if_mounted(&claim(reader), me().uid, Path::new("/nonexistent"));
+            f.write("dev/sda", "");
+            st.look_at_cards();
+            assert_eq!(st.state.lock().unwrap().mounted.len(), 1);
+            match held {
+                true => drop(st.hold(&[claim("3-2")])),
+                false => st.reconcile(&Wanted::new()),
+            }
+            assert_eq!(st.state.lock().unwrap().mounted.len(), 0, "held: {held}");
+            f.card("sda", 1 << 20, 0x12345678);
+        }
+        // a disc has longer, as its drive has to spin it
+        let (f, drive) = (Drives::new("moment-disc"), "3-2:0e8d:1806");
+        f.stick(drive, "sr0", 0, Some(14), FOTO);
+        let st = f.storage();
+        st.as_if_mounted(&claim(drive), me().uid, Path::new("/nonexistent"));
+        f.write(
+            &format!("{}/diskseq", Drives::disk("3-2", 0, "sr0")),
+            "15\n",
+        );
+        f.write("dev/sr0", "");
+        for (waited, there) in [(Duration::ZERO, 1), (CARD, 1), (DISC, 0)] {
+            st.as_if_silent_for(waited);
+            st.look_at_cards();
+            assert_eq!(st.state.lock().unwrap().mounted.len(), there, "{waited:?}");
+        }
+    }
+
+    /// Who ejected a disc opens the tray to take it out: to look what is in the drive must not close it, as
+    /// opening the disk to wait for its disc does (here: a pipe nobody has at the other end).
+    #[test]
+    fn a_look_leaves_an_open_tray_alone() {
+        let drive = "3-2:0e8d:1806";
+        let f = Drives::new("tray");
+        f.stick(drive, "sr0", 0, Some(14), FOTO);
+        let st = f.storage();
+        st.as_if_ejected(&claim(drive), me().uid);
+        f.write(
+            &format!("{}/diskseq", Drives::disk("3-2", 0, "sr0")),
+            "15\n",
+        );
+        f.pipe("dev/sr0");
+        std::thread::scope(|s| {
+            let look = s.spawn(|| st.look_at_cards());
+            std::thread::sleep(Duration::from_millis(300));
+            let ended = look.is_finished();
+            // (or it waits for ever)
+            let _other = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(f.root.join("dev/sr0"));
+            assert!(ended, "it waits for a disc");
+        });
+        st.as_if_silent_for(CARD);
+        st.look_at_cards();
+        assert!(st.state.lock().unwrap().ejected.is_empty());
+    }
+
+    /// What the kernel has still to write to a card must not land on the next one: it gives up the reader's
+    /// disk first, then what is mounted from it goes, and only then it finds the disk again.
+    #[test]
+    fn the_disk_of_a_card_goes_before_what_is_mounted_from_it() {
+        let f = Drives::new("order");
+        let reader = "3-2:05e3:0749";
+        f.stick(reader, "sda", 0, Some(14), FOTO);
+        let st = f.storage();
+        st.as_if_mounted(&claim(reader), me().uid, Path::new("/nonexistent"));
+        // (here a filesystem is gone when its directory is)
+        let on_it = st.cfg.media_dir.join("FOTO");
+        fs::create_dir(&on_it).unwrap();
+        f.write(
+            &format!("{}/diskseq", Drives::disk("3-2", 0, "sda")),
+            "15\n",
+        );
+        f.card("sda", 1 << 20, 0x87654321);
+        let delete = format!("{}/../../delete", Drives::disk("3-2", 0, "sda"));
+        let scan = format!("{}/scsi_host/host6/scan", Drives::host_of("3-2"));
+        [&delete, &scan].iter().for_each(|p| f.pipe(p));
+        std::thread::spawn(move || st.look_at_cards());
+        // (it waits there for who reads it)
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(on_it.exists(), "unmounted while its disk was there");
+        assert_eq!(f.given(&delete), "1");
+        assert_eq!(f.given(&scan), "- - -");
+        assert!(!on_it.exists(), "the disk is back, and it is still mounted");
+    }
+
+    /// Whatever another drive takes to answer, the kernel does not look at a card while it is formatted: the
+    /// one somebody puts in meanwhile would be written on.
+    #[test]
+    fn a_slow_look_at_another_drive_leaves_a_format_alone() {
+        let (mine, slow) = ("3-2:05e3:0749", "3-4:05e3:0749");
+        let f = Drives::new("slow-look");
+        f.stick(mine, "sda", 0, None, FOTO);
+        f.stick(slow, "sdb", 16, Some(15), FOTO);
+        let st = f.storage();
+        for c in [mine, slow] {
+            st.as_if_mounted(&claim(c), me().uid, Path::new("/nonexistent"));
+        }
+        let polls = format!("{}/events_poll_msecs", Drives::disk("3-2", 0, "sda"));
+        // (looked at first, and then the one that is being formatted by then)
+        assert!(st
+            .state
+            .lock()
+            .unwrap()
+            .mounted
+            .keys()
+            .next()
+            .unwrap()
+            .starts_with("8:17:"));
+        let count = format!("{}/device/iorequest_cnt", Drives::disk("3-4", 0, "sdb"));
+        f.pipe(&count);
+        let (step, wait) = (
+            "cp POLLS ROOT/",
+            "until [ -e ROOT/go ]; do sleep 0.05; done; ",
+        );
+        let mkfs = format!("{step}first; : > ROOT/began; {wait}{step}last");
+        f.on(
+            "mkfs.exfat",
+            &(mkfs.replace("POLLS", &format!("ROOT/{polls}")))
+                .replace("ROOT", &f.root.display().to_string()),
+        );
+        let look = {
+            let st = Arc::clone(&st);
+            std::thread::spawn(move || st.look_at_cards())
+        };
+        let answer = f.asked(&count);
+        let format = {
+            let st = Arc::clone(&st);
+            std::thread::spawn(move || {
+                let drive = input::present(&st.host, &claim(mine)).unwrap();
+                let disk = disks_of(&st.host, &drive).remove(0);
+                st.format(&st.formatting(&drive).unwrap(), &disk, "exfat", "")
+            })
+        };
+        let began = f.root.join("began");
+        soon(|| began.exists().then_some(())).expect("it does not begin");
+        // (what was mounted from it is not, and nobody mounts it again meanwhile)
+        {
+            let st = st.state.lock().unwrap();
+            assert_eq!((st.mounted.len(), st.held.len()), (1, 1));
+        }
+        // now it answers
+        fs::remove_file(f.root.join(&count)).unwrap();
+        drop(answer);
+        look.join().unwrap();
+        f.write("go", "");
+        assert_eq!(format.join().unwrap(), Ok(()));
+        assert_eq!((f.read("first"), f.read("last")), ("0".into(), "0".into()));
+        assert_eq!(f.read(&polls), "-1");
+    }
+
     /// "Eject anyway", or a seat that ends, with a file of a card still open in a program: the kernel
     /// writes there once it is closed, and the card may be another one by then.
     #[test]
     fn a_card_is_held_until_no_file_of_it_is_open() {
         let reader = "3-2:05e3:0749";
-        for closed in [false, true] {
+        for (closed, stops) in [(false, false), (true, false), (false, true)] {
             let f = Drives::new("open-file");
             f.stick(reader, "sda", 0, Some(14), FOTO);
             let st = f.storage();
@@ -1877,15 +2197,19 @@ mod tests {
             let polls = || f.read(&format!("{disk}/events_poll_msecs"));
             st.look_at_cards();
             assert_eq!(polls(), "0");
+            if stops {
+                // whatever is still open: nobody holds it once the daemon has ended
+                st.stop();
+                assert_eq!(polls(), "-1");
+                continue;
+            }
             if closed {
-                let gone = End::of(&on_it).unwrap();
                 fs::remove_dir_all(&on_it).unwrap();
-                // (what another test starts has it open too, until it is another program)
-                while !gone.came() {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                st.look_until_let_go(&f.root.join(&disk).join("events_poll_msecs"));
             }
             f.write("dev/sda", "");
+            st.look_at_cards();
+            st.as_if_silent_for(CARD);
             st.look_at_cards();
             let deleted = f.read(&format!("{disk}/../../delete"));
             assert_eq!(deleted, if closed { "" } else { "1" });
@@ -1893,33 +2217,56 @@ mod tests {
         }
     }
 
-    /// The daemon was killed with a card mounted: the kernel looks at its reader by itself again.
+    /// The daemon was killed with cards in use, one of them being formatted: the kernel looks at their
+    /// readers by itself again, or nobody would notice the next card.
     #[test]
-    fn what_a_previous_run_left_mounted_is_let_go_of() {
+    fn what_a_previous_run_left_is_let_go_of() {
         let f = Drives::new("leftovers");
         f.stick("3-2:05e3:0749", "sda", 0, Some(14), FOTO);
-        let polls = format!("{}/events_poll_msecs", Drives::disk("3-2", 0, "sda"));
-        f.write(&polls, "0");
-        let at = f.root.join("run/media/FOTO");
-        fs::create_dir_all(&at).unwrap();
+        // nothing is mounted from this one, and this one has no card to lose
+        f.slot("3-2", 1, ("sdb", 16), Some(15), FOTO);
+        f.slot("3-2", 2, ("sdc", 32), Some(16), FOTO);
         f.write(
-            "proc/self/mountinfo",
-            &format!("36 35 8:1 / {} rw - exfat /dev/sda1 rw\n", at.display()),
+            &format!("{}/removable", Drives::disk("3-2", 2, "sdc")),
+            "0\n",
         );
-        f.storage();
+        // and of this one a program has a file open
+        f.slot("3-2", 3, ("sdd", 48), Some(17), FOTO);
+        let polls =
+            |n: u32, disk: &str| format!("{}/events_poll_msecs", Drives::disk("3-2", n, disk));
+        let all = [
+            polls(0, "sda"),
+            polls(1, "sdb"),
+            polls(2, "sdc"),
+            polls(3, "sdd"),
+        ];
+        all.iter().for_each(|p| f.write(p, "0"));
+        let (at, open) = (f.root.join("run/media/FOTO"), f.root.join("run/media/OPEN"));
+        fs::create_dir_all(&at).unwrap();
+        fs::create_dir_all(open.join("file")).unwrap();
+        let line = |n: u32, at: &Path| format!("36 35 8:{n} / {} rw - exfat x rw\n", at.display());
+        f.write("proc/self/mountinfo", &(line(1, &at) + &line(49, &open)));
+        let st = f.storage();
         assert!(!at.exists());
-        assert_eq!(f.read(&polls), "-1");
+        assert_eq!(all.each_ref().map(|p| f.read(p)), ["-1", "-1", "0", "0"]);
+        fs::remove_dir_all(&open).unwrap();
+        st.look_until_let_go(&f.root.join(&all[3]));
     }
 
-    /// Another partition of a card, unmounted, does not leave the kernel looking by itself.
+    /// Another partition of a card, unmounted, does not leave the kernel looking by itself; nor whoever else
+    /// tells it to.
     #[test]
     fn a_card_is_held_until_nothing_of_it_is_mounted() {
         let reader = "3-2:05e3:0749";
         let f = Drives::new("held-card");
         f.stick(reader, "sda", 0, Some(14), FOTO);
+        f.partition("3-2", 0, ("sda", 0), 2, FOTO);
         let st = f.storage();
         st.as_if_mounted(&claim(reader), me().uid, Path::new("/nonexistent"));
         let polls = format!("{}/events_poll_msecs", Drives::disk("3-2", 0, "sda"));
+        assert_eq!(listed(&st), ["sda1", "sda2"]);
+        st.state.lock().unwrap().mounted.pop_first();
+        assert_eq!(f.read(&polls), "0");
         f.write(&polls, "-1\n");
         st.look_at_cards();
         assert_eq!(f.read(&polls), "0");
@@ -2027,8 +2374,9 @@ mod tests {
         f.stick("3-2.1:0951:1666", "sda", 0, Some(1), "");
         f.stick("3-2.2:0951:1666", "sdb", 16, Some(2), "");
         let st = f.storage();
-        let drive = input::present(&st.host, &claim("3-2.1")).unwrap();
-        let formatting = st.formatting(&drive);
+        let present = |c: &str| input::present(&st.host, &claim(c)).unwrap();
+        let (drive, other) = (present("3-2.1"), present("3-2.2"));
+        let formatting = st.formatting(&drive).unwrap();
         for (c, is) in [
             ("3-2.1:0951:1666", true),
             ("3-2:05e3:0610", true),
@@ -2043,23 +2391,35 @@ mod tests {
         let start = Instant::now();
         st.wait_formatted(Some(&[claim("3-2.2")]));
         assert!(start.elapsed() < Duration::from_millis(200));
-        let wait = |claims: Option<&'static str>| {
-            let st = Arc::clone(&st);
-            std::thread::spawn(move || {
-                let claims = claims.map(|c| [claim(c)]);
-                st.wait_formatted(claims.as_ref().map(|c| c.as_slice()));
-            })
-        };
-        let waiting = [wait(Some("3-2")), wait(None)];
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(waiting.iter().all(|w| !w.is_finished()));
-        drop(formatting);
-        waiting.into_iter().for_each(|w| w.join().unwrap());
-        assert!(st.being_formatted(&claim("3-2")).is_none());
+        std::thread::scope(|s| {
+            let waiting = [
+                s.spawn(|| Some(st.hold(&[claim("3-2.1")]))),
+                s.spawn(|| {
+                    st.wait_formatted(None);
+                    None
+                }),
+            ];
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(waiting.iter().all(|w| !w.is_finished()));
+            drop(formatting);
+            let _hold = waiting.map(|w| w.join().unwrap());
+            assert!(st.being_formatted(&claim("3-2")).is_none());
+            // what is held is about to be replugged: nothing is begun there
+            let e = st.formatting(&drive).err().unwrap();
+            assert_eq!(e, "3-2.1:0951:1666 is being moved: try again in a moment");
+            assert!(st.formatting(&other).is_ok());
+        });
         // nor for ever
-        let _formatting = st.formatting(&drive);
+        let _formatting = st.formatting(&drive).unwrap();
         st.state.lock().unwrap().formatting[0].1 = Some(Instant::now());
-        st.wait_formatted(None);
+        drop(st.hold(&[claim("3-2")]));
+        // when the daemon stops, the same for every one from then on, and nothing else is begun
+        let _another = st.formatting(&other).unwrap();
+        st.last_formats();
+        let e = st.formatting(&drive).err().unwrap();
+        assert_eq!(e, "hyprseatd is stopping");
+        let until = st.state.lock().unwrap().formatting[1].1;
+        assert!(until.is_some_and(|u| u <= Instant::now() + FORMAT_WAIT));
     }
 
     #[test]

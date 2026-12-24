@@ -335,5 +335,5 @@ fn a_seats_own_outputs_come_first() {
         after("target.object = "),
         ["\"node-DP-3\"", "\"node-DP-2\"", "\"node-DP-1\""]
     );
-    assert_eq!(after("priority.session = "), ["900", "899", "898"]);
+    assert_eq!(after("priority.session = "), ["700", "699", "698"]);
 }

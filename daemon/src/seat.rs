@@ -1035,10 +1035,8 @@ impl Seat {
                 self.spec.name
             );
         }
-        // (a stick on the same hub may be in the middle of being formatted)
-        if let Some(st) = &cfg.storage {
-            st.wait_formatted(Some(&had));
-        }
+        // (a stick on the same hub is unmounted first, or formatted to the end)
+        let _hold = cfg.storage.as_ref().map(|s| s.hold(&had));
         for c in had {
             // (a drive it also is, or that is on the same hub)
             let _hold = (cfg.storage.as_ref()).map(|s| s.hold(std::slice::from_ref(&c)));
@@ -1881,9 +1879,6 @@ impl Seat {
             let _ = fs::remove_file(&g.socket);
         }
         if self.isolated {
-            if let Some(st) = &cfg.storage {
-                st.wait_formatted(Some(&self.spec.devices));
-            }
             let _hold = cfg.storage.as_ref().map(|s| s.hold(&self.spec.devices));
             if let Err(e) = input::release(&cfg.host, &self.spec.name, &self.spec.devices) {
                 eprintln!("hyprseatd: {}: releasing input: {e}", self.spec.name);
@@ -2185,6 +2180,9 @@ fn spawn_with_login(
         _ => None,
     };
     let login_fd = login.as_ref().map(|(_, theirs)| theirs.as_raw_fd());
+    // a login screen is no desktop: the user services that go with one (a bar somebody enabled for
+    // everybody) are not started, which Hyprland would do
+    let bare = matches!(role, Role::Greeter(_)).then_some(("HYPRLAND_NO_SD_TARGET", "1"));
     let mut cmd = Command::new(&cfg.session_helper);
     cmd.arg(&u.name);
     if let Some(d) = &cfg.pam_confdir {
@@ -2223,6 +2221,7 @@ fn spawn_with_login(
         .env("LOGNAME", &u.name)
         .env("SHELL", &u.shell)
         .envs(language())
+        .envs(bare)
         .env("AQ_SUPERVISOR_FD", child_fd.to_string())
         .current_dir("/")
         .stdin(Stdio::null())
@@ -2587,26 +2586,21 @@ mod tests {
     }
 
     /// A hub is replugged when its seat's user signs out, for what they still hold of it, and when the
-    /// seat ends: not in the middle of formatting a stick on it.
+    /// seat ends: not in the middle of formatting a stick on it, and nobody begins to, meanwhile.
     #[test]
     fn a_sign_out_and_a_stop_wait_for_a_stick_to_be_formatted() {
         let f = Drives::new("seat");
         let hub = "3-2:05e3:0610";
         f.usb(hub, "09");
         f.stick("3-2.1:0951:1666", "sda", 0, Some(1), "");
-        // a webcam, say: the user's
-        f.usb("3-2.2:046d:0825", "ef");
-        f.write(
-            &format!("{}/uevent", Drives::dir("3-2.2")),
-            "MAJOR=189\nMINOR=9\nDEVNAME=bus/usb/003/010\n",
-        );
-        f.write(&format!("{}/dev", Drives::dir("3-2.2")), "189:9\n");
-        f.write("udev/c189:9", &format!("E:{}=1\n", input::USER_NODE));
-        let cfg = f.config();
+        f.webcam("3-2.2:046d:0825");
+        let port = f.port("3-2");
+        f.pipe(&port);
+        let cfg = Arc::new(f.config());
         let st = cfg.storage.as_ref().unwrap();
         let claim = |c: &str| Claim::parse(c).unwrap();
         let drive = input::present(&cfg.host, &claim("3-2.1")).unwrap();
-        let mut seat = Seat {
+        let seat = Arc::new(Mutex::new(Seat {
             spec: Spec {
                 name: "seat-hyprseat-desk".into(),
                 user: None,
@@ -2627,18 +2621,34 @@ mod tests {
             resuming: None,
             keeper: Keeper::start(&cfg.host, "seat-hyprseat-desk", Vec::new()).unwrap(),
             phases: Phases::default(),
-        };
+        }));
+        let refused = || (st.formatting(&drive)).is_err_and(|e| e.contains("is being moved"));
         for signs_out in [true, false] {
-            let formatting = st.formatting(&drive);
-            std::thread::scope(|s| {
-                let ends = s.spawn(|| match signs_out {
-                    true => seat.devices_follow_user(&cfg, None),
-                    false => seat.stop(&cfg),
-                });
-                std::thread::sleep(Duration::from_millis(300));
-                assert!(!ends.is_finished(), "signs out: {signs_out}");
-                drop(formatting);
-            });
+            let formatting = st.formatting(&drive).ok();
+            assert!(formatting.is_some(), "signs out: {signs_out}");
+            let ends = {
+                let (seat, cfg) = (Arc::clone(&seat), Arc::clone(&cfg));
+                std::thread::spawn(move || match signs_out {
+                    true => seat.lock().unwrap().devices_follow_user(&cfg, None),
+                    false => seat.lock().unwrap().stop(&cfg),
+                })
+            };
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!ends.is_finished(), "signs out: {signs_out}");
+            assert!(refused(), "signs out: {signs_out}");
+            drop(formatting);
+            // the port goes off (who does it waits for who reads that), and on
+            for (writes, plugged) in [("1", false), ("0", true)] {
+                assert_eq!(f.given(&port), writes);
+                assert!(refused() || plugged, "signs out: {signs_out}");
+                let device = "sys/bus/usb/devices/3-2";
+                match plugged {
+                    true => f.link(device, &Drives::dir("3-2")),
+                    false => fs::remove_file(f.root.join(device)).unwrap(),
+                }
+            }
+            ends.join().unwrap();
+            assert!(!refused(), "signs out: {signs_out}");
         }
     }
 

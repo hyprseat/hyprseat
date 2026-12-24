@@ -3160,6 +3160,8 @@ class DaemonSeat(unittest.TestCase):
         greeter_b = self.b_proc(GREETER)
         self.assertIsNotNone(greeter_b, "the login screen's compositor runs as the greeter account")
         self.assertEqual(self.session_class(GREETER), "greeter")
+        # nothing that goes with a desktop starts with it (a bar enabled for everybody, for one)
+        self.assertEqual(self.environ(greeter_b).get("HYPRLAND_NO_SD_TARGET"), "1")
         wait_for(lambda: self.b_outputs(GREETER) == {"Virtual-2"}, 15, "the login screen to show Virtual-2")
         wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
 
@@ -3193,6 +3195,7 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_proc(GREETER) is None, 10, "the login screen to go")
         wait_for(lambda: self.b_proc("mslab15") is not None, 15, "mslab15's desktop")
         self.assertEqual(self.session_class("mslab15"), "user")
+        self.assertNotIn("HYPRLAND_NO_SD_TARGET", self.environ(self.b_proc("mslab15")))
         wait_for(lambda: self.b_outputs("mslab15") == {"Virtual-2"}, 15, "mslab15's desktop to show Virtual-2")
         wait_for(lambda: self.b_mice("mslab15") == {self.mice[0].name}, 10, "mslab15's desktop to get the mouse")
         self.assertRegex(self.cli("status").stdout, r"e2e\s+running\s+Virtual-2\s+user mslab15")

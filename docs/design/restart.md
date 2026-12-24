@@ -61,7 +61,8 @@ the computer restarts (`systemctl clean --what=fdstore hyprseatd` lets it go at 
 At a SIGTERM the daemon asks systemd's job list whether a restart of its unit is queued. A restart
 (`systemctl restart`, `try-restart`) leaves the seats as they are; their threads keep one last
 time and exit without stopping them. A stop ends them as before: each thread stops its seat and
-takes it out of the store.
+takes it out of the store. Either way the daemon exits only once the stick somebody is formatting is
+ready, a minute at most (`m4.md`, Storage); the unit's `TimeoutStopSec` leaves it the time.
 
 ## Taking over
 

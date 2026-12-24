@@ -4,6 +4,7 @@
 //! any other; it is closed again when nobody has a door to it, when the stick moves or goes.
 //! See docs/design/m4.md.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -12,6 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::input::Host;
@@ -226,13 +228,23 @@ pub struct Medium {
     /// Which directory of /sys its disk is: a stick that is plugged in again has another, at the same
     /// path and with the same numbers if nothing of it was in use.
     inode: u64,
+    /// Of a disc written more than once, where the last session begins, in bytes: the one that is read.
+    session: u64,
+    /// Since when its drive has not said what is in it.
+    silent: Option<Instant>,
 }
+
+/// How long a drive has to say what is in it: a card may take a second to start, a disc has to spin.
+pub const CARD: Duration = Duration::from_secs(2);
+pub const DISC: Duration = Duration::from_secs(20);
 
 /// What became of a `Medium`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Became {
     /// It is there.
     Same,
+    /// Its drive does not say what is in it, for now.
+    Unsure,
     /// It went with its drive, unplugged.
     Unplugged,
     /// The drive is there without it: a reader with no card in it, or another one.
@@ -245,7 +257,17 @@ impl Medium {
         let on = block_at(host, &under(sysfs))?;
         let disk = block_at(host, disk_dir(&on.sysfs))?;
         let inode = inode(&disk.sysfs)?;
-        Some(Medium { on, disk, inode })
+        let session = (udev_props(host, disk.major, disk.minor).iter())
+            .find(|(k, _)| k == "ID_CDROM_MEDIA_SESSION_LAST_OFFSET")
+            .and_then(|(_, at)| at.parse().ok())
+            .unwrap_or(0);
+        Some(Medium {
+            on,
+            disk,
+            inode,
+            session,
+            silent: None,
+        })
     }
 
     pub fn dev(&self) -> &Path {
@@ -258,15 +280,17 @@ impl Medium {
     }
 
     /// Whether it is there, as far as the kernel has noticed: its disk has a size (an empty reader's
-    /// has none) and the number it had.
+    /// has none) and the number it had. Not while its drive does not say what is in it.
     pub fn untouched(&self) -> bool {
-        number(&self.disk.sysfs.join("size")).is_some_and(|s| s > 0)
+        self.silent.is_none()
+            && number(&self.disk.sysfs.join("size")).is_some_and(|s| s > 0)
             && number(&self.disk.sysfs.join("diskseq")) == self.disk.seq
     }
 
     /// What became of it. Another number does not say that the card is another: a reader that was
-    /// reset, as when the computer wakes up, has a new one too. What is on the card says it.
-    pub fn now(&mut self, held: Option<&Held>) -> Became {
+    /// reset, as when the computer wakes up, has a new one too. What is on the card says it, once the
+    /// reader has found it: it has `patience` to.
+    pub fn now(&mut self, held: Option<&Held>, patience: Duration) -> Became {
         if self.untouched() && !held.is_some_and(|h| h.refused.load(Ordering::SeqCst)) {
             return Became::Same;
         }
@@ -275,14 +299,19 @@ impl Medium {
         }
         let uuid = match held {
             Some(h) => self.uuid(|at| read_past(&h.disk, at)),
-            // no card in the reader: it does not open
-            None => {
-                fs::File::open(&self.disk.dev).and_then(|disk| self.uuid(|at| read_past(&disk, at)))
-            }
+            // (opened to wait for its disc, a drive closes its tray: on who ejected it to take it out)
+            None => fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.disk.dev)
+                .and_then(|disk| self.uuid(|at| read_past(&disk, at))),
         };
-        let same = uuid.is_ok_and(|u| u.is_some_and(|u| !u.is_empty() && u == self.on.uuid));
-        if !same {
-            return Became::TakenOut;
+        match uuid {
+            Ok(Some(u)) if !u.is_empty() && u == self.on.uuid => self.silent = None,
+            Err(_) if self.silent.get_or_insert_with(Instant::now).elapsed() < patience => {
+                return Became::Unsure
+            }
+            _ => return Became::TakenOut,
         }
         // The same card. Opened, the kernel takes note, and reads and writes there again.
         let _ = fs::File::open(&self.disk.dev);
@@ -301,8 +330,14 @@ impl Medium {
     /// how to tell.
     fn uuid(&self, read: impl Fn(u64) -> io::Result<Box<Sectors>>) -> io::Result<Option<String>> {
         let start = number(&self.on.sysfs.join("start")).unwrap_or(0) * 512;
-        let at = if self.on.fstype == "btrfs" { 65536 } else { 0 };
-        Ok(uuid_in(&self.on.fstype, &read(start + at)?.0))
+        let read = |at| read(start + at);
+        let at = match self.on.fstype.as_str() {
+            "udf" => return udf_uuid(read, self.session),
+            "iso9660" => self.session + 32768,
+            "btrfs" => 65536,
+            _ => 0,
+        };
+        Ok(uuid_in(&self.on.fstype, &read(at)?.0))
     }
 
     /// Makes the kernel give up its disk, and with it whatever was still to be written there: it must
@@ -322,16 +357,44 @@ impl Medium {
     }
 }
 
+/// Whether a disk (`dir`: its sysfs directory) can lose its card: a reader's, and most sticks say so of
+/// themselves too.
+fn has_cards(dir: &Path) -> bool {
+    let is_sd = (dir.file_name()).is_some_and(|n| n.as_encoded_bytes().starts_with(b"sd"));
+    is_sd && number(&dir.join("removable")) == Some(1)
+}
+
+/// How often the kernel looks by itself whether the card in a reader was changed: "0" is never, "-1" as
+/// often as in any other.
+const LOOKS: &str = "events_poll_msecs";
+
+/// Makes the kernel look by itself again at the readers a daemon held when it was killed, or nobody would
+/// notice a card that is put in there. Not at those `held` now.
+pub fn look_by_itself(host: &Host, held: &[&Path]) {
+    let disks = fs::read_dir(host.sys.join("block")).into_iter().flatten();
+    for dir in disks.filter_map(|e| fs::canonicalize(e.ok()?.path()).ok()) {
+        let looks = dir.join(LOOKS);
+        if has_cards(&dir) && number(&looks) == Some(0) && !held.contains(&dir.as_path()) {
+            let _ = fs::write(looks, "-1");
+        }
+    }
+}
+
+/// How many `Held` each disk has (by its sysfs directory): each partition that is mounted has one, and who
+/// formats it, or is still looking at it. A lock each, as a reader may take its time.
+static HOLDERS: Mutex<BTreeMap<PathBuf, Arc<Mutex<usize>>>> = Mutex::new(BTreeMap::new());
+
 /// The disk of a card that something is mounted from, or that is being formatted, held open meanwhile.
 ///
 /// Once its card was changed the kernel refuses to read and write there, until somebody opens the disk
 /// or it looks at the reader by itself, as it does every two seconds: from then on what is still to be
-/// written to the first card goes to the next one. So for as long as this is there the kernel does not
-/// look by itself, nobody here opens a mounted disk, and what is in the reader is read past the refusal
+/// written to the first card goes to the next one. So for as long as one of these is there the kernel does
+/// not look by itself, nobody here opens a mounted disk, and what is in the reader is read past the refusal
 /// (`read_past`).
 pub struct Held {
     disk: fs::File,
     sysfs: PathBuf,
+    holders: Arc<Mutex<usize>>,
     /// How many commands had got an error at the last look; at first, no number there is.
     errors: AtomicU64,
     /// Whether the last look found the disk refused.
@@ -341,30 +404,38 @@ pub struct Held {
 impl Held {
     /// None for what has no card to lose, or cannot be read.
     pub fn new(disk: &Block) -> Option<Held> {
-        let sysfs = &disk.sysfs;
-        let is_sd = (sysfs.file_name()).is_some_and(|n| n.as_encoded_bytes().starts_with(b"sd"));
-        if !is_sd || number(&sysfs.join("removable")) != Some(1) {
+        if !has_cards(&disk.sysfs) {
             return None;
         }
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECT)
+            .open(&disk.dev)
+            .ok()?;
+        let holders = {
+            let mut disks = HOLDERS.lock().unwrap();
+            disks.retain(|_, holders| Arc::strong_count(holders) > 1);
+            Arc::clone(disks.entry(disk.sysfs.clone()).or_default())
+        };
         let held = Held {
-            disk: fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_DIRECT)
-                .open(&disk.dev)
-                .ok()?,
-            sysfs: sysfs.clone(),
+            disk: open,
+            sysfs: disk.sysfs.clone(),
+            holders,
             errors: AtomicU64::new(u64::MAX),
             refused: AtomicBool::new(false),
         };
+        let mut holders = held.holders.lock().unwrap();
+        *holders += 1;
         held.alone();
+        drop(holders);
         Some(held)
     }
 
-    /// The kernel does not look by itself (as it does again once another partition is unmounted).
+    /// The kernel does not look by itself (nor if somebody else told it to, meanwhile).
     fn alone(&self) {
-        let polls = self.sysfs.join("events_poll_msecs");
-        if number(&polls) != Some(0) {
-            let _ = fs::write(polls, "0");
+        let looks = self.sysfs.join(LOOKS);
+        if number(&looks) != Some(0) {
+            let _ = fs::write(looks, "0");
         }
     }
 
@@ -397,7 +468,11 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let _ = fs::write(self.sysfs.join("events_poll_msecs"), "-1");
+        let mut holders = self.holders.lock().unwrap();
+        *holders -= 1;
+        if *holders == 0 {
+            let _ = fs::write(self.sysfs.join(LOOKS), "-1");
+        }
     }
 }
 
@@ -515,6 +590,16 @@ fn uuid_in(fstype: &str, start: &[u8; 4096]) -> Option<String> {
             .collect()
     };
     let short = |s: String| format!("{}-{}", &s[..4], &s[4..]);
+    // sixteen digits, unless they are all 0: year, month, day, hour, minute, second, hundredth
+    let date = |at: usize| -> Option<String> {
+        let digits = &start[at..at + 16];
+        let dash = |i: usize| (i >= 4 && i.is_multiple_of(2)).then_some('-');
+        (start[at..at + 17] != *b"0000000000000000\0").then(|| {
+            (digits.iter().enumerate())
+                .flat_map(|(i, b)| dash(i).into_iter().chain([char::from(*b)]))
+                .collect()
+        })
+    };
     Some(match fstype {
         // FAT32 does not say how long a table is where the older ones do, and has more before its serial
         "vfat" if start[22..24] == [0, 0] => short(serial(67, 4)),
@@ -527,7 +612,74 @@ fn uuid_in(fstype: &str, start: &[u8; 4096]) -> Option<String> {
         "crypto_LUKS" => String::from_utf8_lossy(&start[168..208])
             .trim_end_matches('\0')
             .to_string(),
+        // when it was last changed, or made
+        "iso9660" if start[..6] == *b"\x01CD001" => date(830).or_else(|| date(813))?,
         _ => return None,
+    })
+}
+
+/// The same for UDF, where it comes from the name of the set the volume is of.
+fn udf_uuid(
+    read: impl Fn(u64) -> io::Result<Box<Sectors>>,
+    session: u64,
+) -> io::Result<Option<String>> {
+    let int = |d: &Sectors, at: usize, bytes: usize| {
+        (d.0[at..at + bytes].iter().rev()).fold(0, |all, b| (all << 8) | u64::from(*b))
+    };
+    // how big a block is, is not said: it is what finds the first descriptor at the 256th, or at the
+    // 512th of a disc that was not closed
+    for block in [512, 1024, 2048, 4096] {
+        // (each says what it is, and which block it is in)
+        let descriptor = |what: u64, at: u64| -> io::Result<Option<Box<Sectors>>> {
+            let d = read(at * block)?;
+            Ok((int(&d, 0, 2) == what && int(&d, 12, 4) == at).then_some(d))
+        };
+        let anchor = match descriptor(2, session / block + 256)? {
+            None => descriptor(2, session / block + 512)?,
+            found => found,
+        };
+        let Some(anchor) = anchor else {
+            continue;
+        };
+        // where the others are; the volume's own is one of them
+        let (first, blocks) = (int(&anchor, 20, 4), int(&anchor, 16, 4) / block);
+        for at in first..first + blocks.min(64) {
+            if let Some(volume) = descriptor(1, at)? {
+                return Ok(set_uuid(&volume.0[72..200]));
+            }
+        }
+        return Ok(None);
+    }
+    Ok(None)
+}
+
+/// What blkid makes of that name (128 bytes: how its letters are written, the letters, how many bytes that
+/// is). It should begin with sixteen hexadecimal digits that no other has; for letters that are not digits,
+/// their codes.
+fn set_uuid(name: &[u8]) -> Option<String> {
+    let used = &name[1..usize::from(name[127]).clamp(1, 127)];
+    let letters: String = match name[0] {
+        8 => used.iter().map(|b| char::from(*b)).collect(),
+        16 => {
+            let units = used.as_chunks().0.iter().map(|b| u16::from_be_bytes(*b));
+            char::decode_utf16(units).map_while(Result::ok).collect()
+        }
+        _ => return None,
+    };
+    let b = letters.split('\0').next().unwrap_or_default().as_bytes();
+    if b.len() < 8 {
+        return None;
+    }
+    let mut start = [0; 16];
+    let n = b.len().min(16);
+    start[..n].copy_from_slice(&b[..n]);
+    let digits = start.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+    let as_is = |b: &[u8]| String::from_utf8_lossy(b).to_lowercase();
+    let codes = |b: &[u8]| -> String { b.iter().map(|b| format!("{b:02x}")).collect() };
+    Some(match digits {
+        0..8 => codes(&start[..8]),
+        8..16 => as_is(&start[..8]) + &codes(&start[8..12]),
+        _ => as_is(&start),
     })
 }
 
@@ -906,6 +1058,16 @@ pub fn partition_node(disk: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+impl Medium {
+    /// As if its drive had said nothing for `time` more.
+    pub(crate) fn silent_for(&mut self, time: Duration) {
+        if let Some(since) = &mut self.silent {
+            *since -= time;
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_drives::Drives;
@@ -1168,7 +1330,44 @@ mod tests {
         assert_eq!((r, f.ran().len()), (Err(SWAPPED.into()), 0));
     }
 
-    /// With the real tools: what is read is the UUID that udev (blkid) says.
+    /// The UUID read from an image, and the one that udev (blkid) says; its kind, and where the last session
+    /// begins, are what is asked.
+    fn uuids(disk: &Path, fstype: &str, session: u64) -> (Option<String>, String) {
+        let says = |tag: &str| {
+            let out = Command::new("blkid")
+                .args(["-p", "-o", "value", "-s", tag, "-H"])
+                .arg(format!("session_offset={session}"))
+                .arg(disk)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        assert_eq!(says("TYPE"), fstype);
+        let whole = Block {
+            dev: disk.into(),
+            sysfs: "/nonexistent".into(),
+            major: 0,
+            minor: 0,
+            size: 512 << 20,
+            partition: false,
+            fstype: fstype.into(),
+            label: String::new(),
+            uuid: String::new(),
+            seq: None,
+        };
+        let on = Medium {
+            on: whole.clone(),
+            disk: whole,
+            inode: 0,
+            session,
+            silent: None,
+        };
+        let file = fs::File::open(disk).unwrap();
+        let read = on.uuid(|at| read_past(&file, at)).unwrap();
+        (read, says("UUID"))
+    }
+
+    /// With the real tools, for everything that is mounted.
     #[test]
     fn a_uuid_is_read_where_each_filesystem_has_it() {
         let luks =
@@ -1183,6 +1382,8 @@ mod tests {
             ("xfs", "mkfs.xfs", "-q"),
             ("f2fs", "mkfs.f2fs", "-q"),
             ("crypto_LUKS", "cryptsetup", luks),
+            ("iso9660", "xorrisofs", "-quiet /proc/version -o"),
+            ("udf", "mkudffs", ""),
         ] {
             if !["blkid", tool].iter().all(|t| installed(t)) {
                 continue;
@@ -1200,35 +1401,96 @@ mod tests {
                 continue;
             }
             assert!(made.status.success(), "{fstype}: {made:?}");
-            let says = |tag: &str| {
-                let out = Command::new("blkid")
-                    .args(["-p", "-o", "value", "-s", tag])
-                    .arg(&disk.0)
-                    .output()
-                    .unwrap();
-                String::from_utf8(out.stdout).unwrap().trim().to_string()
+            let same = |session: u64| {
+                let (read, said) = uuids(&disk.0, fstype, session);
+                assert_eq!(read, Some(said), "{fstype} {args}");
             };
-            assert_eq!(says("TYPE"), fstype);
-            let whole = Block {
-                dev: disk.0.clone(),
-                sysfs: "/nonexistent".into(),
-                major: 0,
-                minor: 0,
-                size: 512 << 20,
-                partition: false,
-                fstype: fstype.into(),
-                label: String::new(),
-                uuid: String::new(),
-                seq: None,
+            same(0);
+            if fstype == "iso9660" {
+                // on a disc written twice, the second time; made on another day than it was changed, and
+                // then never changed
+                let (first, second) = (fs::read(&disk.0).unwrap(), 4 << 20);
+                let file = fs::OpenOptions::new().write(true).open(&disk.0).unwrap();
+                file.write_all_at(&first[..65536], second).unwrap();
+                for (at, date) in [(813, b"2001020304050607\0"), (830, b"0000000000000000\0")] {
+                    file.write_all_at(date, second + 32768 + at).unwrap();
+                    same(second);
+                }
+            }
+        }
+    }
+
+    /// On a disc written more than once the last session is the one that is mounted.
+    #[test]
+    fn a_disc_is_told_by_its_last_session() {
+        let f = Drives::new("sessions");
+        let iso = "E:ID_FS_TYPE=iso9660\nE:ID_FS_UUID=2026-01-02-03-04-05-06\n";
+        f.stick("3-2:0e8d:1806", "sr0", 0, Some(14), iso);
+        f.write(
+            "udev/b8:0",
+            "E:ID_CDROM_MEDIA_SESSION_LAST_OFFSET=2097152\n",
+        );
+        let mut disc = vec![0; 4 << 20];
+        // (this one's filesystem is on its partition)
+        let at = (1 << 20) + 2097152 + 32768;
+        disc[at..at + 6].copy_from_slice(b"\x01CD001");
+        disc[at + 830..at + 846].copy_from_slice(b"2026010203040506");
+        fs::write(f.root.join("dev/sr0"), disc).unwrap();
+        let disk = Drives::disk("3-2", 0, "sr0");
+        let mut on = Medium::of(&f.host(), &f.root.join(&disk).join("sr01")).unwrap();
+        f.write(&format!("{disk}/diskseq"), "15\n");
+        assert_eq!(on.now(None, DISC), Became::Same);
+    }
+
+    /// A UDF volume is told by the name of its set, which programs write in their own ways: as blkid does.
+    #[test]
+    fn a_udf_volume_is_told_as_udev_tells_it() {
+        if !installed("blkid") {
+            return;
+        }
+        let bytes = |s: &str| [&[8], s.as_bytes()].concat();
+        let wide = |s: &str| -> Vec<u8> {
+            let units = s.encode_utf16().flat_map(u16::to_be_bytes);
+            [16].into_iter().chain(units).collect()
+        };
+        for (block, session, nth, set) in [
+            (512, 0, 256, bytes("5B2A1c3d4e5f6071LinuxUDF")),
+            (1024, 0, 256, wide("5B2A1c3d4e5f6071")),
+            (2048, 0, 256, bytes("3A7C4F10UNDEFINED")),
+            (4096, 0, 256, bytes("Holidays, 2026")),
+            // (not closed, and written twice; in blocks)
+            (2048, 0, 512, wide("Città di mare")),
+            (2048, 1504, 256, bytes("9f8e7d6c5b4a3f2eSecond")),
+            (512, 0, 256, b"\x08caf\xe9 del mare".to_vec()),
+            // too short to tell it from others
+            (2048, 0, 256, bytes("disc")),
+        ] {
+            let mut volume = vec![0; (session + nth) * block + 4096];
+            let mut put =
+                |at: usize, what: &[u8]| volume[at..at + what.len()].copy_from_slice(what);
+            for (i, id) in ["BEA01", "NSR02", "TEA01"].iter().enumerate() {
+                let at = session * block + 32768 + i * block.max(2048);
+                put(at + 1, id.as_bytes());
+            }
+            let mut descriptor = |what: u8, at: usize, has: &[(usize, &[u8])]| {
+                put(at * block, &[what]);
+                put(at * block + 12, &(at as u32).to_le_bytes());
+                has.iter().for_each(|(i, what)| put(at * block + i, what));
             };
-            let on = Medium {
-                on: whole.clone(),
-                disk: whole,
-                inode: 0,
-            };
-            let file = fs::File::open(&disk.0).unwrap();
-            let read = on.uuid(|at| read_past(&file, at)).unwrap();
-            assert_eq!(read, Some(says("UUID")), "{fstype} {args}");
+            // the first says where the others are: four blocks, from the 128th on
+            let (others, four) = (session + 128, (4 * block as u32).to_le_bytes());
+            let start = (others as u32).to_le_bytes();
+            descriptor(2, session + nth, &[(16, &four), (20, &start)]);
+            let letters = b"\0OSTA Compressed Unicode".as_slice();
+            let complies = b"*OSTA UDF Compliant".as_slice();
+            descriptor(6, others, &[(20, letters), (217, complies), (240, &[1, 2])]);
+            let long = [set.len() as u8];
+            descriptor(1, others + 1, &[(72, &set), (199, &long), (200, letters)]);
+            let image = Image::new("udf", 0);
+            fs::write(&image.0, &volume).unwrap();
+            let (read, said) = uuids(&image.0, "udf", (session * block) as u64);
+            assert_eq!(read.unwrap_or_default(), said, "{set:?}");
+            assert_eq!(said.is_empty(), set.len() < 8, "{set:?}");
         }
     }
 }

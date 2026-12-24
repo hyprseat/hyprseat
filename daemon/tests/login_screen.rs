@@ -139,6 +139,34 @@ fn only_where_sddm_is_the_display_manager() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// Hyprland starts the user services that go with a desktop, unless it is told not to: at a login
+/// screen they would be the greeter's account's.
+#[test]
+fn the_login_screen_starts_nothing_of_a_desktops() {
+    let d = scratch("bare");
+    // written by another process: a child that another test starts meanwhile would have ours open, and
+    // it could not be run
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat >\"$0\" <<'EOF' && chmod 755 \"$0\"\n#!/bin/sh\n[ \"$1\" = --version ] || echo \"without: $HYPRLAND_NO_SD_TARGET, $*\"\nEOF"])
+        .arg(d.join("Hyprland"))
+        .status();
+    assert!(written.unwrap().success());
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../packaging/sddm/hyprseat-login-compositor"
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .arg(script)
+        .env("HYPRSEAT_BIN", &d)
+        .env("XDG_RUNTIME_DIR", &d)
+        .output()
+        .unwrap();
+    let conf = d.join("hyprseat-login.lua");
+    let want = format!("without: 1, --config {}\n", conf.display());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// The keyboard of the computer's login screen is the one SDDM's X11 one had, with the keys that
 /// change layout: whoever has two may need the other to write their password.
 #[test]

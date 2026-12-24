@@ -72,6 +72,8 @@ you have screens for.
 - Seat users are never root and get no extra groups; they never open a device node themselves.
 - Seat users can't suspend, power off or reboot the computer, nor change its network, disks,
   software or Bluetooth for everyone (polkit and a bus policy).
+- A seat's programs can't read what the other screens show: the kernel refuses it (through its BPF
+  security module, which Arch's kernels have).
 - Seat users see the other seats only as free or in use: not who is there, nor with what.
 - Built-in keyboards and touchpads, power buttons and internal devices are never taken.
 - `hyprseat recover` gives back whatever no seat holds.
@@ -103,6 +105,7 @@ flowchart LR
 | A monitor lent to a seat on the same NVIDIA GPU, without logout | ✅ | ✅ |
 | Login screen, login and logout with a real keyboard | ✅ | ✅ |
 | Input isolated per seat, by device or by port | ✅ | ✅ |
+| A seat is kept from the other screens' pictures | | ✅ |
 | What is typed at a seat stays out of the computer's text console (emulated keyboards) | | ✅ |
 | A seat survives losing its lease agent | ✅ | ✅ |
 | A seat survives your compositor crashing | | ✅ |

@@ -24,8 +24,12 @@ OOMPolicy=continue
 # The daemon ends what it started itself (the sound broker, which gives the cards back). What is left
 # in this cgroup when it is gone (the seat panels, and what was opened from them) is killed at once:
 # by the default (control-group) it is asked to end, and one that takes its time keeps the next daemon
-# from starting, and every seat silent, for up to 90 s (TimeoutStopSec).
+# from starting, and every seat silent, for as long as TimeoutStopSec.
 KillMode=mixed
+# A stop waits for a stick that is being formatted, a minute at most (storage::FORMAT_WAIT), and for
+# the seats to end. systemd's own limit may be shorter (a distribution can set 10 s): a stick killed
+# half formatted is of no use to anyone.
+TimeoutStopSec=120
 
 # Sandboxing: none, on purpose (systemd-analyze security calls it UNSAFE, and is right about the
 # daemon alone). Every seat's desktop is the daemon's child: the namespaces, seccomp filters,

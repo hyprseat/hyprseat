@@ -196,7 +196,7 @@ Page {
                             size: "sm"
                             icon: "folder_open"
                             text: T.tr("Open")
-                            onClicked: Qt.openUrlExternally("file://" + card.mine.path)
+                            onClicked: Links.folder(card.mine.path)
                         }
                         Btn {
                             visible: !!card.m.locked

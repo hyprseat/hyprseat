@@ -183,6 +183,17 @@ fn the_unit_keeps_what_a_restart_needs() {
 }
 
 #[test]
+fn systemd_gives_the_daemon_the_time_it_takes_to_stop() {
+    // a format is waited for, and the seats need some time of their own
+    let unit = read("packaging/systemd/hyprseatd.service");
+    let given: u64 = (unit.lines().find_map(|l| l.strip_prefix("TimeoutStopSec=")))
+        .and_then(|s| s.parse().ok())
+        .expect("in seconds: a distribution's own may be too short");
+    let needed = hyprseatd::storage::FORMAT_WAIT.as_secs() + 45;
+    assert!(given >= needed, "{given} s, it may need {needed}");
+}
+
+#[test]
 fn pacman_checks_the_compositor_after_a_library_changes() {
     // the hook, and the check it runs, in both hyprseat packages
     let files = read("scripts/package-files.sh");

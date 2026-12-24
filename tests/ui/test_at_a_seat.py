@@ -44,6 +44,16 @@ class AtASeat(Interface):
         self.ui.ipc("close")
         self.ui.ipc("panel")
 
+    def test_your_stick_opens_whatever_its_name_has_in_it(self):
+        of = lambda name: {"label": name, "doors": [{"user": "giulia", "path": f"/run/media/giulia/{name}", "readonly": False}]}
+        self.my_stick(**of("FOTO #1"))
+        self.ui.click("Open", "push button")
+        self.ui.will_ask("open", what="file:///run/media/giulia/FOTO%20%231")
+        self.ui.household("drive", device=self.STICK, now=of("50% off?"))
+        self.ui.ipc("window", "drives")
+        self.ui.click("Open", "push button")
+        self.ui.will_ask("open", what="file:///run/media/giulia/50%25%20off%3F")
+
     def test_the_panel_says_when_your_stick_does_not_open(self):
         self.my_stick(problem="failed", size=None, used=None)
         self.ui.see(lambda name: name.startswith("It does not open: it may need a repair"))

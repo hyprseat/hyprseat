@@ -18,7 +18,7 @@ jobs:
           pacman -Syu --noconfirm --needed
           base-devel git rust clang libbpf glib2 pango cairo wayland wayland-protocols qt6-declarative
           libxkbcommon systemd gettext appstream desktop-file-utils shellcheck ruff cargo-deny
-          acl cmake dosfstools exfatprogs ntfsprogs btrfs-progs xfsprogs f2fs-tools ninja rsync
+          acl cmake dosfstools exfatprogs ntfsprogs btrfs-progs xfsprogs f2fs-tools libisoburn udftools ninja rsync
           bash-completion fish tcsh zsh
       - uses: actions/checkout@v5
       - name: Format

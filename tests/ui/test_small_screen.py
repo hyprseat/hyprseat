@@ -90,6 +90,35 @@ class SmallScreen(Interface):
                 ui.ipc("back")
                 time.sleep(0.2)
 
+    def test_the_menu_of_where_to_move_is_all_in_the_window(self):
+        """Also the last row's: it opens where there is room, and scrolls, the seats being more than fit."""
+        ui = self.ui
+        seats = [s["seat"] for s in ui.household("status")["seats"]]
+
+        def there():
+            """The seats one sees whole."""
+            shown = ui.find(lambda name: True, "menu item")
+            _, _, width, height = shown[0].window.box
+            self.assertEqual([str(t) for t in shown if t.box[0] < 0 or t.box[0] + t.box[2] > width], [])
+            return [t.name for t in shown if t.box[1] >= 0 and t.box[1] + t.box[3] <= height]
+
+        for look in self.each_look():
+            main = {"en": "Main", "it": "Principale"}[look[:2]]
+            ui.ipc("window", "devices")
+            with self.subTest(look=look):
+                ui.click({"en": "Move", "it": "Sposta"}[look[:2]], "push button")
+                ui.see(main, "menu item")
+                first = there()
+                self.assertGreater(len(first), 8)
+                self.assertEqual(first, [main, *seats][:len(first)])
+                self.assertNotIn(seats[-1], first)
+                ui.press("Up")
+                ui.see(seats[-1], "menu item")
+                self.assertEqual(there()[-1], seats[-1])
+                ui.press("Return")
+                ui.will_ask("assign", seat=seats[-1])
+            ui.start_over({"en": "New seat", "it": "Nuova postazione"}[look[:2]])
+
     def test_the_launcher_is_all_in_the_screen(self):
         ui = self.ui
         ui.ipc("close")

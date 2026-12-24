@@ -662,10 +662,11 @@ impl Daemon {
             let events = unix::kernel_monitor()
                 .inspect_err(|e| log(format!("the kernel's events: {e}")))
                 .ok();
+            let mut next = Duration::from_secs(2);
             loop {
-                unix::sleep_or_card(events.as_ref(), Duration::from_secs(2));
+                unix::sleep_or_card(events.as_ref(), next);
                 let Some(st) = st.upgrade() else { return };
-                st.look_at_cards();
+                next = st.look_at_cards();
             }
         });
     }
@@ -1056,9 +1057,8 @@ impl Daemon {
             log("restarting: the seats stay, the next daemon takes them over");
             self.handing_over.store(true, Ordering::SeqCst);
         }
-        // the tools end with us, and a drive half formatted is no use to anyone
         if let Some(st) = &self.cfg.storage {
-            st.wait_formatted(None);
+            st.last_formats();
         }
         let mut seats = self.seats.lock().unwrap();
         while !seats.is_empty() {
@@ -1074,6 +1074,10 @@ impl Daemon {
                 .0;
         }
         drop(seats);
+        // the tools end with us, and a drive half formatted is no use to anyone
+        if let Some(st) = &self.cfg.storage {
+            st.wait_formatted(None);
+        }
         // and the shared devices back to their owners
         let _one = self.assigning.lock().unwrap();
         let claims: Vec<Claim> = self
@@ -3893,16 +3897,17 @@ impl Daemon {
                 format!("open in {}: close it first", busy.join(", ")),
             );
         }
-        let formatting = st.formatting(&drive);
+        let formatting = match st.formatting(&drive) {
+            Ok(f) => f,
+            Err(e) => return Response::err(ErrorKind::Refused, e),
+        };
         drop(one);
         log(format!(
             "format {} ({fstype}) of {device} by uid {}",
             disk.dev.display(),
             peer.uid
         ));
-        let hold = st.hold(&[Claim::device(&drive.id)]);
-        let r = st.format(&hold, disk, fstype, &label);
-        drop(hold);
+        let r = st.format(&formatting, disk, fstype, &label);
         drop(formatting);
         {
             let one = self.assigning.lock().unwrap();
@@ -5633,10 +5638,7 @@ mod tests {
                 ..self.config()
             };
             let d = Daemon::new(config, Policy::default(), policy);
-            // (none of the service's own rounds is halfway, and closes what the seat has)
-            let one = d.assigning.lock().unwrap();
             seat_of(&d, "desk", User::name_of(me().uid), claims);
-            drop(one);
             d
         }
 
@@ -5756,6 +5758,8 @@ mod tests {
     fn seat_of(d: &Daemon, name: &str, user: Option<String>, claims: &[&str]) {
         let name = format!("seat-hyprseat-{name}");
         let end = || pipe().unwrap().1;
+        // (the daemon's own round, every 2 s, is before it or after it: not on what was wanted before)
+        let _one = d.assigning.lock().unwrap();
         d.seats.lock().unwrap().insert(
             name.clone(),
             Entry {
@@ -5815,6 +5819,8 @@ mod tests {
     }
 
     fn share_of(d: &Daemon, claim: &str, with: &[&str]) {
+        // (as in `seat_of`)
+        let _one = d.assigning.lock().unwrap();
         d.shares.lock().unwrap().push(Share {
             claim: Claim::parse(claim).unwrap(),
             owner: 0,
@@ -6149,7 +6155,7 @@ mod tests {
         st.as_if_mounted(&Claim::parse(reader).unwrap(), me().uid, door);
         let disk = Drives::disk("3-2", 0, "sda");
         f.write("dev/sda", "");
-        let end = std::time::Instant::now() + Duration::from_secs(5);
+        let end = std::time::Instant::now() + Duration::from_secs(10);
         while f.read(&format!("{disk}/../../delete")).is_empty() {
             assert!(std::time::Instant::now() < end, "still mounted");
             thread::sleep(Duration::from_millis(50));
@@ -6191,8 +6197,26 @@ mod tests {
         }
     }
 
-    /// While a drive is formatted what would replug it is refused, and the daemon does not end; and it is
-    /// formatted once.
+    /// A `format` in the middle of its last tool, which goes on once `go` is there.
+    fn formatting(f: &Drives, d: &Arc<Daemon>, named: &str) -> thread::JoinHandle<Response> {
+        // (not for ever: what waits for it in turn must fail, not hang)
+        let wait = "for i in $(seq 300); do [ -e GO ] && break; sleep 0.05; done";
+        let go = f.root.join("go").display().to_string();
+        f.on("mkfs.exfat", &wait.replace("GO", &go));
+        let format = {
+            let (d, named) = (Arc::clone(d), named.to_string());
+            thread::spawn(move || d.format(ROOT, &named, None, None, None))
+        };
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(f.root.join("ran")).is_ok_and(|r| r.contains("mkfs")) {
+            assert!(std::time::Instant::now() < end, "{named}");
+            thread::sleep(Duration::from_millis(20));
+        }
+        format
+    }
+
+    /// While a drive is formatted what would replug it is refused, and it is formatted once; and what is
+    /// being replugged is not formatted.
     #[test]
     fn nothing_moves_a_drive_while_it_is_formatted() {
         let f = Drives::new("moves");
@@ -6203,22 +6227,6 @@ mod tests {
         let d = f.daemon(&[hub]);
         share_of(&d, other, &["desk"]);
         let go = f.root.join("go");
-        // (not for ever: what waits here in turn must fail, not hang)
-        let wait = "for i in $(seq 300); do [ -e GO ] && break; sleep 0.05; done";
-        f.on("mkfs.exfat", &wait.replace("GO", &go.display().to_string()));
-        // in the middle of it
-        let formatting = |named: &str| {
-            let format = {
-                let (d, named) = (Arc::clone(&d), named.to_string());
-                thread::spawn(move || d.format(ROOT, &named, None, None, None))
-            };
-            let end = std::time::Instant::now() + Duration::from_secs(10);
-            while !std::fs::read_to_string(f.root.join("ran")).is_ok_and(|r| r.contains("mkfs")) {
-                assert!(std::time::Instant::now() < end, "{named}");
-                thread::sleep(Duration::from_millis(20));
-            }
-            format
-        };
         {
             let mut may = d.policy.write().unwrap();
             may.admins.push("root".into());
@@ -6229,7 +6237,7 @@ mod tests {
             d.authorize(ROOT, "tv", Some("nobody"), &screen, &claim, false)
         };
         for (named, claim, ended) in [(stick, hub, false), (other, other, true)] {
-            let format = formatting(named);
+            let format = formatting(&f, &d, named);
             let said = format!("{named} is being formatted: wait until it is ready");
             let desk = ["desk".to_string()];
             let tries = [
@@ -6251,19 +6259,130 @@ mod tests {
                 assert!(!r.is_err_and(|e| e.1.contains("formatted")));
             }
         }
-        let format = formatting(stick);
-        // (nothing here ends the seat)
-        d.seats.lock().unwrap().clear();
-        d.shares.lock().unwrap().clear();
+        // (its seat ends, say)
+        let hold = (d.cfg.storage.as_ref().unwrap()).hold(&[Claim::parse(hub).unwrap()]);
+        let e = why(d.format(ROOT, stick, None, None, None));
+        assert_eq!(e, format!("{stick} is being moved: try again in a moment"));
+        assert_eq!(f.ran(), [""; 0]);
+        drop(hold);
+        std::fs::write(&go, "").unwrap();
+        assert!(d.format(ROOT, stick, None, None, None).ok);
+    }
+
+    /// A daemon that stops tells its seats at once, whatever is being formatted; it ends once that is ready,
+    /// and nothing else is begun.
+    #[test]
+    fn a_daemon_that_stops_ends_its_seats_and_then_waits_for_a_format() {
+        let f = Drives::new("stops");
+        let (stick, other) = ("3-2:0951:1666", "3-4:0781:5581");
+        f.stick(stick, "sda", 0, None, LUKS);
+        f.stick(other, "sdb", 16, None, LUKS);
+        let d = f.daemon(&[stick, other]);
+        let (told, tell) = pipe().unwrap();
+        for e in d.seats.lock().unwrap().values_mut() {
+            if let State::Running { stop, .. } = &mut e.state {
+                *stop = tell.try_clone().unwrap();
+            }
+        }
+        let format = formatting(&f, &d, stick);
         let stop = {
             let d = Arc::clone(&d);
             thread::spawn(move || d.stop_all())
         };
-        thread::sleep(Duration::from_millis(300));
+        let mut p = libc::pollfd {
+            fd: told.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 5000) }, 1, "not told");
+        assert_eq!(
+            why(d.format(ROOT, other, None, None, None)),
+            "hyprseatd is stopping"
+        );
+        // the seat has ended
+        d.seats.lock().unwrap().clear();
+        d.gone.notify_all();
+        thread::sleep(Duration::from_millis(500));
         assert!(!stop.is_finished());
-        std::fs::write(&go, "").unwrap();
+        std::fs::write(f.root.join("go"), "").unwrap();
         assert!(format.join().unwrap().ok);
         stop.join().unwrap();
+        assert_eq!(f.ran().len(), 3);
+    }
+
+    /// Somebody who signs out with a shared webcam open loses it: its hub is replugged, but not while a stick
+    /// on it is being formatted, and not before the others on it are unmounted.
+    #[test]
+    fn the_end_of_a_share_waits_for_a_stick_to_be_formatted() {
+        // a node of the test's own, a terminal
+        // SAFETY: plain calls; the name fits, and is a string once it is written.
+        let (terminal, name) = unsafe {
+            let (fd, mut name) = (libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY), [0; 64]);
+            if fd < 0 || libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) != 0 {
+                eprintln!("there are no terminals here: not tried");
+                return;
+            }
+            let name = std::ffi::CStr::from_ptr(name.as_ptr()).to_str().unwrap();
+            (OwnedFd::from_raw_fd(fd), name.to_string())
+        };
+        let f = Drives::new("share-ends");
+        let (hub, stick) = ("3-2:05e3:0610", "3-2.1:0951:1666");
+        f.usb(hub, "09");
+        f.stick(stick, "sda", 0, None, "");
+        f.link(f.webcam("3-2.2:046d:0825"), &name);
+        f.stick("3-2.3:0781:5581", "sdb", 16, None, FOTO);
+        let port = f.port("3-2");
+        // one of theirs has it open
+        f.link("proc/42/fd/3", &name);
+        std::os::unix::fs::chown(f.root.join("proc/42"), Some(me().uid), None).unwrap();
+        let d = f.daemon(&[]);
+        seat_of(&d, "tv", Some("nobody".into()), &[]);
+        share_of(&d, hub, &["desk", "tv"]);
+        // (as every 2 s)
+        let round = || {
+            let _one = d.assigning.lock().unwrap();
+            d.sync_shared();
+        };
+        let has_it = || -> Vec<usize> {
+            (d.granted.lock().unwrap().values())
+                .map(|(_, users)| users.len())
+                .collect()
+        };
+        round();
+        assert_eq!(has_it(), [2]);
+        let st = d.cfg.storage.as_ref().unwrap();
+        let open = Claim::parse("3-2.3").unwrap();
+        st.as_if_mounted(&open, me().uid, std::path::Path::new("/nonexistent"));
+        let drive = input::present(&d.cfg.host, &Claim::parse(stick).unwrap()).unwrap();
+        let formatting = st.formatting(&drive).ok();
+        assert!(formatting.is_some());
+        if let State::Running { live, .. } = &d.seats.lock().unwrap()["seat-hyprseat-desk"].state {
+            *live.user.lock().unwrap() = None;
+        }
+        for _ in 0..2 {
+            round();
+            assert_eq!((has_it(), f.read(&port)), (vec![2], "0".into()));
+            assert_eq!(st.media().len(), 1);
+        }
+        drop(formatting);
+        thread::scope(|s| {
+            s.spawn(round);
+            for (writes, there) in [("1", false), ("0", true)] {
+                let end = std::time::Instant::now() + Duration::from_secs(4);
+                while f.read(&port) != writes {
+                    assert!(std::time::Instant::now() < end, "the port: {writes}");
+                    thread::sleep(Duration::from_millis(20));
+                }
+                assert!(st.media().is_empty(), "still mounted");
+                match there {
+                    true => f.link("sys/bus/usb/devices/3-2", &Drives::dir("3-2")),
+                    false => std::fs::remove_file(f.root.join("sys/bus/usb/devices/3-2")).unwrap(),
+                }
+            }
+        });
+        assert_eq!(has_it(), [1]);
+        drop(terminal);
     }
 
     #[test]

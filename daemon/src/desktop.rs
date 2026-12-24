@@ -678,9 +678,9 @@ pub fn sign_out() -> Result<(), String> {
     Err("your compositor did not exit".into())
 }
 
-/// Whether your graphical session is the computer's own desktop (seat0), rather than a seat's:
-/// what you run with your desktop (the provider, the panel) is not for a seat, whose panel the
-/// daemon starts. When logind can't tell, yes.
+/// Whether your graphical session is the computer's own desktop (seat0), rather than a seat's or its
+/// login screen: what you run with your desktop (the provider, the panel) is not for a seat, whose
+/// panel the daemon starts, nor for a login screen. When logind can't tell, yes.
 pub fn on_main_seat() -> bool {
     let loginctl = |args: &[&str]| {
         Command::new("loginctl")
@@ -704,8 +704,13 @@ pub fn on_main_seat() -> bool {
                 .unwrap_or("")
                 .to_string()
         };
+        let class = get("Class");
         // systemd's own session for the user's manager is no desktop
-        (!get("Class").starts_with("manager")).then(|| get("Seat"))
+        (!class.starts_with("manager")).then(|| match class.as_str() {
+            // the login screen is on seat0 too, but nobody's desktop
+            "greeter" => String::new(),
+            _ => get("Seat"),
+        })
     };
     if let Some(seat) = std::env::var("XDG_SESSION_ID")
         .ok()

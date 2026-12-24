@@ -42,6 +42,16 @@ class Desktop(Interface):
                 self.assertTrue(x >= 0 and y >= 0 and x + w <= wide and y + h <= high, (x, y, w, h))
                 self.assertTrue(w >= 880 and h >= 600, (w, h))
 
+    def test_two_admins_with_their_own_colours_do_not_answer_one_another(self):
+        """The seats' colours turn from the main desktop's: two of them signed in at once, each with theirs,
+        and the last who said it has it."""
+        ui = self.ui
+        ui.household("policy-edit", by="elena", name="marta", role="admin", add=True)
+        mine = ui.will_ask("settings")["hue"]
+        ui.household("settings", by="marta", hue=(mine + 100) % 360)
+        time.sleep(2.5)
+        self.assertEqual([r["hue"] for r in ui.asked("settings")], [mine])
+
     # ---- the shortcuts ----
 
     def binds(self):

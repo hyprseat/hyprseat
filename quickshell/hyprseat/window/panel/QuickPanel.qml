@@ -896,7 +896,7 @@ ColumnLayout {
                     tip: T.tr("Open")
                     onClicked: {
                         Nav.panelOpen = false;
-                        Qt.openUrlExternally("file://" + stick.door.path);
+                        Links.folder(stick.door.path);
                     }
                 }
                 Btn {

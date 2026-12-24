@@ -283,11 +283,12 @@ pub fn plain_description(node: &str, d: &str) -> String {
 }
 
 /// Which output plays for a user who has chosen none: the one of the highest `priority.session`, and
-/// of two that say the same, whichever came first that time. What is plugged in at a seat has 1000 or
-/// more; under it come the seat's screens, its own before what was sent to it, then what is shared
+/// of two that say the same, whichever came first that time. What is plugged in at a seat has more
+/// (WirePlumber's: 1000 for a card's first output, for a USB card's others 844 less 16 for each before
+/// them); under it come the seat's screens, its own before what was sent to it, then what is shared
 /// with it. A bridge's first endpoint has the number, those after it one less each.
-pub const SCREENS: u32 = 900;
-pub const SHARED: u32 = 800;
+pub const SCREENS: u32 = 700;
+pub const SHARED: u32 = 600;
 /// An admin's desktop has its own cards, and the least of them, an HDMI, has more than this: an output
 /// no seat holds any more takes nobody's sound.
 pub const ADMINS: u32 = 500;

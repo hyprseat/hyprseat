@@ -217,11 +217,12 @@ fn a_bridge_brings_sinks_and_sources() {
         assert_eq!(rest.matches(&own).count(), 1, "{own}: {rest}");
     }
     // which one plays is not left to chance: never two of one priority
-    assert!(c[..source].contains("priority.session = 800"));
-    assert!(c[source..].contains("priority.session = 799"));
-    // after a card of the user's own (1000), a seat's screens, what is shared with it; an admin's
-    // desktop has cards of less (its HDMI: 744 less 16 for each PCM before it)
-    const { assert!(1000 > SCREENS && SCREENS - 99 > SHARED && 536 > ADMINS) };
+    assert!(c[..source].contains("priority.session = 600"));
+    assert!(c[source..].contains("priority.session = 599"));
+    // after a card of the user's own, also what is not its first output (a USB dock's line out: 844
+    // less 16 for each PCM before it), a seat's screens, what is shared with it; an admin's desktop has
+    // cards of less (its HDMI: 744 less 16 for each)
+    const { assert!(844 - 16 * 8 > SCREENS && SCREENS - 99 > SHARED && 536 > ADMINS) };
 }
 
 #[test]
