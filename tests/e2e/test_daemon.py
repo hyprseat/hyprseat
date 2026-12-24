@@ -1813,11 +1813,10 @@ class DaemonSeat(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30,
                                   user=ids(user)[0], group=ids(user)[1], extra_groups=[]).returncode
 
-        # nor switch the computer's consoles; what changes it for everyone asks an admin; what a
-        # seat needs is polkit's, as before
+        # nor switch the computer's consoles; what changes it for everyone asks an admin (the rest is
+        # polkit's, as before: its answers go by the session the tests run in, a local one or not)
         self.assertEqual(check("org.freedesktop.login1.chvt", lab), 1)
         self.assertEqual(check("org.freedesktop.NetworkManager.network-control", lab), 2)
-        self.assertEqual(check("org.freedesktop.RealtimeKit1.acquire-real-time", lab), 0)
         self.assertNotEqual(check("org.freedesktop.login1.chvt", admin), 1, "the admin's consoles")
         # and a seat still starts for them, under the rule
         self.start_a()
