@@ -82,6 +82,17 @@ class AtASeat(Interface):
         self.ui.see("Kingston DataTraveler")
         self.ui.see(lambda name: name.startswith("It does not open: it may need a repair"))
 
+    def test_your_side_of_a_shared_one_is_ejected_whatever_keeps_it_from_being_written_on(self):
+        kingston = "3-6:0951:1666"
+        self.ui.household("share", device=kingston, **{"with": ["seat0", "tv:ro"]})
+        # (the main seat has it open still, which is not for you to know)
+        door = {"user": "elena", "path": "/run/media/elena/KINGSTON", "readonly": True}
+        self.ui.household("drive", device=kingston, now={"problem": "unclean", "doors": [door], "ejected": ["giulia"]})
+        self.ui.press("ctrl+k")
+        self.ui.see("Search")
+        self.ui.type("kingston")
+        self.assertEqual(self.ui.see("Kingston DataTraveler", "list item").about, "Ejected: it can be unplugged")
+
     def test_unlocking_says_when_what_is_in_it_does_not_open(self):
         self.my_stick(locked=True, fstype="crypto_LUKS", label="", used=None)
         self.ui.see("Encrypted, locked")

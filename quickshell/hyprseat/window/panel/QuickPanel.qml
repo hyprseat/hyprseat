@@ -655,7 +655,7 @@ ColumnLayout {
                                 text: T.tr("Restart")
                                 onClicked: {
                                     seats.menu = "";
-                                    Actions.restart(row.s);
+                                    Actions.askRestart(row.s);
                                 }
                             }
                             Btn {

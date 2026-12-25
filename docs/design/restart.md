@@ -18,10 +18,11 @@ things end a seat when the daemon goes:
   the audio broker, the splash, the seat panels, and what was opened from those. With
   `KillMode=mixed` only the daemon is asked to end. It ends the broker itself, which gives the sound
   cards back; the rest is killed once it is gone, and the next daemon starts its own. By the default,
-  `control-group`, all are asked, and the next daemon starts when the last has ended, or after 90 s
-  (`TimeoutStopSec`), with every seat silent. In 1.0.0-beta.1 it was the 90 s whenever the daemon had
-  started a panel: they had its own signal mask, which holds SIGTERM back (`unix::hears_signals`
-  clears it now). `KillMode=process` would leave a second broker beside the new one.
+  `control-group`, all are asked, and the next daemon starts when the last has ended, or after
+  `TimeoutStopSec` (90 s then, 120 s now), with every seat silent. In 1.0.0-beta.1 it was the 90 s
+  whenever the daemon had started a panel: they had its own signal mask, which holds SIGTERM back
+  (`unix::hears_signals` clears it now). `KillMode=process` would leave a second broker beside the new
+  one.
 - **Closed channels.** B ends its session when its supervisor channel closes ("nobody is left to
   revoke our input or move the display"), and the agent ends the lease when its channel closes.
   Both must stay open across the restart, which only a process that outlives the daemon can do:
@@ -100,7 +101,11 @@ because the guard ended it, the admin hears of it all the same: the record says 
 ## What does not carry over
 
 - The seat panels, and what was opened from them, are in the service's cgroup: they end. The next
-  daemon starts the panels again (`sync_panels`).
+  daemon starts the panels again (`sync_panels`). A lock screen is not among them, wherever Lock was
+  pressed: the desktop starts it itself (`desktop::lock`). When one ends without unlocking, Hyprland
+  keeps the desktop locked, and nobody at the seat can undo it: that takes a text console, or an
+  admin at their own desktop (the site's Troubleshooting has the command). 1.0.0-beta.1's panel did
+  start it: a seat locked from there is left so by the restart of that upgrade.
 - The audio broker starts again: the outputs' sound stops for a few seconds, then is where it was,
   what was sent to another seat too.
 - Sticks are unmounted at the stop (lazily: an open file stays readable) and mounted again.
@@ -133,10 +138,11 @@ telling a restart from a stop. `test_daemon` runs hyprseatd as a transient servi
   once no key of it is down;
 - a login screen outlives a restart and signs its user in through the connection it had; that
   user's desktop outlives the next restart, and signing out brings the login screen back;
+- a seat locked from its panel is locked by the same program after a restart, which unlocks it;
 - with a panel open, and another output's sound sent to the seat, both outputs' sound is back a few
   seconds after a restart, and after a crash, the one sent there still so; once the seat has ended,
   the file says nothing of it;
-- `systemctl stop` still ends the seats cleanly;
+- `systemctl stop` still ends the seats cleanly, and waits for a stick that is being formatted;
 - a seat started without the guard has it from the next daemon on, and keeps it across a restart and
   a SIGKILL, with one try after another meanwhile; so does a program left behind by another desktop,
   which keeps the guard there also when the service stops. All that with a unit from before the guard;

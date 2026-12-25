@@ -54,7 +54,7 @@ Rectangle {
             out.push({ g: "seats", icon: "chair", label: s.seat, sub: (s.user || T.tr("login screen")) + (screens ? " · " + screens : ""), t: s.user + " " + screens, page: ["seat", s.seat] });
             out.push({ g: "actions", icon: "visibility", label: T.f("Show {seat}", { seat: s.seat }), sub: T.tr("Its name on its screens"), t: s.seat, run: () => Actions.show(s), page: ["seat", s.seat] });
             if (admin) {
-                out.push({ g: "actions", icon: "restart_alt", label: T.f("Restart {seat}", { seat: s.seat }), sub: s.user ? T.f("{user} is in: what is open closes", { user: s.user }) : T.tr("Nobody is in"), t: s.seat, run: () => Actions.restart(s, null), page: ["seat", s.seat] });
+                out.push({ g: "actions", icon: "restart_alt", label: T.f("Restart {seat}", { seat: s.seat }), sub: s.user ? T.f("{user} is in: what is open closes", { user: s.user }) : T.tr("Nobody is in"), t: s.seat, run: () => Actions.askRestart(s), page: ["seat", s.seat] });
                 out.push({ g: "actions", icon: "stop_circle", label: T.f("Stop {seat}", { seat: s.seat }), sub: s.user ? T.f("Asks {user} first", { user: s.user }) : T.tr("Nobody is in"), t: s.seat, run: () => Nav.ask("stop", { seat: s.seat }), page: ["seat", s.seat] });
             }
         }

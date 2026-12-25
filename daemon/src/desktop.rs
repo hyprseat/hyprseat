@@ -734,11 +734,24 @@ pub fn on_main_seat() -> bool {
 /// Locks your screen: with hyprlock when there is one, or through logind (whatever locker your
 /// session listens with).
 pub fn lock() -> Result<(), String> {
-    let hyprlock = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join("hyprlock").is_file()))
-        .unwrap_or(false);
-    if hyprlock {
-        Command::new("hyprlock")
+    let hyprlock = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join("hyprlock"))
+            .find(|p| p.is_file())
+    });
+    if let Some(hyprlock) = hyprlock {
+        // the desktop starts it, as at a key: one of ours would end with the panel it was asked from,
+        // and at a seat that ends with the service. Nothing unlocks a desktop whose lock has ended
+        let it = format!("'{}'", hyprlock.to_string_lossy().replace('\'', r"'\''"));
+        if dispatch(&format!("hl.dsp.exec_cmd({})", lua_str(&it)))
+            // an older Hyprland
+            || dispatch(&["exec", &it].join(" "))
+        {
+            return Ok(());
+        }
+        // another compositor
+        Command::new(hyprlock)
             .stdin(std::process::Stdio::null())
             .spawn()
             .map(drop)

@@ -25,7 +25,8 @@ Page {
     // what the panel offers: the setup's own, or what runs now
     readonly property var offerSeats: cur ? cur.seats.map(x => x.seat) : Model.seats.map(s => s.seat)
     readonly property var offerShares: cur ? (cur.shares || []).map(x => ({ device: x.device, with: x.with })) : Service.devices.filter(d => (d.shared || []).length).map(d => ({ device: d.id, with: d.shared }))
-    readonly property var offerAudio: cur ? (cur.audio || []) : (Service.audio || []).filter(a => a.detached || a.to !== "seat0")
+    // (sound that follows its screen is not a choice to keep)
+    readonly property var offerAudio: cur ? (cur.audio || []) : (Service.audio || []).filter(a => a.detached)
 
     function startsLabel(s: string): string {
         return { manual: T.tr("By hand"), login: T.tr("When you sign in"), outputs: T.tr("When its screens come on") }[s] || s;
@@ -87,6 +88,13 @@ Page {
         const name = page.edName.trim();
         if (!name)
             return;
+        // the panel stays, with what was typed, until it is saved
+        const was = page.editing;
+        const saved = () => {
+            if (page.editing === was)
+                page.editing = "";
+            Notify.show(T.f("Setup {name} saved", { name: name }));
+        };
         if (page.cur) {
             const u = page.cur;
             Service.act("setup-edit", {
@@ -96,7 +104,7 @@ Page {
                 seats: page.edSeats,
                 shares: page.edShares,
                 audio: page.edAudio
-            }, () => Notify.show(T.f("Setup {name} saved", { name: name })));
+            }, saved);
         } else {
             Service.act("setup-save", {
                 name: name,
@@ -104,9 +112,8 @@ Page {
                 shares: page.edShares,
                 audio: page.edAudio,
                 starts: page.edStarts
-            }, () => Notify.show(T.f("Setup {name} saved", { name: name })));
+            }, saved);
         }
-        page.editing = "";
     }
 
     title: T.tr("Setups")

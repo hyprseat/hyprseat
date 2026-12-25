@@ -6,6 +6,8 @@ import errno
 import os
 import select
 import signal
+import socket
+import struct
 import time
 import unittest
 from pathlib import Path
@@ -732,6 +734,159 @@ class TwoCards(Case):
         kind, _ = agent.next_event()
         self.assertEqual((kind, agent.channel.card), (AgentChannel.FINISHED, card1))
         wait_for(lambda: self.master.lessees() == [], 10, "the first card's lease to end")
+
+
+class StandIn:
+    """A compositor of one card, as far as the lease agent can tell: a real one gives some orders of
+    events only by chance. What this one offers, refuses and grants, and when, is the test's to say."""
+
+    DISPLAY, CARD = 1, 1  # an object, and the name of the only global
+
+    def __init__(self, workdir):
+        self.runtime = Path(workdir)
+        self.listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listening.settimeout(10)
+        self.listening.bind(str(self.runtime / self.wayland_display()))
+        self.listening.listen()
+        self.agent = self.device = None
+        self.screens = {}  # the connectors offered, by object
+
+    @staticmethod
+    def wayland_display():
+        return "wayland-0"
+
+    def close(self):
+        for s in (self.listening, self.agent):
+            if s:
+                s.close()
+
+    def event(self, obj, event, *args, fd=None):
+        body = b""
+        for a in args:
+            if isinstance(a, str):
+                a = a.encode() + b"\0"
+                body += struct.pack("=I", len(a)) + a + b"\0" * (-len(a) % 4)
+            else:
+                body += struct.pack("=I", a)
+        message = struct.pack("=II", obj, (8 + len(body)) << 16 | event) + body
+        socket.send_fds(self.agent, [message], [] if fd is None else [fd])
+
+    def request(self):
+        """The agent's next one: the object it is for, which it is, what it says."""
+        obj, size = struct.unpack("=II", self.read(8))
+        return obj, size & 0xFFFF, self.read((size >> 16) - 8)
+
+    def read(self, size):
+        data = b""
+        while len(data) < size:
+            more = self.agent.recv(size - len(data))
+            if not more:
+                raise EOFError("the agent left")
+            data += more
+        return data
+
+    def welcome(self, *screens):
+        """The agent connects, and is offered `screens`."""
+        self.agent, _ = self.listening.accept()
+        self.agent.settimeout(10)
+        while not self.device:
+            obj, what, said = self.request()
+            if (obj, what) == (self.DISPLAY, 0):  # sync
+                self.event(*struct.unpack("=I", said), 0, 0)
+            elif (obj, what) == (self.DISPLAY, 1):  # get_registry
+                self.event(*struct.unpack("=I", said), 0, self.CARD, "wp_drm_lease_device_v1", 1)
+            else:  # bind: its last word is the new object
+                self.device, = struct.unpack("=I", said[-4:])
+        with open("/dev/null") as card:  # any device: the agent only looks at its number
+            self.event(self.device, 0, fd=card.fileno())
+        self.offer(*screens)
+
+    def offer(self, *screens):
+        for name in screens:
+            obj = 0xFF000000 + len(self.screens)  # where a compositor's own objects begin
+            self.screens[obj] = name
+            self.event(self.device, 1, obj)
+            self.event(obj, 0, name)
+            self.event(obj, 2, len(self.screens))
+            self.event(obj, 3)
+        self.event(self.device, 2)
+
+    def asked(self):
+        """The agent asks for a lease: the lease, and the screens it is of. (Meanwhile it gives back
+        what it needs no more.)"""
+        ask, screens = None, []
+        while True:
+            obj, what, said = self.request()
+            if (obj, what) == (self.device, 0):  # create_lease_request
+                ask, = struct.unpack("=I", said)
+            elif (obj, what) == (ask, 0):  # request_connector
+                screens.append(self.screens[struct.unpack("=I", said)[0]])
+            elif (obj, what) == (ask, 1):  # submit
+                return struct.unpack("=I", said)[0], screens
+
+    def grant(self, lease):
+        with open("/dev/null") as fd:
+            self.event(lease, 0, fd=fd.fileno())
+
+    def refuse(self, lease):
+        self.event(lease, 1)
+
+
+@unittest.skipUnless(harness.AGENT, "lease agent not built")
+class AgentAlone(unittest.TestCase):
+    """The agent with a stand-in for the compositor: needs no card."""
+
+    def refused_once(self, *wanted):
+        """The agent of a seat on `wanted`, which was refused its first screen and is asking again for
+        it; the compositor, the agent and the lease."""
+        workdir = harness.workdir(self.id())
+        self.addCleanup(harness.cleanup, workdir, KEEP)
+        compositor = StandIn(workdir)
+        self.addCleanup(compositor.close)
+        agent = Agent(workdir, compositor, *wanted)
+        self.addCleanup(agent.stop)
+        agent.start()
+        agent.request()
+        compositor.welcome(wanted[0])
+        lease, screens = compositor.asked()
+        self.assertEqual(screens, [wanted[0]])
+        compositor.refuse(lease)
+        self.assertEqual(agent.next_event()[0], AgentChannel.DENIED)
+        lease, screens = compositor.asked()  # by itself, a second later
+        self.assertEqual(screens, [wanted[0]])
+        return compositor, agent, lease
+
+    def granted(self, agent):
+        kind, fd = agent.next_event()
+        self.assertEqual(kind, AgentChannel.GRANTED, f"agent:\n{agent.tail()}")
+        os.close(fd)
+
+    def assert_rests(self, agent, seconds):
+        def used():
+            stat = Path(f"/proc/{agent.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
+
+        before = used()
+        time.sleep(seconds)
+        self.assertLess(used() - before, seconds / 10, "it has nothing to do, and keeps a processor busy")
+
+    def test_rests_when_a_screen_not_its_seats_is_offered_as_it_asks_again(self):
+        compositor, agent, lease = self.refused_once("TV-1")
+        compositor.offer("TV-2")
+        self.assert_rests(agent, 1)
+        compositor.grant(lease)
+        self.granted(agent)
+        self.assert_rests(agent, 1)
+
+    def test_asks_for_both_when_its_other_screen_is_offered_as_it_asks_again(self):
+        compositor, agent, lease = self.refused_once("TV-1", "TV-2")
+        compositor.offer("TV-2")
+        compositor.grant(lease)  # too late: it gave this one back, to have both in one
+        lease, screens = compositor.asked()
+        self.assertEqual(screens, ["TV-1", "TV-2"])
+        compositor.grant(lease)
+        self.granted(agent)
+        self.assert_rests(agent, 1)
 
 
 if __name__ == "__main__":

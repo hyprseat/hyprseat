@@ -233,7 +233,7 @@ step provision.log "making the accounts and the configuration" "$provision syste
 
 if [[ -n $packages ]]; then
     vm mkdir packages
-    for p in "$packages"/hyprseat-compositor*.pkg.tar.zst; do [[ $p == *-debug-* ]] || to_vm "$p" packages/; done
+    for p in "$packages"/hyprseat-compositor*.pkg.tar.zst; do [[ ${p##*/} == *-debug-* ]] || to_vm "$p" packages/; done
     step provision.log "installing the compositor of $packages" "$provision compositor packages packages"
 else
     # the compositor of these patches and pinned releases (the build script names them): those that are

@@ -15,7 +15,6 @@ use crate::unix::Answers;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -269,33 +268,7 @@ impl Instance {
     }
 
     fn connect(&self, socket: &str) -> io::Result<UnixStream> {
-        let s = crate::unix::connect_within(&self.dir.join(socket), TIMEOUT)?;
-        let mut cred = libc::ucred {
-            pid: 0,
-            uid: u32::MAX,
-            gid: 0,
-        };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        // SAFETY: cred and len are valid for getsockopt to write, len holding cred's size.
-        let r = unsafe {
-            libc::getsockopt(
-                s.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut cred as *mut libc::ucred).cast(),
-                &mut len,
-            )
-        };
-        if r != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if cred.uid != self.uid {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{socket} answers as uid {}, not the seat's", cred.uid),
-            ));
-        }
-        Ok(s)
+        crate::unix::connect_to(&self.dir.join(socket), self.uid, TIMEOUT)
     }
 
     /// One request (`j/monitors all`, `/eval ...`), and what the compositor answers.

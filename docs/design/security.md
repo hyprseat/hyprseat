@@ -248,7 +248,17 @@ desktop, which the seat gives up after 15 seconds, and nobody else waits. The se
 outside it; and the environment of a user's program, which the kernel reads from its memory, is read
 on a thread of its own, waited for a second, four of them for a user at most. The panel is started once
 for each desktop, by its helper's pid: what the compositor says of itself in the user's runtime
-directory is theirs to change.
+directory is theirs to change. So is its pid there: only a process of their own counts, not one of an
+account they have become in a terminal (su, sudo), whose environment is not theirs to read.
+
+**What runs as a seat's user.** They have a say in how long it takes: they can stop it, also in the
+moment between its becoming theirs and its first instruction, for which whoever starts a program waits;
+and lead it where nothing answers, where it stays even when it is killed. The service waits for no such
+program without an end. What shows on the seat's screens becomes theirs only once it runs (`setpriv`),
+is killed when its time is over, and has two seconds to go. Until it has gone nothing else comes in its
+place: a user may ask for their seat's name as often as they like (`show`), and it costs the service
+one process for each screen. That name also stays out of their home; the splash, which has words, is
+told where the settings are, for the language they chose in the app.
 
 **Who is where.** A login screen says that someone is already using another seat, and which, only
 once their password is right: with a name alone anybody standing there would know who is in. Whom
@@ -258,14 +268,18 @@ admin's account locked from a seat, with wrong passwords.
 **Names a user gives.** What is in `/run/user/<uid>`, in a home, under `/run/hyprseat-audio`, is
 made by an account that is not root, and a name there may lead anywhere, and elsewhere a moment
 later. The daemon opens the thing itself without following links, looks at what it has opened, and
-works on that descriptor: the user's PipeWire the sound broker is let into (m4.md), the sockets of
-their compositor. Before, a seat's user could have the daemon's `setfacl` open any file of root's to
-the sound broker's account, and stop the service from starting (a policy others may write is
-refused).
+works on that descriptor: the user's PipeWire the sound broker is let into (m4.md), the lock file
+that says which compositor is theirs. Before, a seat's user could have the daemon's `setfacl` open
+any file of root's to the sound broker's account, and stop the service from starting (a policy others
+may write is refused). To their compositor's sockets it connects by name, links and all, then asks the
+kernel who listens there (`unix::connect_to`): it says nothing to anybody but that user, and takes
+nobody else's answer for their compositor's.
 
 **When someone leaves.** Whatever ends their desktop, the daemon kills all that is left of their session
 through its cgroup, also when the helper that does it was killed first, and also of a session that an
-earlier daemon started.
+earlier daemon started. Their folder of a stick is unmounted with all that is mounted at it: anyone may
+mount a filesystem of their own (FUSE) where they may write, and one over that folder, taken off alone,
+would leave the stick open under it. It is seen there only, not at the others' folders of the same stick.
 
 **Dependencies.** `deny.toml`: RustSec's advisories (vulnerable, unmaintained or yanked crates
 fail), the licences a BSD-3-Clause program may ship, crates.io only. CI runs `cargo deny check`.

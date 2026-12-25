@@ -10,6 +10,7 @@ mslab16; at least two), each with its own output and mouse.
 Runs as root: sudo scripts/e2e.sh test_daemon (needs tests/e2e/vkms.sh up, tests/e2e/usbgadget.sh
 up, the throwaway test account mslab14, and cargo build)."""
 
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -394,7 +395,7 @@ class Stick(Token):
         rdev = os.stat(dev).st_rdev
         want = f"{os.major(rdev)}:{os.minor(rdev)}"
         out = []
-        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        for line in os.fsdecode(Path("/proc/self/mountinfo").read_bytes()).splitlines():
             f = line.split(" ")
             if f[2] == want:
                 out.append(f[4].replace("\\040", " "))
@@ -736,6 +737,34 @@ class Provider(Process):
                                          stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         wait_for(lambda: "providing" in self.tail() or not self.alive(), 10, "the provider to connect")
         assert self.alive(), self.tail()
+
+
+class Never:
+    """A file system (FUSE) of a user's at `at` that is there, as fusermount mounts it for them, and never
+    answers what it is asked: whoever asks waits for ever, also when they are killed, until `close`."""
+    LIBC = ctypes.CDLL(None, use_errno=True)
+
+    def __init__(self, at, uid, gid):
+        self.at = str(at).encode()
+        self.fd = os.open("/dev/fuse", os.O_RDWR | os.O_CLOEXEC)
+        options = f"fd={self.fd},rootmode=40000,user_id={uid},group_id={gid}"
+        if self.LIBC.mount(b"hyprseat-e2e", self.at, b"fuse", 6, options.encode()) != 0:
+            raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+        threading.Thread(target=self.hears, daemon=True).start()
+
+    def hears(self):
+        try:
+            while True:
+                _, op, one = struct.unpack_from("<IIQ", os.read(self.fd, 1 << 18))
+                if op == 26:  # FUSE_INIT, the kernel's own: before its answer whoever waits can still be killed
+                    says = struct.pack("<IIIIHHIIHHII", 7, 31, 0, 0, 0, 0, 4096, 1, 0, 0, 0, 0) + bytes(24)
+                    os.write(self.fd, struct.pack("<IiQ", 16 + len(says), 0, one) + says)
+        except OSError:
+            pass  # closed
+
+    def close(self):
+        self.LIBC.umount2(self.at, 1 | 2)  # MNT_FORCE | MNT_DETACH
+        os.close(self.fd)
 
 
 def ids(name):
@@ -1385,10 +1414,15 @@ class DaemonSeat(unittest.TestCase):
         # holds A's master (A got a copy of it), so the test does what the kernel would
         for lessee in self.master.lessees():
             self.master.revoke(lessee)
-        # A is back, with a provider: B gets an output again, by itself
+        # it asks by itself: then, 5 s later, 10 s after that, and only 20 s after the third time
+        wait_for(lambda: "waiting for Virtual-2" in self.daemon.tail(20), 10, "the seat to ask, with nobody there")
+        time.sleep(16)
+        # A is back, with a provider: B gets an output again, told that there is one
         self.start_a(name="A2")
-        wait_for(lambda: re.search(r"e2e\s+running", self.cli("status").stdout), 15, "the seat to get its output back")
+        since = time.monotonic()
+        wait_for(lambda: re.search(r"e2e\s+running", self.cli("status").stdout), 25, "the seat to get its output back")
         wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, "B to show Virtual-2 again")
+        self.assertLess(time.monotonic() - since, 10, "it asked only by itself")
         self.assertEqual(self.b_proc(), b)
         self.assertEqual(self.b_mice("mslab14"), {self.mice[0].name}, "B keeps its mouse throughout")
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
@@ -1687,10 +1721,19 @@ class DaemonSeat(unittest.TestCase):
         aside = conf.with_name("hyprland.lua.e2e-aside")
         conf.rename(aside)
         self.addCleanup(lambda: aside.exists() and aside.replace(conf))
+        # every program they start from now on says that this one is missing
+        self.in_home("mslab14", ".bash_profile", "export LD_PRELOAD=/nowhere.so\n")
         self.restart_daemon(panel=True)
         self.start_a()
         b = self.start_seat()
         wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 20, "B to show Virtual-2")
+        # it goes to the journal, as theirs, and not to a file of root's: also from the shell that looked
+        # for their configuration, or from what a module of PAM's starts with what the helper has
+        self.assertEqual(self.environ(b).get("LD_PRELOAD"), "/nowhere.so")
+        wait_for(lambda: "/nowhere.so" in self.journal_of("e2e"), 10, "what their programs say")
+        self.assertEqual((self.run_dir / "seat-hyprseat-e2e.log").read_text(), "")
+        helper = Path(f"/proc/{b}/stat").read_text().rsplit(")", 1)[1].split()[1]
+        self.assertEqual([os.readlink(f"/proc/{helper}/fd/{fd}") for fd in (1, 2)], ["/dev/null"] * 2)
         args = Path(f"/proc/{b}/cmdline").read_bytes().split(b"\0")
         self.assertIn(b"--config", args)
         desk = Path(args[args.index(b"--config") + 1].decode())
@@ -3366,38 +3409,90 @@ class DaemonSeat(unittest.TestCase):
             self.assertEqual(g.until("LoginFailed") + g.until("InformationMessage"), [why, ("LoginFailed", None), why])
         self.assertIsNone(self.b_proc("mslab15"))
 
+    def shows(self, user, output, times):
+        """What the service says to `user`, who asks for a screen's name so many times. (By no program of
+        its own: the command looks into their home, and so does Python as it starts.)"""
+        ask = json.dumps({"v": 1, "op": "show", "output": output, "seconds": 1}).encode()
+
+        def answers():
+            said = []
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as s:
+                s.settimeout(20)
+                s.connect(str(self.socket))
+                for _ in range(times):
+                    s.send(ask)
+                    r = json.loads(s.recv(65536))
+                    said.append(r["error"]["message"] if "error" in r else "shown")
+            return said
+
+        return harness.as_user(ids(user), answers)
+
     def test_a_home_that_does_not_answer_holds_nobody_else_up(self):
-        """A seat's user may mount a file system of their own over their home (FUSE) that answers nothing:
-        whoever goes in there waits for ever."""
+        """A seat's user may mount a file system of their own over their home that answers nothing: whoever
+        goes in there waits for ever."""
         if len(self.mice) < 2 or not APP.exists():
             self.skipTest("needs two test mice, and hyprseat-app built")
+        home, (uid, gid) = pwd.getpwnam("mslab14").pw_dir, ids("mslab14")
         self.restart_daemon(panel=True)
         self.start_a(outputs=3)
+        # the service finds their desktop, to start its panel, by a file of theirs: kept from it for now
+        keep = """if True:
+            import glob, os, time
+            locks = lambda: set(glob.glob(f"/run/user/{os.getuid()}/hypr/*/hyprland.lock"))
+            before = locks()
+            print("ready", flush=True)
+            until = time.monotonic() + 30
+            while not locks() - before and time.monotonic() < until:
+                time.sleep(0.002)
+            lock, = locks() - before
+            os.rename(lock, lock + ".kept")
+            print(lock)
+        """
+        keeps = subprocess.Popen([sys.executable, "-c", keep], stdout=subprocess.PIPE, text=True, user=uid, group=gid,
+                                 extra_groups=[], cwd="/")
+        self.addCleanup(lambda: (keeps.kill(), keeps.communicate()))
+        self.assertEqual(keeps.stdout.readline(), "ready\n")
         self.start_seat("e2e", "mslab14", "Virtual-2", 0)
-        wait_for(lambda: self.panel_of("mslab14"), 20, "mslab14's seat panel")
-        home, (uid, gid) = pwd.getpwnam("mslab14").pw_dir, ids("mslab14")
-        fuse = os.open("/dev/fuse", os.O_RDWR | os.O_CLOEXEC)
-        # as fusermount does for them; never answered
-        libc = ctypes.CDLL(None, use_errno=True)
-        options = f"fd={fuse},rootmode=40000,user_id={uid},group_id={gid}"
+        lock = Path(keeps.stdout.readline().strip())
+        self.assertEqual(lock.name, "hyprland.lock")
+        self.assertEqual(self.panel_of("mslab14"), [], "a panel without that file")
+        started = lambda user: self.daemon.log.read_text().count(f"panel started for {ids(user)[0]}\n")
+        never = Never(home, uid, gid)
         try:
-            self.assertEqual(libc.mount(b"hyprseat-e2e", home.encode(), b"fuse", 6, options.encode()), 0,
-                             os.strerror(ctypes.get_errno()))
-            self.addCleanup(subprocess.run, ["umount", "--lazy", home], check=False)
-            # what the service reads of their desktop is theirs to write: another screen's name is
-            # another desktop to look after
-            lock = next(Path(f"/run/user/{uid}/hypr").glob("*/hyprland.lock"))
+            # their panel waits in there, and nobody else
+            Path(f"{lock}.kept").rename(lock)
+            wait_for(lambda: self.panel_of("mslab14"), 20, f"mslab14's seat panel\n{self.daemon.tail(20)}")
+            # what is in that file is theirs to write: another screen's name is another desktop to look after
             pid, display = lock.read_text().split()
-            self.addCleanup(lock.write_text, f"{pid}\n{display}\n")
             for n in range(3):
                 lock.write_text(f"{pid}\nwayland-{70 + n}\n")
                 time.sleep(2.5)
+            lock.write_text(f"{pid}\n{display}\n")
             # the others' go on: a panel comes with the desktop, a login screen's layout, sound
             self.start_seat("e2e2", "mslab15", "Virtual-3", 1)
             wait_for(lambda: self.panel_of("mslab15"), 20, lambda: f"mslab15's seat panel\n{self.daemon.tail(20)}")
+            self.assertEqual((started("mslab14"), started("mslab15")), (1, 1), self.daemon.tail(20))
+
+            # nor does it cost the service more to show them their screen, as often as they like
+            service = Path(f"/proc/{self.daemon.proc.pid}")
+            uses = lambda: [len(os.listdir(service / what)) for what in ("task", "fd")]
+            before = uses()
+            as_before = lambda: all(n <= b for n, b in zip(uses(), before))
+            self.assertEqual(self.shows("mslab14", "Virtual-2", 25), ["shown"] * 25)
+            wait_for(as_before, 20, f"threads and descriptors as before, {before} (they were {uses()})")
+            # also where they lead what shows it in there by its screen's name: one waits, and no other comes
+            link = Path(f"/run/user/{uid}/wayland-never")
+            link.symlink_to(f"{home}/nowhere")
+            self.addCleanup(link.unlink, missing_ok=True)
+            lock.write_text(f"{pid}\n{link.name}\n")
+            self.assertEqual(self.shows("mslab14", "Virtual-2", 25), ["shown"] + 24 * [
+                "what was shown on Virtual-2 before has not ended: try again later"])
+            wait_for(as_before, 20, f"threads and descriptors as before, {before} (they were {uses()})")
+            self.assertEqual(self.shows("mslab15", "Virtual-3", 2), ["shown"] * 2)
             lock.write_text(f"{pid}\n{display}\n")
         finally:
-            os.close(fuse)  # whoever waits in there hears that it is gone
+            never.close()
+        wait_for(lambda: self.shows("mslab14", "Virtual-2", 1) == ["shown"], 5, "theirs to be shown again")
         self.assertEqual(self.cli("stop", "e2e2").returncode, 0)
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
@@ -3806,9 +3901,9 @@ class DaemonSeat(unittest.TestCase):
 
     def freeze_a_tool(self, *names):
         """Stops one of these programs in the middle of what the daemon has it do; its pid."""
-        until = time.monotonic() + 15
+        daemon, until = self.daemon.main_pid(), time.monotonic() + 15
         while time.monotonic() < until:
-            for children in Path(f"/proc/{self.daemon.proc.pid}/task").glob("*/children"):
+            for children in Path(f"/proc/{daemon}/task").glob("*/children"):
                 try:
                     for pid in map(int, children.read_text().split()):
                         if Path(f"/proc/{pid}/comm").read_text().strip() in names:
@@ -3821,16 +3916,25 @@ class DaemonSeat(unittest.TestCase):
             time.sleep(0.001)
         self.fail(f"none of {names} was run\n{self.daemon.tail(20)}")
 
-    def test_a_seat_that_stops_waits_for_its_stick_to_be_formatted(self):
-        st = self.stick()
-        self.start_with_stick(st)
+    def half_formatted(self, st, uid=0, gid=0):
+        """Somebody formats a stick that mslab14 has: the command, and the pid of a tool frozen in the middle."""
         wait_for(lambda: os.path.ismount(self.door("mslab14")), 15, "mslab14's door to the stick")
-        uid, gid = ids("mslab14")
         cli = subprocess.Popen([str(self.cli_path), "--socket", str(self.socket), "format", st.port, "--fs", "ext4",
                                 "--label", st.LABEL, "--yes"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, user=uid, group=gid, extra_groups=[])
         self.addCleanup(cli.kill)
-        tool = self.freeze_a_tool("wipefs", "sfdisk", "mkfs.ext4")
+        return cli, self.freeze_a_tool("wipefs", "sfdisk", "mkfs.ext4")
+
+    def assert_formatted(self, st):
+        """It is whole, once it was given back."""
+        wait_for(lambda: st.fs_dev(), 20, "the stick back")
+        r = subprocess.run(["e2fsck", "-f", "-n", str(st.fs_dev())], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr + self.daemon.tail(20))
+
+    def test_a_seat_that_stops_waits_for_its_stick_to_be_formatted(self):
+        st = self.stick()
+        self.start_with_stick(st)
+        cli, tool = self.half_formatted(st, *ids("mslab14"))
         try:
             # it is not given back meanwhile, which would unplug it for a moment
             self.assertIn("is being formatted: wait until it is ready", self.cli("unassign", st.port).stderr)
@@ -3846,10 +3950,30 @@ class DaemonSeat(unittest.TestCase):
         stop.join(60)
         self.seats.remove("e2e")
         self.assertNotIn("e2e", self.cli("status").stdout)
-        # whole, after it was given back
-        wait_for(lambda: st.fs_dev(), 20, "the stick back")
-        r = subprocess.run(["e2fsck", "-f", "-n", str(st.fs_dev())], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_formatted(st)
+
+    def test_a_service_that_stops_waits_for_a_stick_to_be_formatted(self):
+        self.restart_daemon(service=True)
+        st = self.stick()
+        self.start_a()
+        self.start_seat()
+        # shared, and formatted by an admin: the end of the seat does not wait for it
+        r = self.cli("share", st.port, "e2e")
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+        cli, tool = self.half_formatted(st)
+        stop = threading.Thread(target=self.daemon.stop)
+        try:
+            stop.start()
+            waits = f"waiting for {st.port} (1209:5ef2) to be formatted"
+            wait_for(lambda: waits in self.daemon.log.read_text(errors="replace"), 30, "the service's end to wait")
+        finally:
+            # (systemd wakes it up too, if the unit has it signal more than the daemon)
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(tool, signal.SIGCONT)
+        stop.join(60)
+        self.assertFalse(self.daemon.alive())
+        cli.communicate(timeout=10)
+        self.assert_formatted(st)
 
     def test_a_card_changed_in_its_reader_gets_nothing_of_the_one_before(self):
         st = self.stick("card")
@@ -4025,6 +4149,54 @@ class DaemonSeat(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(st.mounted(), [])
         wait_for(lambda: self.udev_seat(st.fs_dev()) == "seat-hyprseat-park", 15, "the stick back with its owner")
+
+    def test_a_shared_stick_is_closed_whatever_its_users_mount(self):
+        """Anybody may mount a filesystem of their own (with FUSE; a tmpfs here) where they may write:
+        over their door too, or under a name that is no text. The stick is closed to them all the same."""
+        st = self.stick()
+        self.restart_daemon(service=True)
+        self.start_a()
+        self.start_seat(user="mslab14")
+        admin = pwd.getpwuid(self.user[0]).pw_name
+        b, a = self.door("mslab14"), self.door(admin)
+
+        def mount(at):
+            subprocess.run(["mount", "-t", "tmpfs", "theirs", at], check=True)
+            self.addCleanup(subprocess.run, ["umount", "-l", at], capture_output=True)
+
+        def shared():
+            r = self.cli("share", st.port, "e2e", "seat0")
+            self.assertEqual(r.returncode, 0, f"{r.stderr}\n{self.daemon.tail(30)}")
+            wait_for(lambda: os.path.ismount(b) and os.path.ismount(a), 15, "a door for each")
+            mount(b)
+            # it is seen there only: not at the admin's door, nor where the stick is mounted for all
+            self.assertEqual(self.as_user(admin, "sh", "-c", f"echo hi > '{a}/note'; ls '{a}'").stdout, "note\n")
+            self.assertEqual(len(st.mounted()), 3, st.mounted())
+
+        # no longer shared with mslab14
+        shared()
+        self.assertEqual(self.cli("share", st.port, "seat0").returncode, 0)
+        wait_for(lambda: not os.path.ismount(b), 15, "mslab14's door to close")
+        self.assertEqual(len(st.mounted()), 2, st.mounted())
+        # ejected by each: who does so last hears that it can be unplugged
+        shared()
+        r = self.cli("eject", st.port, user=ids("mslab14"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(st.mounted().count(str(b)), 0, st.mounted())
+        self.assertIn("can be unplugged", self.cli("eject", st.port).stdout)
+        self.assertEqual(st.mounted(), [])
+        # a crash: the next daemon closes what the one before left
+        self.assertEqual(self.cli("unshare", st.port).returncode, 0)
+        shared()
+        odd = os.fsencode(self.root) + b"/odd-\xff"
+        os.mkdir(odd)
+        mount(odd)
+        self.next_daemon(self.daemon.kill)
+        wait_for(lambda: not st.mounted(), 15, lambda: f"it to close them: {st.mounted()}\n{self.daemon.tail(30)}")
+        # and so does a stop
+        shared()
+        self.daemon.stop()
+        self.assertEqual(st.mounted(), [])
 
     def test_assigning_a_shared_stick_ends_its_share(self):
         st = self.stick()
@@ -4295,6 +4467,8 @@ class DaemonSeat(unittest.TestCase):
                                        ids("mslab15")))
         # Virtual-1's audio, not Virtual-2's: the seat of mslab14 holds it
         wait_for(lambda: sinks() == {"hyprseat.hyprseat-e2e-other"}, 20, "the free output's audio")
+        # under any card of their own: they hear what they heard before (broker::ADMINS)
+        self.assertEqual(self.bridged("mslab15")["hyprseat-e2e-other"]["priority.session"], 500)
         # the seat ends: its output's audio is the admin's too
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.seats.remove("e2e")
@@ -5260,9 +5434,16 @@ class DaemonSeat(unittest.TestCase):
         self.a = a
         self.provider = self.spawn(Provider("provider-A2", self.workdir, self.cli_path, self.socket, self.a_env(), self.user))
         wait_for(lambda: "only screen of this session" in self.daemon.tail(6), 15, "the refusal")
+        # it asks by itself, and waits twice as long each time: 10 s, then 20
+        refused = lambda: self.provider.tail(1000).count("only screen of this session")
+        waited = 0
+        while waited < 8:
+            times, since = refused(), time.monotonic()
+            wait_for(lambda: refused() > times, 30, "the seat to ask again")
+            waited = time.monotonic() - since
         self.switch("on", 0)
         since = time.monotonic()
-        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 15, lambda: f"B to show Virtual-2 again\n{self.daemon.tail(20)}")
+        wait_for(lambda: self.b_outputs() == {"Virtual-2"}, 30, lambda: f"B to show Virtual-2 again\n{self.daemon.tail(20)}")
         self.assertLess(time.monotonic() - since, 10, "it asked only by itself")
         self.assertEqual(a.monitors(), {"Virtual-1": True, "Virtual-2": False})
         self.assertEqual(self.b_proc(), b)
@@ -5337,6 +5518,42 @@ class DaemonSeat(unittest.TestCase):
         wait_for(lambda: self.b_mice(GREETER) == {self.mice[0].name}, 10, "the login screen to get the mouse")
         self.assertEqual(self.cli("stop", "e2e").returncode, 0)
         self.assert_nothing_left()
+
+    def test_a_seat_locked_from_its_panel_outlives_a_restart_of_the_daemon(self):
+        """Only the program that locked it unlocks it. One that the panel had started would be gone with
+        the panel, and with it the way back into the desktop."""
+        if not APP.exists() or not shutil.which("hyprlock"):
+            self.skipTest("hyprseat-app is not built" if not APP.exists() else "hyprlock is not installed")
+        user = pwd.getpwnam("mslab14")
+        config = Path(user.pw_dir) / ".config/hypr/hyprlock.conf"
+        if not config.exists():  # it wants one
+            self.addCleanup(config.unlink)
+            config.write_text("background {\n    color = rgb(20, 20, 60)\n}\n")
+        self.restart_daemon(service=True, panel=True)
+        self.start_a()
+        self.start_seat()
+
+        def running(*args):
+            return subprocess.run(["pgrep", "-u", "mslab14", *args], capture_output=True, text=True).stdout.split()
+
+        def locked():
+            return self.b_hyprctl("locked").strip() == "true"
+
+        # its Lock button: a line to the panel's bridge
+        bridge = wait_for(lambda: running("-f", "hyprseat-app --bridge"), 20,
+                          lambda: f"the seat's panel\n{self.daemon.tail(20)}")
+        with open(f"/proc/{bridge[0]}/fd/0", "wb", buffering=0) as button:
+            button.write(b'{"id": 1000000, "op": "lock"}\n')
+        lock = wait_for(lambda: locked() and running("-x", "hyprlock"), 20, "the seat to be locked")
+        self.daemon.restart()
+        wait_for(lambda: "taken over" in self.daemon.tail(80), 30, "the seat to be taken over")
+        self.assertEqual(running("-x", "hyprlock"), lock, "the lock ended with the daemon")
+        self.assertTrue(locked())
+        # as at the right password, once it hears the signal: before that it would end it
+        heard = lambda: int(re.search(r"SigCgt:\s*(\w+)", Path(f"/proc/{lock[0]}/status").read_text())[1], 16)
+        wait_for(lambda: heard() >> (signal.SIGUSR1 - 1) & 1, 10, "hyprlock to hear signals")
+        os.kill(int(lock[0]), signal.SIGUSR1)
+        wait_for(lambda: not locked(), 10, "the seat to be unlocked")
 
     def test_a_seat_outlives_a_killed_daemon(self):
         # systemd starts it again (Restart=on-failure)

@@ -87,6 +87,19 @@ Singleton {
         });
     }
 
+    // the same as it was, for a button: with somebody in it, it asks first
+    function askRestart(seat: var): void {
+        if (!seat.user)
+            return root.restart(seat, null);
+        Nav.ask("confirm", {
+            title: T.f("Restart {seat}?", { seat: seat.seat }),
+            text: T.f("{user} is in: what is open there closes. Stop… gives them a minute to save.", { user: seat.user }),
+            icon: "restart_alt",
+            action: T.tr("Restart"),
+            run: () => root.restart(seat, null)
+        });
+    }
+
     // stops a seat: at once, or giving whoever is in it `grace` seconds
     function stop(seat: var, grace: int): void {
         Service.act("stop", { seat: seat.seat, grace: grace > 0 ? grace : null }, a => {

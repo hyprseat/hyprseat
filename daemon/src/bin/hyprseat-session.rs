@@ -21,7 +21,8 @@
 //! it runs with that configuration (`--config FILE`) if they have none of their own for Hyprland; if
 //! they have, the file is removed, and so the daemon knows whose configuration runs.
 //! With `--journal` what it writes to stdout and stderr goes to the system's journal, under that name
-//! and as the user's: the journal limits it, a file of root's would not.
+//! and as the user's: the journal limits it, a file of root's would not. Our own are ours alone then:
+//! nothing else that runs in the session has them.
 //! Inherited descriptors stay inherited; if `AQ_SUPERVISOR_FD` names one, this process closes its
 //! own copy once the program runs, so the program's exit is the supervisor's EOF.
 //! SIGTERM, SIGINT and SIGHUP are passed on to the program, which is killed if it has not ended a
@@ -36,13 +37,14 @@ use hyprseatd::unix;
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const SERVICE: &str = "hyprseat";
@@ -151,6 +153,35 @@ fn undumpable() -> Result<(), String> {
     secret::undumpable().map_err(|e| format!("PR_SET_DUMPABLE: {e}"))
 }
 
+/// What the daemon gave us as stderr, once it is ours alone (`keep_log`).
+static LOG: OnceLock<File> = OnceLock::new();
+
+/// Our own words, for the daemon's log of the seat.
+fn say(what: &str) {
+    let line = format!("hyprseat-session: {what}\n");
+    let _ = match LOG.get() {
+        Some(mut log) => log.write_all(line.as_bytes()),
+        None => io::stderr().write_all(line.as_bytes()),
+    };
+}
+
+/// Keeps that log, a file of root's on /run, for our words. A program of the user's that had it could
+/// fill the memory there with it, and what runs in the session has our stdout and stderr unless it is
+/// given others: also what a module of PAM's starts (KDE's wallet). They lead nowhere from here on.
+fn keep_log() -> io::Result<()> {
+    let ours = io::stderr().as_fd().try_clone_to_owned()?;
+    let nowhere = File::options().write(true).open("/dev/null")?;
+    for fd in [1, 2] {
+        // SAFETY: a plain call on descriptors of our own.
+        if unsafe { libc::dup2(nowhere.as_raw_fd(), fd) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let _ = LOG.set(ours.into());
+    std::panic::set_hook(Box::new(|why| say(&why.to_string())));
+    Ok(())
+}
+
 fn run() -> Result<ExitCode, String> {
     undumpable()?;
     // what any session starts from (the service raised its own); PAM may say otherwise
@@ -201,6 +232,9 @@ fn run() -> Result<ExitCode, String> {
             _ => return Err("expected -- before the program".into()),
         }
     }
+    if journal.is_some() {
+        keep_log().map_err(|e| format!("its log: {e}"))?;
+    }
     let mut program: Vec<String> = args.collect();
     if program.is_empty() {
         return Err("no program".into());
@@ -228,18 +262,11 @@ fn run() -> Result<ExitCode, String> {
         pam_env.push(format!("XDG_SEAT={seat}"));
     }
     let confdir = confdir.as_deref();
-    let mut session = match &login {
-        None => {
-            let mut s = pam::Session::begin(&service, &user, confdir, &pam_env, None)?;
-            s.account()?;
-            s
-        }
-        Some(sock) => match log_in(sock, tell, &service, &user, confdir, &pam_env)? {
-            Some(session) => session,
-            None => return Ok(ExitCode::from(1)),
-        },
-    };
+    let session = log_in(login.as_ref(), tell, &service, &user, confdir, &pam_env)?;
     drop(login);
+    let Some(mut session) = session else {
+        return Ok(ExitCode::from(1));
+    };
     let sig = open(&mut session)?;
     undumpable()?;
     let pams = session.env().into_iter();
@@ -418,7 +445,7 @@ impl Leaves {
 
 /// How a shell of the user's is run for what it prints.
 struct Shell<'a> {
-    /// The name its complaints have in the journal.
+    /// The name its complaints have in the journal; without one they go where ours do.
     journal: Option<&'a str>,
     /// It is given up when we are asked to end, and when it has not ended in this time.
     signals: &'a OwnedFd,
@@ -440,10 +467,10 @@ fn environment(
     let mut leaves = Leaves::default();
     match shell.map(|s| at_login(u, &env, s)) {
         Some(Ok((theirs, left))) => (env, leaves) = (with_profile(env, theirs), left),
-        Some(Err(e)) => eprintln!(
-            "hyprseat-session: {}'s login shell: {e}: without what it sets",
+        Some(Err(e)) => say(&format!(
+            "{}'s login shell: {e}: without what it sets",
             u.name
-        ),
+        )),
         None => {}
     }
     // the computer's times and numbers do not go with somebody's own language
@@ -623,16 +650,22 @@ fn end_session_processes() {
     }
 }
 
-/// The daemon's side of a login: the password in, what PAM tells the person (with `tell`) and the
-/// verdict out, then `go`. None: refused, or the daemon changed its mind.
+/// The session of a user PAM lets in, not open yet. The daemon's policy authorized it, or a `login`
+/// does, whose other end is the daemon's: the password in, what PAM tells the person (with `tell`) and
+/// the verdict out, then `go`. None: refused, or the daemon changed its mind.
 fn log_in(
-    sock: &OwnedFd,
+    login: Option<&OwnedFd>,
     tell: bool,
     service: &str,
     user: &str,
     confdir: Option<&Path>,
     env: &[String],
 ) -> Result<Option<pam::Session>, String> {
+    let Some(sock) = login else {
+        let mut s = pam::Session::begin(service, user, confdir, env, None)?;
+        s.account()?;
+        return Ok(Some(s));
+    };
     let mut d = unix::recv(sock, MAX_PASSWORD + 1, None).map_err(|e| e.to_string())?;
     if d.hangup() || d.truncated {
         return Err("no password from the daemon".into());
@@ -673,7 +706,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("hyprseat-session: {e}");
+            say(&e);
             ExitCode::FAILURE
         }
     }
@@ -978,11 +1011,11 @@ umask 027; ulimit -n 512
         });
     }
 
-    /// A login with this password, as the daemon sends it: what the helper says, and whether there is a
-    /// session to open once the daemon has answered its `ok` with `then`.
+    /// A login at this PAM service with this password, as the daemon sends it: what the helper says, and
+    /// whether there is a session to open once the daemon has answered its `ok` with `then`.
     fn login(
         name: &str,
-        auth: &str,
+        service: &str,
         tell: bool,
         password: &[u8],
         then: &[u8],
@@ -990,8 +1023,7 @@ umask 027; ulimit -n 512
         in_a_dir(name, |d| {
             let check = d.join("check");
             let module = "pam_exec.so quiet expose_authtok /bin/sh";
-            let auth = auth.replace("CHECK", &format!("{module} {}", check.display()));
-            let service = format!("{auth}account required pam_permit.so\n");
+            let service = service.replace("CHECK", &format!("{module} {}", check.display()));
             let theirs = "[ \"$(tr -d '\\0')\" = synthetic ]\n";
             write(d, &[("check", theirs), ("seat", &service)]);
             let user = me(d, "/bin/sh").name;
@@ -1011,7 +1043,7 @@ umask 027; ulimit -n 512
                         said.push(String::from_utf8(m.data).unwrap());
                     }
                 });
-                let session = log_in(&helpers, tell, "seat", &user, Some(d), &[]);
+                let session = log_in(Some(&helpers), tell, "seat", &user, Some(d), &[]);
                 let there = matches!(session, Ok(Some(_)));
                 drop((session, helpers));
                 (daemon.join().unwrap(), there)
@@ -1021,8 +1053,8 @@ umask 027; ulimit -n 512
 
     #[test]
     fn a_login_says_what_pam_does_and_how_it_ends() {
-        let finger =
-            "auth optional pam_echo.so Place your finger on the reader\nauth required CHECK\n";
+        let finger = "auth optional pam_echo.so Place your finger on the reader\n\
+            auth required CHECK\naccount required pam_permit.so\n";
         let told = "told: Place your finger on the reader";
         // the daemon's end of the password is not a part of it: one from before did not have it
         for password in [&b"synthetic\0"[..], b"synthetic"] {
@@ -1042,5 +1074,66 @@ umask 027; ulimit -n 512
         // and one that thinks better of it
         let (said, session) = login("changed", finger, true, b"synthetic\0", b"no");
         assert_eq!((said.last().unwrap().as_str(), session), ("ok", false));
+    }
+
+    /// Who somebody is does not say whether they may still come in: here, a password that has expired.
+    #[test]
+    fn who_is_let_in_no_more_gets_no_session() {
+        let expired = "account required pam_debug.so acct=new_authtok_reqd\n";
+        let service = format!("auth required CHECK\n{expired}");
+        let (said, session) = login("expired", &service, false, b"synthetic\0", b"go");
+        assert!(said[0].starts_with("refused: account: "), "{said:?}");
+        assert_eq!((said.len(), session), (1, false));
+        // also where the daemon's policy says who they are
+        in_a_dir("let-in", |d| {
+            write(
+                d,
+                &[("no", expired), ("yes", "account required pam_permit.so\n")],
+            );
+            let user = me(d, "/bin/sh").name;
+            let of = |service: &str| log_in(None, false, service, &user, Some(d), &[]);
+            let why = of("no").err().unwrap();
+            assert!(why.starts_with("account: "), "{why}");
+            assert!(of("yes").unwrap().is_some());
+        });
+    }
+
+    #[test]
+    fn our_log_has_our_words_alone() {
+        let here = "HYPRSEAT_TEST_LOGS_IN";
+        if let Some(d) = std::env::var_os(here) {
+            // this test again, by itself, as the helper: its stdout and stderr are the log
+            let d = Path::new(&d);
+            keep_log().unwrap();
+            let writes = "for fd in 1 2 3 4 5 6 7 8 9; do echo theirs >&$fd; done";
+            Command::new("/bin/sh")
+                .args(["-c", writes])
+                .status()
+                .unwrap();
+            // this one is said to be missing by every program the shell starts, and by the shell
+            let theirs = env(&[("HOME", d.to_str().unwrap()), ("LD_PRELOAD", "/theirs.so")]);
+            let (signals, _never) = unix::seqpacket_pair().unwrap();
+            assert!(!has_own_config(&me(d, "/bin/sh"), &theirs, &signals));
+            say("ours");
+            panic!("also ours");
+        }
+        let said = in_a_dir("log", |d| {
+            let log = File::create(d.join("log")).unwrap();
+            let again = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::our_log_has_our_words_alone",
+                    "--nocapture",
+                ])
+                .env(here, d)
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .status();
+            assert!(!again.unwrap().success());
+            std::fs::read_to_string(d.join("log")).unwrap()
+        });
+        let ours = said.split_once("hyprseat-session: ours\n").unwrap().1;
+        assert!(ours.contains("also ours"), "{said}");
+        assert!(!said.contains("theirs"), "{said}");
     }
 }

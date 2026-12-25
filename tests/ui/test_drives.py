@@ -314,6 +314,18 @@ class NotOpening(Drives):
         self.ui.type("sandisk")
         self.assertEqual(self.ui.see("SanDisk Ultra", "list item").about, "It does not open")
 
+    def test_one_only_to_be_read_does_not_say_that_it_does_not_open_once_it_is_ejected(self):
+        self.ui.ipc("main")
+        self.ui.point(self.ui.see("Kingston DataTraveler"))
+        self.ui.hands.scroll(3)
+        self.ui.see("Ejected: it can be unplugged · 1.9\u00a0GB used of 16\u00a0GB")
+        self.ui.household("drive", device="3-6:0951:1666", now={"problem": "unclean", "used": 2_000_000_000})
+        self.ui.see("Ejected: it can be unplugged · 2\u00a0GB used of 16\u00a0GB")
+        self.ui.press("ctrl+k")
+        self.ui.see("Search")
+        self.ui.type("kingston")
+        self.assertEqual(self.ui.see("Kingston DataTraveler", "list item").about, "Ejected: it can be unplugged")
+
     def test_one_that_needs_a_repair_says_so(self):
         self.shut(problem="failed")
         self.says("does not open", "repair", "erases what is on it")

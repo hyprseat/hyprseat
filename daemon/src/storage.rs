@@ -8,6 +8,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -538,7 +539,10 @@ impl Storage {
     /// Unmounts the doors and filesystems of a previous run (found in mountinfo), and has the kernel look
     /// by itself again at the readers it held.
     fn clear_leftovers(&self, st: &mut State) {
-        let mounts = mountinfo(&self.host);
+        let mounts = mountinfo(&self.host).unwrap_or_else(|e| {
+            log(format!("what is mounted is not known: {e}"));
+            Vec::new()
+        });
         let neutral: Vec<&MountLine> = mounts
             .iter()
             .filter(|m| m.point.starts_with(&self.cfg.media_dir))
@@ -619,7 +623,7 @@ impl Storage {
                 m.fs.dev.display()
             ));
             forget(&m.fs.on);
-            self.unmount(st, m, true);
+            self.unmount(st, m);
         }
         for r in readers {
             if let Err(e) = volumes::look_again(&r) {
@@ -747,7 +751,7 @@ impl Storage {
             .collect();
         for k in under {
             if let Some(m) = st.mounted.remove(&k) {
-                self.unmount(&mut st, m, true);
+                self.unmount(&mut st, m);
             }
         }
         // locked again: whoever gets the stick next unlocks it themselves
@@ -815,7 +819,7 @@ impl Storage {
             .collect();
         for k in gone {
             if let Some(m) = st.mounted.remove(&k) {
-                self.unmount(&mut st, m, true);
+                self.unmount(&mut st, m);
             }
         }
         for (k, (f, doors)) in &want {
@@ -1050,11 +1054,9 @@ impl Storage {
         for k in keys {
             let m = st.mounted.get_mut(&k).expect("listed");
             let (p, _) = m.doors[&uid].clone();
-            sync(&p);
-            let c = cstr(&p).map_err(|e| EjectError::Other(e.to_string()))?;
+            sync(&m.neutral);
             let flags = if force { libc::MNT_DETACH } else { 0 };
-            if unsafe { libc::umount2(c.as_ptr(), flags) } != 0 {
-                let e = io::Error::last_os_error();
+            if let Err(e) = unmount_all(&p, flags) {
                 if e.raw_os_error() == Some(libc::EBUSY) {
                     // opened between the look and the unmount, or by someone we cannot see
                     return Err(EjectError::Busy(users_of(&self.host, &[p], uid)));
@@ -1069,7 +1071,7 @@ impl Storage {
             st.ejected.insert((k.clone(), uid), f);
             if last {
                 let m = st.mounted.remove(&k).expect("listed");
-                self.unmount(&mut st, m, false);
+                self.unmount(&mut st, m);
             }
             out.push((dev, last));
         }
@@ -1105,7 +1107,7 @@ impl Storage {
                 .map(|(_, u)| *u)
                 .collect()
         };
-        let mounts = mountinfo(&self.host);
+        let mounts = mountinfo(&self.host).unwrap_or_default();
         let stopped = |p: &Path| mounts.iter().any(|m| m.stopped && m.point == p);
         let mut out: Vec<MediaInfo> = st
             .mounted
@@ -1175,7 +1177,7 @@ impl Storage {
         let mut st = self.state.lock().unwrap();
         self.let_go(&mut st);
         for (_, m) in std::mem::take(&mut st.mounted) {
-            self.unmount(&mut st, m, true);
+            self.unmount(&mut st, m);
         }
         st.leaving.clear();
     }
@@ -1305,12 +1307,9 @@ impl Storage {
         fs::read_to_string(count).is_ok_and(|n| n.trim() != "0")
     }
 
-    /// Unmounts its doors and then it: at once whatever is open there (`force`), or after a sync.
-    fn unmount(&self, st: &mut State, m: Mounted, force: bool) {
+    /// Unmounts its doors and then it, at once whatever is open there.
+    fn unmount(&self, st: &mut State, m: Mounted) {
         for (p, _) in m.doors.values() {
-            if !force {
-                sync(p);
-            }
             detach(p);
             let _ = fs::remove_dir(p);
         }
@@ -1524,9 +1523,32 @@ fn sys_mount(src: &Path, dst: &Path, ty: &str, flags: libc::c_ulong, data: &str)
     }
 }
 
+/// Unmounts all that is mounted at `p`: a door, and what its user mounted over it (anyone may, a
+/// filesystem of their own, where they may write).
+fn unmount_all(p: &Path, flags: libc::c_int) -> io::Result<()> {
+    let c = cstr(p)?;
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        // SAFETY: a C string that outlives the call.
+        if unsafe { libc::umount2(c.as_ptr(), flags) } != 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                // nothing is mounted there any more
+                Some(libc::EINVAL | libc::ENOENT) => Ok(()),
+                _ => Err(e),
+            };
+        }
+        // whoever mounts there again and again does not hold us
+        if Instant::now() > until {
+            return Err(io::Error::from_raw_os_error(libc::EBUSY));
+        }
+    }
+}
+
+/// The same at once, whoever uses it.
 fn detach(p: &Path) {
-    if let Ok(c) = cstr(p) {
-        unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH) };
+    if let Err(e) = unmount_all(p, libc::MNT_DETACH) {
+        log(format!("{}: still mounted: {e}", p.display()));
     }
 }
 
@@ -1667,7 +1689,8 @@ fn door(
         &MountAttr {
             attr_set: MOUNT_ATTR_IDMAP | if readonly { MOUNT_ATTR_RDONLY } else { 0 },
             attr_clr: 0,
-            propagation: 0,
+            // what they mount over it is seen there only, not at the others' doors
+            propagation: libc::MS_PRIVATE,
             userns_fd: ns.as_raw_fd() as u64,
         },
     )?;
@@ -1682,7 +1705,7 @@ fn door_plain(src: &Path, dst: &Path) -> io::Result<()> {
         &MountAttr {
             attr_set: MOUNT_ATTR_RDONLY,
             attr_clr: 0,
-            propagation: 0,
+            propagation: libc::MS_PRIVATE,
             userns_fd: 0,
         },
     )?;
@@ -1748,43 +1771,42 @@ struct MountLine {
     stopped: bool,
 }
 
-fn mountinfo(host: &Host) -> Vec<MountLine> {
-    fs::read_to_string(host.proc_.join("self/mountinfo"))
-        .unwrap_or_default()
-        .lines()
+/// What is mounted. In bytes: a mount point may be in any encoding, and hides none of the others.
+fn mountinfo(host: &Host) -> io::Result<Vec<MountLine>> {
+    let text = fs::read(host.proc_.join("self/mountinfo"))?;
+    let number = |b: &[u8]| std::str::from_utf8(b).ok()?.parse().ok();
+    Ok(text
+        .split(|b| *b == b'\n')
         .filter_map(|l| {
-            let mut f = l.split(' ');
+            let mut f = l.split(|b| *b == b' ');
             let dev = f.nth(2)?;
             let point = f.nth(1)?;
-            let (a, b) = dev.split_once(':')?;
             // (the filesystem's own options are the last field)
-            let mut options = f.next_back().unwrap_or_default().split(',');
+            let options = f.next_back().unwrap_or_default();
+            let mut options = options.split(|b| *b == b',');
+            let colon = dev.iter().position(|b| *b == b':')?;
             Some(MountLine {
-                dev: (a.parse().ok()?, b.parse().ok()?),
-                point: PathBuf::from(unescape(point)),
-                stopped: options.any(|o| matches!(o, "emergency_ro" | "shutdown")),
+                dev: (number(&dev[..colon])?, number(&dev[colon + 1..])?),
+                point: unescape(point),
+                stopped: options.any(|o| matches!(o, b"emergency_ro" | b"shutdown")),
             })
         })
-        .collect()
+        .collect())
 }
 
 /// mountinfo's octal escapes (`\040` for a space).
-fn unescape(s: &str) -> String {
-    let b = s.as_bytes();
+fn unescape(b: &[u8]) -> PathBuf {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
-                out.push(v);
-                i += 4;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
+        let octal = (b[i] == b'\\')
+            .then(|| std::str::from_utf8(b.get(i + 1..i + 4)?).ok())
+            .flatten()
+            .and_then(|n| u8::from_str_radix(n, 8).ok());
+        out.push(octal.unwrap_or(b[i]));
+        i += if octal.is_some() { 4 } else { 1 };
     }
-    String::from_utf8_lossy(&out).into_owned()
+    PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
 /// For tests, which cannot mount anything.
@@ -2137,9 +2159,10 @@ mod tests {
             .starts_with("8:17:"));
         let count = format!("{}/device/iorequest_cnt", Drives::disk("3-4", 0, "sdb"));
         f.pipe(&count);
+        // (not for ever: if this fails, nobody tells it to go on)
         let (step, wait) = (
             "cp POLLS ROOT/",
-            "until [ -e ROOT/go ]; do sleep 0.05; done; ",
+            "for i in $(seq 300); do [ -e ROOT/go ] && break; sleep 0.05; done; ",
         );
         let mkfs = format!("{step}first; : > ROOT/began; {wait}{step}last");
         f.on(
@@ -2245,7 +2268,11 @@ mod tests {
         fs::create_dir_all(&at).unwrap();
         fs::create_dir_all(open.join("file")).unwrap();
         let line = |n: u32, at: &Path| format!("36 35 8:{n} / {} rw - exfat x rw\n", at.display());
-        f.write("proc/self/mountinfo", &(line(1, &at) + &line(49, &open)));
+        // (anybody may mount something of theirs under a name that is no text: it hides no other)
+        let odd = b"36 35 0:70 / /tmp/odd-\xff rw - fuse.x \xe8 rw\n";
+        let mounts = [line(1, &at).as_bytes(), odd, line(49, &open).as_bytes()].concat();
+        f.write("proc/self/mountinfo", "");
+        fs::write(f.root.join("proc/self/mountinfo"), mounts).unwrap();
         let st = f.storage();
         assert!(!at.exists());
         assert_eq!(all.each_ref().map(|p| f.read(p)), ["-1", "-1", "0", "0"]);
@@ -2488,10 +2515,11 @@ mod tests {
     #[test]
     fn mountinfo_escapes() {
         assert_eq!(
-            unescape(r"/run/media/u/MY\040STICK"),
-            "/run/media/u/MY STICK"
+            unescape(br"/run/media/u/MY\040STICK"),
+            Path::new("/run/media/u/MY STICK")
         );
-        assert_eq!(unescape("/plain"), "/plain");
+        assert_eq!(unescape(b"/plain"), Path::new("/plain"));
+        assert_eq!(unescape(br"/odd\04"), Path::new(r"/odd\04"));
     }
 
     #[test]

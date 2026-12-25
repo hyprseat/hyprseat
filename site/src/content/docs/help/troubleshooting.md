@@ -101,6 +101,17 @@ If it does not, stop the seat (`hyprseat stop <seat>`), which closes its program
 again. The two logs above say what happened, and while its user is signed in also their Hyprland's
 own, `/run/user/<uid>/hypr/*/hyprland.log`.
 
+## A seat says "the lockscreen app died"
+
+Its lock screen ended, and its Hyprland keeps the desktop locked. What is written there needs a text
+console, which a seat does not have. An admin does it from their own desktop; what was open at the
+seat still is:
+
+```sh
+sudo -u <user> XDG_RUNTIME_DIR=/run/user/$(id -u <user>) \
+  /opt/hyprseat/bin/hyprctl --instance 0 eval 'hl.clear_crashed_lockscreen()'
+```
+
 ## After a suspend
 
 Every seat restores its screens by itself, a moment after the computer comes back (it waits for
@@ -115,7 +126,9 @@ and how to restart it:
 
 - the service: `sudo systemctl restart hyprseatd`, at any time: the seats keep running, and
   whoever works at them keeps their session (see below). Only the upgrade from a version before
-  1.0.0-beta.1 ends them, once: the old service cannot hand them over;
+  1.0.0-beta.1 ends them, once: the old service cannot hand them over. Upgrading from 1.0.0-beta.1,
+  first have the seats unlocked that were locked from their panel: their lock screen ends with the
+  old service, and then [an admin has to unlock them](#a-seat-says-the-lockscreen-app-died);
 - the interface: `systemctl --user restart hyprseat-panel`, or, with **Icon and panel at sign-in**
   turned off, `qs kill -c hyprseat` and open it again;
 - your desktop's Hyprland: sign out and in again.
@@ -124,10 +137,10 @@ A rebuild that changed nothing in a program is not counted.
 
 ### What a restart of the service keeps
 
-The new service takes over every seat that runs: its user's desktop, its screens, its keyboard
-and mouse, its login screen. `journalctl -u hyprseatd` says "taken over from the daemon before"
-for each. The same holds if the service crashes: systemd starts it again, and it takes the seats
-over. What starts again instead:
+The new service takes over every seat that runs: its user's desktop (locked, if it was), its
+screens, its keyboard and mouse, its login screen. `journalctl -u hyprseatd` says "taken over from
+the daemon before" for each. The same holds if the service crashes: systemd starts it again, and it
+takes the seats over. What starts again instead:
 
 - the seat panels, a moment later; a program opened from a panel may close with it;
 - the screens' sound, after a short gap; what was sent to another seat still goes there;

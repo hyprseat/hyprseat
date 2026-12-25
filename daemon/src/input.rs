@@ -615,7 +615,7 @@ pub fn peer_hub(host: &Host, dev: &UsbDevice) -> Option<UsbDevice> {
 
 /// A claim and what else it means: a port claim holds its connector, so its peer port too; a
 /// hub's claim, its other half, whether or not either is there now (`Halves`).
-fn whole(host: &Host, c: &Claim) -> Vec<Claim> {
+pub fn whole(host: &Host, c: &Claim) -> Vec<Claim> {
     let mut out = vec![c.clone()];
     match &c.kind {
         None => out.extend(peer_port(host, &c.port).map(|p| Claim::on(&p))),

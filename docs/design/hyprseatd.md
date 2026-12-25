@@ -70,13 +70,16 @@ anything in between dies.
   `LANGUAGE` and `LC_*`, which systemd gives its services). One or the other, whole: half of each
   would be nobody's. The panel starts with the compositor's environment, in `/`, and goes home by
   itself: a home may be a file system that answers nothing (FUSE), and only its user is to wait there.
-  The cards on the seat's screens have of it only the language and where its settings are.
+  On the seat's screens its name (`show`) has only the language of it, and the splash also where the
+  settings are.
 
   What B writes goes to the system's journal, as the user's and named after the seat
   (`journalctl -t seat-hyprseat-<name>`): the journal limits it, where a file of root's on /run
   would have let a user fill it. Hyprland gives the programs it starts `/dev/null`: what those print
   is nowhere. In `/run/hyprseat/` there are the helper's own words (`seat-hyprseat-<name>.log`) and
-  the login screen's (`….greeter.log`).
+  the login screen's (`….greeter.log`). In a user's session the helper keeps the first for itself: its
+  own stdout and stderr are `/dev/null` before PAM or any shell runs, since what they start has them
+  too where nothing else is given to it.
 
   A helper asked to end gives B 2.5 seconds, then kills it, ends what is left in the session and
   closes it. One that has not done so in five is killed with its process group. However it ended, the
@@ -123,13 +126,17 @@ atomically (temporary file, fsync, rename; comments are not kept) and applies it
 next: a running seat is not affected. `allow-port` stays root's, by hand, and needs a restart.
 
 ### The computer is the admins'
-A seat user's session has no logind seat, which logind counts as active and local: by default it
-could suspend, power off or reboot everyone. The daemon keeps `/etc/polkit-1/rules.d/50-hyprseat.rules`
-in step with the policy (at start and after every edit; polkit reloads it by itself): seat users and
-the greeter account get `NO` for logind's power actions (with their `-multiple-sessions` and
-`-ignore-inhibit` variants) and for blocking sleep or shutdown, so an admin's suspend always goes
-through. A seat's own standby is its desktop's business (its idle daemon turns its screen off and
-locks it). The rule stays when the daemon stops; uninstall removes it.
+A seat user's session is active, but on no seat logind knows, so polkit does not call it local: it
+gives it what it gives a session from elsewhere, which is little (security.md). The same person signed
+in at the computer's own screen is local, and there could suspend, power off or reboot everyone. The
+daemon keeps `/etc/polkit-1/rules.d/50-hyprseat.rules` in step with the policy (at start and after
+every edit; polkit reloads it by itself): seat users and the greeter account get `NO` for logind's
+power actions (with their `-multiple-sessions` and `-ignore-inhibit` variants) and for blocking sleep
+or shutdown, so an admin's suspend always goes through. What changes the computer for everyone (its
+network, disks, software) asks them for an admin's password. One thing polkit keeps for local sessions
+is allowed, as a seat needs it: `org.freedesktop.RealtimeKit1.`, for sound that does not break up while
+the computer is busy. A seat's own standby is its desktop's business (its idle daemon turns its screen
+off and locks it). The rule stays when the daemon stops; uninstall removes it.
 
 ## Recovery from the real state
 

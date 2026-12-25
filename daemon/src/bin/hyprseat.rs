@@ -46,7 +46,7 @@
 //! reclaimed. `lock` and `sign-out` are for whoever sits at a seat: their screen locked, their
 //! desktop ended (the seat shows its login screen again).
 //!
-//! `provide` runs for the whole of the primary session (`exec-once = hyprseat provide`) and ends
+//! `provide` runs for the whole of the primary session (the user service `hyprseat-provide`) and ends
 //! with it: the daemon asks it for the outputs its seats need, and it starts a lease agent for each
 //! (detached; an agent holds its lease for as long as the seat runs or the session lives) and
 //! hands the agent's channel to the daemon. `start` needs one running. The agent is
@@ -1027,7 +1027,7 @@ fn doctor(socket: &std::path::Path, json: bool) -> Result<bool, String> {
                     if lends.is_ok() { "hyprseat provide" } else { "Hyprland" },
                     "this session provides its outputs (hyprseat provide)",
                     lends.err().unwrap_or(
-                        "this session's screens are not lent to the seats: systemctl --user enable --now hyprseat-provide (without systemd, `exec-once = hyprseat provide` in your Hyprland configuration)".into(),
+                        "this session's screens are not lent to the seats: systemctl --user enable --now hyprseat-provide (without systemd, a line in your hyprland.lua: hl.on(\"hyprland.start\", function() hl.exec_cmd(\"hyprseat provide\") end))".into(),
                     ),
                 );
             }

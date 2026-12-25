@@ -161,6 +161,21 @@ pub fn knock(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
     connect_as(path, timeout, |s| s.shutdown(Shutdown::Read))
 }
 
+/// As `connect_within`, to a program of `uid`'s. In a directory of theirs the path leads where they
+/// like, so nothing is said there before the kernel has told who listens.
+pub fn connect_to(path: &Path, uid: u32, timeout: Duration) -> io::Result<UnixStream> {
+    let s = connect_within(path, timeout)?;
+    let who = peer(&s)?.uid;
+    if who != uid {
+        let socket = path.display();
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{socket} answers as uid {who}, not {uid}"),
+        ));
+    }
+    Ok(s)
+}
+
 fn connect_as(
     path: &Path,
     timeout: Duration,

@@ -104,6 +104,17 @@ Se non riprende, ferma la postazione (`hyprseat stop <postazione>`), che chiude 
 riavviala. Cos'è successo lo dicono i due log qui sopra e, finché il suo utente è dentro, anche quello
 del suo Hyprland, `/run/user/<uid>/hypr/*/hyprland.log`.
 
+## Una postazione dice "the lockscreen app died"
+
+La sua schermata di blocco si è chiusa, e il suo Hyprland tiene bloccato il desktop. Quello che c'è
+scritto lì si fa da una console di testo, che una postazione non ha. Lo fa un admin dal suo desktop;
+ciò che era aperto alla postazione lo è ancora:
+
+```sh
+sudo -u <utente> XDG_RUNTIME_DIR=/run/user/$(id -u <utente>) \
+  /opt/hyprseat/bin/hyprctl --instance 0 eval 'hl.clear_crashed_lockscreen()'
+```
+
 ## Dopo una sospensione
 
 Ogni postazione ripristina da sola i suoi schermi, poco dopo il risveglio del computer (aspetta
@@ -118,7 +129,10 @@ versione più vecchia, e come riavviarlo:
 
 - il servizio: `sudo systemctl restart hyprseatd`, in qualsiasi momento: le postazioni restano
   accese, e chi ci lavora tiene la sua sessione (vedi sotto). Solo l'aggiornamento da una versione
-  precedente alla 1.0.0-beta.1 le chiude, una volta: il servizio vecchio non sa passarle;
+  precedente alla 1.0.0-beta.1 le chiude, una volta: il servizio vecchio non sa passarle. Se aggiorni
+  dalla 1.0.0-beta.1, prima fai sbloccare le postazioni bloccate dal loro pannello: la loro schermata
+  di blocco si chiude col servizio vecchio, e poi
+  [deve sbloccarle un admin](#una-postazione-dice-the-lockscreen-app-died);
 - l'interfaccia: `systemctl --user restart hyprseat-panel` oppure, con **Icona e pannello
   all'accesso** spento, `qs kill -c hyprseat` e poi riaprila;
 - lo Hyprland del tuo desktop: esci e rientra.
@@ -127,10 +141,10 @@ Una ricompilazione che non ha cambiato nulla in un programma non conta.
 
 ### Cosa tiene un riavvio del servizio
 
-Il nuovo servizio riprende ogni postazione accesa: il desktop del suo utente, i suoi schermi, la
-sua tastiera e il suo mouse, la sua schermata di accesso. `journalctl -u hyprseatd` scrive
-"taken over from the daemon before" per ciascuna. Vale anche se il servizio va in crash: systemd lo
-riavvia, e lui riprende le postazioni. Ripartono invece:
+Il nuovo servizio riprende ogni postazione accesa: il desktop del suo utente (bloccato, se lo era),
+i suoi schermi, la sua tastiera e il suo mouse, la sua schermata di accesso. `journalctl -u
+hyprseatd` scrive "taken over from the daemon before" per ciascuna. Vale anche se il servizio va in
+crash: systemd lo riavvia, e lui riprende le postazioni. Ripartono invece:
 
 - i pannelli delle postazioni, un attimo dopo; un programma aperto da un pannello può chiudersi con lui;
 - l'audio degli schermi, dopo una breve pausa; quello mandato a un'altra postazione va ancora lì;

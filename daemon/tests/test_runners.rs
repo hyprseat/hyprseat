@@ -276,7 +276,7 @@ fn a_run_is_of_the_tree_that_went_into_the_machine() {
     assert_eq!(builds(), 2, "{}", w.read("asked"));
 
     // the packages of a release instead
-    let packages = "p [1.0] 5%d";
+    let packages = "p-debug-p [1.0] 5%d";
     for p in ["", "-debug"] {
         let name = format!("{packages}/hyprseat-compositor{p}-1.0.0-1-x86_64.pkg.tar.zst");
         w.write(&name, "package\n");

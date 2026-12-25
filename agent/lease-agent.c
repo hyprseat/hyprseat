@@ -348,10 +348,12 @@ static void device_connector(void* data, struct wp_drm_lease_device_v1* dev, str
     c->next          = agent.connectors;
     agent.connectors = c;
     wp_drm_lease_connector_v1_add_listener(obj, &connector_listener, c);
-    // what was refused before is another matter now
+    // what was refused before is another matter now: asked soon, unless it is being asked again already
+    // (then nothing would end the settling, and the agent would never rest)
     if (c->card->refused_ms) {
-        c->card->refused_ms   = 0;
-        c->card->settle_until = now_ms() + SETTLE_MS;
+        c->card->refused_ms = 0;
+        if (!c->card->lease)
+            c->card->settle_until = now_ms() + SETTLE_MS;
     }
 }
 

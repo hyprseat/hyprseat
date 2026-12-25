@@ -34,6 +34,25 @@ class Setups(Interface):
         ui.see("Homework applied")
         self.assertEqual(self.applied(), ["Homework"])
 
+    def test_what_runs_now_is_saved_as_it_is_offered(self):
+        ui = self.ui
+        ui.ipc("window", "setups")
+        ui.click("Save what runs now")
+        ui.click("Evening, Homework…", "text")
+        # a name the service refuses stays there, to be corrected
+        ui.type("x" * 41)
+        ui.click("Save", "push button")
+        ui.will_ask("setup-save", name="x" * 41)
+        ui.see(lambda t: "bad setup name" in t)
+        ui.click("Evening, Homework…", "text")
+        ui.press("ctrl+a")
+        ui.type("Movie night")
+        ui.click("Save", "push button")
+        ui.see("Setup Movie night saved")
+        # (the sound of tv's screen follows it, as any does by itself: that is not for a setup to keep)
+        self.assertEqual(ui.will_ask("setup-save", name="Movie night")["audio"], ["DP-3"])
+        ui.gone("Evening, Homework…", "text")
+
     def test_a_setup_that_stops_nobody_asks_nothing(self):
         # studio has its login screen in it
         self.ui.household("signs-out", seat="studio")
@@ -41,3 +60,10 @@ class Setups(Interface):
         self.ui.see("Full house applied", timeout=8)
         self.assertEqual(self.applied(), ["Full house"])
         self.ui.gone("Apply Full house?")
+
+    def test_a_hub_is_called_by_its_name_whichever_half_of_it_a_setup_has(self):
+        half = "4-3:2109:2815"
+        self.ui.household("share", device=half, **{"with": ["studio"]})
+        self.ui.household("setup-save", name="Homework", seats=["studio"], shares=[half], starts="manual")
+        self.ui.ipc("window", "setups")
+        self.ui.see("USB3.0 Hub shared with studio")

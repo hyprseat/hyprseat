@@ -21,6 +21,45 @@ fn program(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// One that Hyprseat starts itself ends with the seat's panel, and nothing unlocks the desktop then.
+#[test]
+fn the_desktop_starts_its_own_lock() {
+    let _alone = alone();
+    // (what a shell and Lua take for the end of a name is in this one)
+    let dir = std::env::temp_dir().join(format!("hyprseat's \"lock\" {}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let hyprlock = r#"cd "${0%/*}"; echo "started by ${BY:-hyprseat}" >>said"#;
+    program(&dir.join("hyprlock"), hyprlock);
+    // what `hyprseat lock` asks of a compositor whose hyprctl does this, and what comes of it
+    let lock = |hyprctl: &str| {
+        let hyprctl = format!(r#"cd "${{0%/*}}"; printf '%s\n' "$*" >>said; {hyprctl}"#);
+        program(&dir.join("hyprctl"), &hyprctl);
+        let _ = fs::remove_file(dir.join("said"));
+        let out = Command::new(env!("CARGO_BIN_EXE_hyprseat"))
+            .arg("lock")
+            .env_clear()
+            .env("PATH", &dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        fs::read_to_string(dir.join("said")).unwrap()
+    };
+    let path = dir.join("hyprlock").display().to_string();
+    let shell = format!("'{}'", path.replace('\'', r"'\''"));
+    let lua = shell.replace('\\', r"\\").replace('"', r#"\""#);
+    let lua = format!("dispatch hl.dsp.exec_cmd(\"{lua}\")\n");
+    let older = format!("dispatch exec {shell}\n");
+    assert_eq!(lock("echo ok"), lua);
+    // a Hyprland from before Lua hands the rest of the line to a shell
+    let said = lock(
+        r#"case $2 in "exec "*) BY=desktop /bin/sh -c "${2#exec }"; echo ok ;; *) echo Invalid dispatcher ;; esac"#,
+    );
+    assert_eq!(said, format!("{lua}{older}started by desktop\n"));
+    let said = lock("echo 'HYPRLAND_INSTANCE_SIGNATURE not set!'; exit 1");
+    assert_eq!(said, format!("{lua}{older}started by hyprseat\n"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn hyprctl_is_the_one_beside_the_program_where_path_has_none() {
     let _alone = alone();

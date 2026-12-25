@@ -273,6 +273,25 @@ fn device_string(c: &Claim) -> String {
     c.to_string()
 }
 
+/// `device`, as a setup names it, by the name that a seat or a share has it by now (`names`:
+/// `Daemon::other_names`): only so are the two compared.
+fn name_as_held(device: &mut String, names: &[(Claim, Claim)]) {
+    let c = parse_device(device);
+    if let Some((_, held)) = names.iter().find(|(n, _)| c.as_ref() == Some(n)) {
+        *device = device_string(held);
+    }
+}
+
+/// A setup with all it names as `name_as_held` has it.
+fn as_held(setup: &api::Setup, names: &[(Claim, Claim)]) -> api::Setup {
+    let mut setup = setup.clone();
+    let devices = setup.seats.iter_mut().flat_map(|s| &mut s.devices);
+    for d in devices.chain(setup.shares.iter_mut().map(|s| &mut s.device)) {
+        name_as_held(d, names);
+    }
+    setup
+}
+
 /// Why a seat may not take what would leave the main seat without a keyboard or a pointer.
 fn main_keeps(kind: &str) -> String {
     match kind {
@@ -1666,7 +1685,6 @@ impl Daemon {
             self.is_admin(peer).map_err(refused)?;
         }
         let id = parse_device(device).ok_or_else(|| refused(format!("bad device {device:?}")))?;
-        input::resolve_claim(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
         let mut targets: Vec<(String, bool)> = Vec::new();
         for w in with {
             let (name, ro) = match w.strip_suffix(":ro") {
@@ -1688,6 +1706,11 @@ impl Daemon {
         let id = self.as_claimed(id);
         self.not_formatting(&id).map_err(refused)?;
         let host = &self.cfg.host;
+        // judged to be shared, not to be shared with others or no more: a hub that was off then may
+        // have turned out to have a half built in
+        if !self.shares.lock().unwrap().iter().any(|s| s.claim == id) {
+            input::resolve_claim(host, &id).map_err(|e| refused(e.to_string()))?;
+        }
         let overlap = |a: &Claim, b: &Claim| {
             let (a, b) = (input::with_peer(host, a), input::with_peer(host, b));
             a.iter().any(|x| b.iter().any(|y| x.overlaps(y)))
@@ -1826,17 +1849,26 @@ impl Daemon {
         Ok(())
     }
 
-    /// `id`, or what a seat or a share has the same hub by: its other half. They are one box, and the
-    /// half that is there now need not be the one it was claimed by.
-    fn as_claimed(&self, id: Claim) -> Claim {
-        let host = &self.cfg.host;
-        let other = |c: &Claim| *c != id && input::with_peer(host, c).contains(&id);
+    /// The other names of what seats and shares have, each with the one they have it by: a hub's other
+    /// half, a connector's other port. They are one box, and the half that is there now need not be the
+    /// one it was claimed by.
+    fn other_names(&self) -> Vec<(Claim, Claim)> {
         let shares = self.shares.lock().unwrap().clone();
         let mut claims: Vec<Claim> = shares.into_iter().map(|s| s.claim).collect();
         let seats = self.seats.lock().unwrap();
         claims.extend(seats.values().flat_map(|e| e.spec.devices.clone()));
         drop(seats);
-        claims.into_iter().find(other).unwrap_or(id)
+        let others = |c: Claim| {
+            let names = input::whole(&self.cfg.host, &c).into_iter().skip(1);
+            names.map(move |n| (n, c.clone()))
+        };
+        claims.into_iter().flat_map(others).collect()
+    }
+
+    /// `id`, or what a seat or a share has the same box by (`other_names`).
+    fn as_claimed(&self, id: Claim) -> Claim {
+        let mut names = self.other_names().into_iter();
+        names.find(|(n, _)| *n == id).map_or(id, |(_, held)| held)
     }
 
     /// Ends the share of `id` (`rest`: the shares that stay): it goes back to its owner's seat.
@@ -2105,10 +2137,11 @@ impl Daemon {
             seconds,
         )
         .map_err(|e| {
-            (
-                ErrorKind::Failed,
-                format!("{}: {e}", self.cfg.overlay.display()),
-            )
+            let why = match e.kind() {
+                io::ErrorKind::ResourceBusy => e.to_string(),
+                _ => format!("{}: {e}", self.cfg.overlay.display()),
+            };
+            (ErrorKind::Failed, why)
         })
     }
 
@@ -2823,12 +2856,16 @@ impl Daemon {
 
     /// `setups`.
     fn setups_now(&self) -> Response {
+        let (running, names) = (self.running_seats(), self.other_names());
         match &*self.setups.lock().unwrap() {
-            Ok(list) => Response {
-                current: setups::current(list, &self.running_seats()).map(|s| s.name.clone()),
-                setups: Some(list.clone()),
-                ..Response::ok()
-            },
+            Ok(list) => {
+                let held: Vec<api::Setup> = list.iter().map(|s| as_held(s, &names)).collect();
+                Response {
+                    current: setups::current(&held, &running).map(|s| s.name.clone()),
+                    setups: Some(list.clone()),
+                    ..Response::ok()
+                }
+            }
             Err(e) => Response::err(ErrorKind::Failed, format!("setups: {e}")),
         }
     }
@@ -3118,7 +3155,8 @@ impl Daemon {
         let live_shares = self.shares.lock().unwrap().clone();
         let mut saved_shares = Vec::new();
         for d in shares {
-            let found = parse_device(d).and_then(|c| live_shares.iter().find(|s| s.claim == c));
+            let id = parse_device(d).map(|c| self.as_claimed(c));
+            let found = live_shares.iter().find(|s| Some(&s.claim) == id.as_ref());
             match found {
                 Some(s) => saved_shares.push(api::SetupShare {
                     device: device_string(&s.claim),
@@ -3272,7 +3310,8 @@ impl Daemon {
             thread::sleep(Duration::from_millis(200));
         }
         // as things are now: that may have taken minutes
-        let now = setups::plan(&setup, &self.running_seats());
+        let held = as_held(&setup, &self.other_names());
+        let now = setups::plan(&held, &self.running_seats());
         for (d, to) in &now.moves {
             if let Err((_, m)) = self.move_device(peer, d, to.as_deref()) {
                 let to = to.as_deref().unwrap_or("seat0");
@@ -3303,10 +3342,11 @@ impl Daemon {
             .iter()
             .map(|s| device_string(&s.claim))
             .collect();
+        let held = as_held(setup, &self.other_names());
         // before its seats start: one of them may have the device
         for d in shared
             .iter()
-            .filter(|d| !setup.shares.iter().any(|s| s.device == **d))
+            .filter(|d| !held.shares.iter().any(|s| s.device == **d))
         {
             if let Err((_, m)) = self.share(peer, d, &[], false) {
                 problems.push(format!("ending the share of {d}: {m}"));
@@ -3358,6 +3398,10 @@ impl Daemon {
             .iter()
             .map(|s| (device_string(&s.claim), s.describe()))
             .collect();
+        let names = self.other_names();
+        for s in shares.iter_mut() {
+            name_as_held(&mut s.device, &names);
+        }
         shares.retain(|s| {
             if live.iter().any(|(d, w)| d == &s.device && w == &s.with) {
                 return false;
@@ -4157,8 +4201,8 @@ impl Daemon {
     /// The main seat's keyboards and pointers, for the rule that its last ones stay: those
     /// connected and, for a kind it has none of for certain, the paired Bluetooth ones that are off and
     /// nobody's (of those in `known`, if any): its own is asleep, not gone. What the `seats` have or
-    /// are being given is not its own any more, whatever udev says yet: of its last two keyboards
-    /// moved at once, one stays.
+    /// are being given is not its own any more, nor is what is or is being shared, whatever udev says
+    /// yet: of its last two keyboards moved at once, one stays.
     fn main_inputs(
         &self,
         shares: &[Share],
@@ -4166,10 +4210,9 @@ impl Daemon {
         known: Option<&Known>,
     ) -> Vec<input::MainInput> {
         let host = &self.cfg.host;
-        let given: Vec<Claim> = seats
-            .values()
-            .flat_map(|e| input::with_peers(host, &e.spec.devices))
-            .collect();
+        let mut given: Vec<Claim> = shares.iter().map(|s| s.claim.clone()).collect();
+        given.extend(seats.values().flat_map(|e| e.spec.devices.clone()));
+        let given = input::with_peers(host, &given);
         let mut main = input::main_inputs(host);
         main.retain(|i| !i.under(&given));
         let keyboard = main.iter().any(|i| i.keyboard && !i.doubtful);
@@ -4189,7 +4232,6 @@ impl Daemon {
             if (asleep.keyboard || asleep.pointer)
                 && input::present(host, &p.claim).is_none()
                 && !given.contains(&p.claim)
-                && !shares.iter().any(|s| s.claim == p.claim)
             {
                 main.push(asleep);
             }
@@ -4641,27 +4683,25 @@ impl Daemon {
         device: &str,
         to: Option<&str>,
     ) -> Result<(), (ErrorKind, String)> {
-        let before = parse_device(device).and_then(|c| self.holder_of(&c));
-        self.assign(peer, device, to)?;
+        let before = self.assign(peer, device, to)?;
         self.notify_moved(device, before, to);
         Ok(())
     }
 
-    /// `assign`: the device leaves the seat that has it (if any) for `to` (None: its owner's own
-    /// seat). Both seats must be the requester's (or root's) and running. The device is reserved
-    /// for `to` meanwhile, so no seat starting can take it.
+    /// `assign`: the device leaves the seat that has it (if any; its id is what this returns) for `to`
+    /// (None: its owner's own seat). Both seats must be the requester's (or root's) and running. The
+    /// device is reserved for `to` meanwhile, so no seat starting can take it.
     fn assign(
         &self,
         peer: unix::Peer,
         device: &str,
         to: Option<&str>,
-    ) -> Result<(), (ErrorKind, String)> {
+    ) -> Result<Option<String>, (ErrorKind, String)> {
         let refused = |m: String| (ErrorKind::Refused, m);
         if peer.uid != 0 {
             self.is_admin(peer).map_err(refused)?;
         }
         let id = parse_device(device).ok_or_else(|| refused(format!("bad device {device:?}")))?;
-        input::resolve_claim(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
         let to = match to {
             Some(n) => {
                 Some(seat::seat_id(n).ok_or_else(|| refused(format!("bad seat name {n:?}")))?)
@@ -4673,6 +4713,11 @@ impl Daemon {
         let _one = self.assigning.lock().unwrap();
         let id = self.as_claimed(id);
         self.not_formatting(&id).map_err(refused)?;
+        // judged to be taken, not to be given back: a hub that was off then may have turned out to
+        // have a half built in
+        if to.is_some() || !self.is_claimed(&id) {
+            input::resolve_claim(&self.cfg.host, &id).map_err(|e| refused(e.to_string()))?;
+        }
         let stays = |shares: &[Share], seats: &BTreeMap<String, Entry>| match to {
             Some(_) => self
                 .spare_main(shares, seats, std::slice::from_ref(&id), known.as_ref())
@@ -4753,7 +4798,7 @@ impl Daemon {
                 )));
             }
             if from == to {
-                return Ok(());
+                return Ok(from);
             }
             // again, now that it is about to be the seat's: another one may be starting
             stays(&shares, &seats)?;
@@ -4806,7 +4851,7 @@ impl Daemon {
             }
             self.remember_paired(&self.pairings.look(), [&id]);
         }
-        Ok(())
+        Ok(from.map(|(k, _)| k))
     }
 
     pub fn policy(&self) -> Policy {
@@ -5151,20 +5196,17 @@ impl Daemon {
         }
     }
 
+    /// Whether a seat has it, or it is shared.
+    fn is_claimed(&self, id: &Claim) -> bool {
+        let shared = self.shares.lock().unwrap().iter().any(|s| s.claim == *id);
+        let seats = self.seats.lock().unwrap();
+        shared || seats.values().any(|e| e.spec.devices.contains(id))
+    }
+
     /// The uid of whoever is signed in at a seat (by id) now.
     fn seat_user(&self, id: &str) -> Option<u32> {
         let name = self.seats.lock().unwrap().get(id)?.user()?;
         User::by_name(&name).map(|u| u.uid)
-    }
-
-    /// The seat (by id) holding a claim, if any.
-    fn holder_of(&self, c: &Claim) -> Option<String> {
-        self.seats
-            .lock()
-            .unwrap()
-            .values()
-            .find(|e| e.spec.devices.contains(c))
-            .map(|e| e.spec.name.clone())
     }
 
     /// Whether nothing is on a claim now (nor on its port's other half): its device is unplugged,
@@ -5621,6 +5663,30 @@ mod tests {
     }
 
     impl Drives {
+        /// The connector that `HALVES` is on, for what is plugged in.
+        fn hubs_connector(&self) {
+            self.connector(("3-7", "3-8"));
+            for port in ["3-7", "3-8"] {
+                let (_, n) = port.split_once('-').unwrap();
+                let usb = Drives::dir(port);
+                let (usb, _) = usb.rsplit_once('/').unwrap();
+                let kind = format!("{usb}/3-0:1.0/usb3-port{n}/connect_type");
+                self.write(&kind, "hotplug");
+            }
+        }
+
+        /// The service, that has seen the hub `HALVES` whole, with one seat running, as `daemon`.
+        fn daemon_that_knows(&self, claims: &[&str]) -> Arc<Daemon> {
+            let memory = crate::memory::Memory {
+                halves: vec![("2109:0815".into(), "2109:2815".into())],
+                ..Default::default()
+            };
+            let pairings = Pairings::new(None, Adapters::fixed([]));
+            let d = Daemon::remembering(memory, self.config(), Policy::default(), None, pairings);
+            seat_of(&d, "desk", User::name_of(me().uid), claims);
+            d
+        }
+
         /// The service, with one seat running: `claims` are its devices, and it is this user's.
         fn daemon(&self, claims: &[&str]) -> Arc<Daemon> {
             self.daemon_with(claims, None, None)
@@ -6773,7 +6839,7 @@ mod tests {
         });
         let mut said: Vec<_> = moves.into_iter().map(|t| t.join().unwrap()).collect();
         said.sort_by_key(|r| r.is_err());
-        assert_eq!(said[0], Ok(()));
+        assert_eq!(said[0], Ok(None));
         assert_eq!(said[1], Err((ErrorKind::Refused, main_keeps("keyboard"))));
         assert_eq!(input::main_inputs(&d.cfg.host).len(), 1);
     }
@@ -6795,6 +6861,46 @@ mod tests {
         // udev does not say so yet
         assert_eq!(input::main_inputs(&d.cfg.host).len(), 2);
         assert_eq!(start("couch", "3-3:046d:c52b"), Err(main_keeps("keyboard")));
+    }
+
+    /// A share is listed before its device moves, which takes its time: the port is turned off, and on
+    /// again. Whoever starts a seat meanwhile does not get the other keyboard.
+    #[test]
+    fn a_seat_does_not_start_with_the_last_keyboard_as_the_other_one_is_shared() {
+        let f = Drives::new("sharing");
+        f.keyboard("3-1:046d:c31c", 1);
+        f.keyboard("3-3:046d:c52b", 3);
+        let port = f.port("3-1");
+        let d = f.daemon(&[]);
+        lets_me_start(&d);
+        let d2 = Arc::clone(&d);
+        let share = thread::spawn(move || d2.share(ROOT, "3-1:046d:c31c", &["desk".into()], false));
+        let off = || f.read(&port) == "1";
+        let until = Instant::now() + Duration::from_secs(10);
+        while !off() {
+            assert!(Instant::now() < until && !share.is_finished());
+            thread::sleep(Duration::from_millis(1));
+        }
+        let out = ["tv-screen".to_string()];
+        let other = ["3-3:046d:c52b".to_string()];
+        let start = d.authorize(me(), "tv", None, &out, &other, false);
+        assert_eq!(start.map(|s| s.name), Err(main_keeps("keyboard")));
+        assert_eq!(
+            input::main_inputs(&d.cfg.host).len(),
+            2,
+            "udev says both are"
+        );
+        // the port does as it is told, until the share has ended
+        let there = f.root.join("sys/bus/usb/devices/3-1");
+        let dir = std::fs::read_link(&there).unwrap();
+        while !share.is_finished() {
+            match (off(), there.exists()) {
+                (true, true) => std::fs::remove_file(&there).unwrap(),
+                (false, false) => std::os::unix::fs::symlink(&dir, &there).unwrap(),
+                _ => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        let _ = share.join().unwrap();
     }
 
     #[test]
@@ -6894,35 +7000,18 @@ mod tests {
         );
     }
 
+    /// The two halves of a hub, on the ports of `Drives::hubs_connector`.
+    const HALVES: (&str, &str) = ("3-7:2109:2815", "3-8:2109:0815");
+
     /// A hub of the seat's whose one half is off: it is the other one that is there to take, to move
     /// or to share. The service knew the two from before it started.
     #[test]
     fn either_half_of_a_hub_is_the_hub() {
         let f = Drives::new("halves");
-        let root = f.root.join("sys/devices/pci0000:00/0000:00:14.0/usb3");
-        for (a, b) in [("7", "8"), ("8", "7")] {
-            let port = format!("3-0:1.0/usb3-port{a}");
-            f.write(
-                &format!("{}/connect_type", root.join(&port).display()),
-                "hotplug",
-            );
-            std::os::unix::fs::symlink(
-                root.join(format!("3-0:1.0/usb3-port{b}")),
-                root.join(&port).join("peer"),
-            )
-            .unwrap();
-        }
-        std::os::unix::fs::symlink(&root, f.root.join("sys/bus/usb/devices/usb3")).unwrap();
-        std::fs::create_dir_all(f.root.join("rules")).unwrap();
-        f.usb("3-7:2109:2815", "09");
-        let (this, other) = ("3-7:2109:2815", "3-8:2109:0815");
-        let memory = crate::memory::Memory {
-            halves: vec![("2109:0815".into(), "2109:2815".into())],
-            ..Default::default()
-        };
-        let pairings = Pairings::new(None, Adapters::fixed([]));
-        let d = Daemon::remembering(memory, f.config(), Policy::default(), None, pairings);
-        seat_of(&d, "desk", User::name_of(me().uid), &[other]);
+        f.hubs_connector();
+        let (this, other) = HALVES;
+        f.usb(this, "09");
+        let d = f.daemon_that_knows(&[other]);
         f.takes(&d, &[]);
         let has = |d: &Daemon| {
             d.seats.lock().unwrap()["seat-hyprseat-desk"]
@@ -6936,9 +7025,10 @@ mod tests {
             (this, Some("desk"))
         );
         // the seat's: moved to where it is, nothing moves; then to the main desktop
-        assert_eq!(d.assign(ROOT, this, Some("desk")), Ok(()));
+        let desk = || Ok(Some("seat-hyprseat-desk".to_string()));
+        assert_eq!(d.assign(ROOT, this, Some("desk")), desk());
         assert_eq!(has(&d), 1);
-        assert_eq!(d.assign(ROOT, this, None), Ok(()));
+        assert_eq!(d.assign(ROOT, this, None), desk());
         assert_eq!(has(&d), 0);
         // shared, by the one, and no longer, by the other (off, nothing needs to be plugged again)
         std::fs::remove_file(f.root.join("sys/bus/usb/devices/3-7")).unwrap();
@@ -6957,23 +7047,126 @@ mod tests {
         assert_eq!(shared(&d), [""; 0]);
     }
 
+    /// A hub claimed while it was off can turn out to have a half that is built in. Nobody takes it
+    /// again, by either of its names; by either it is given back, shared with others and shared no more.
+    #[test]
+    fn a_hub_with_a_half_built_in_can_be_given_back() {
+        let (this, other) = HALVES;
+        for by in [this, other] {
+            let f = Drives::new("builtinhalf");
+            f.hubs_connector();
+            let d = f.daemon_that_knows(&[]);
+            assert_eq!(d.share(ROOT, this, &["desk".into()], false), Ok(()));
+            // (the half that is built in comes first: what is not there needs no replug)
+            f.usb(other, "09");
+            f.write(&format!("{}/removable", Drives::dir("3-8")), "fixed");
+            let shared = || {
+                let shares = d.shares.lock().unwrap();
+                shares.first().map(|s| s.describe().join(" "))
+            };
+            assert_eq!(d.share(ROOT, by, &["seat0".into()], false), Ok(()));
+            assert_eq!(shared().as_deref(), Some("seat0"));
+            assert_eq!(d.share(ROOT, by, &[], false), Ok(()));
+            assert_eq!(shared(), None);
+            // a seat has it, from when it was off too
+            let desk = "seat-hyprseat-desk";
+            let claim = Claim::parse(this).unwrap();
+            let has = |new: Option<Claim>| {
+                let mut seats = d.seats.lock().unwrap();
+                let devices = &mut seats.get_mut(desk).unwrap().spec.devices;
+                devices.extend(new);
+                devices.len()
+            };
+            assert_eq!(has(Some(claim)), 1);
+            f.takes(&d, &[]);
+            assert_eq!(d.assign(ROOT, by, None), Ok(Some(desk.into())));
+            assert_eq!(has(None), 0);
+            // nobody's now
+            let no = format!("refused: {other} is built in");
+            let no = (ErrorKind::Refused, no);
+            assert_eq!(d.assign(ROOT, by, Some("desk")), Err(no.clone()));
+            assert_eq!(d.assign(ROOT, by, None), Err(no.clone()));
+            assert_eq!(d.share(ROOT, by, &[], false), Err(no.clone()));
+            assert_eq!(d.share(ROOT, by, &["desk".into()], false), Err(no));
+        }
+    }
+
+    /// Whoever is at the seat hears that the hub left it, whichever half it was moved by; and not that
+    /// it came, when it was there already.
+    #[test]
+    fn who_loses_a_hub_is_told_whatever_it_is_called() {
+        let (this, other) = HALVES;
+        for (had, by) in [(this, this), (this, other), (other, this)] {
+            for (to, told) in [(None, &["device-removed"][..]), (Some("desk"), &[])] {
+                let f = Drives::new("told");
+                f.hubs_connector();
+                f.usb(this, "09");
+                f.usb(other, "09");
+                let d = f.daemon(&[had]);
+                f.takes(&d, &[]);
+                let (device, seat) = (by.to_string(), to.map(String::from));
+                let r = d.handle(ROOT, Op::Assign { device, seat }, vec![]);
+                assert!(r.ok, "{:?}", r.error);
+                let kinds = d.notices.of(me().uid).into_iter().map(|n| n.kind);
+                assert_eq!(kinds.collect::<Vec<_>>(), told, "{had} by {by} to {to:?}");
+            }
+        }
+    }
+
+    /// The app names a hub by the faster of its halves, a seat or a share by the one it was claimed by,
+    /// a setup by either: it is the same hub, and nothing ends for it to be so.
+    #[test]
+    fn a_setup_knows_a_hub_by_either_half() {
+        let (this, other) = HALVES;
+        for (had, by) in [(this, other), (other, this)] {
+            for shared in [false, true] {
+                let f = Drives::new("setuphub");
+                f.hubs_connector();
+                f.usb(this, "09");
+                f.usb(other, "09");
+                let seats = if shared { vec![] } else { vec![had] };
+                let d = f.daemon(&seats);
+                lets_me_start(&d);
+                let mut shares = Vec::new();
+                if shared {
+                    shares.push(by.to_string());
+                    d.shares.lock().unwrap().push(Share {
+                        claim: Claim::parse(had).unwrap(),
+                        owner: 0,
+                        with: vec![("seat-hyprseat-desk".into(), false)],
+                    });
+                }
+                let r = d.setup_save(me(), "tv", &["desk".into()], &shares, &[], "manual");
+                assert!(r.ok, "{:?}", r.error);
+                let r = d.edit_setups(|list| {
+                    let s = &mut list[0];
+                    let devices = s.seats.iter_mut().flat_map(|s| &mut s.devices);
+                    for d in devices.chain(s.shares.iter_mut().map(|s| &mut s.device)) {
+                        assert_eq!(d, had);
+                        *d = by.into();
+                    }
+                    Ok(())
+                });
+                assert!(r.ok, "{:?}", r.error);
+                assert_eq!(d.setups_now().current.as_deref(), Some("tv"));
+                assert_eq!(d.setup_apply(me(), "tv", 1, false).problems, Some(vec![]));
+                let has = match d.shares.lock().unwrap().first() {
+                    Some(s) => s.claim.to_string(),
+                    None => d.running_seats()[0].devices[0].clone(),
+                };
+                assert_eq!(has, had);
+            }
+        }
+    }
+
     /// A hub shared while it was off has two halves once it is there: what is on the one nobody named
     /// is shared too.
     #[test]
     fn what_is_shared_is_all_of_a_hub_once_it_is_there() {
         let f = Drives::new("sharedhub");
-        let root = f.root.join("sys/devices/pci0000:00/0000:00:14.0/usb3");
-        for (a, b) in [("7", "8"), ("8", "7")] {
-            let port = root.join(format!("3-0:1.0/usb3-port{a}"));
-            std::fs::create_dir_all(&port).unwrap();
-            std::fs::write(port.join("connect_type"), "hotplug").unwrap();
-            let peer = root.join(format!("3-0:1.0/usb3-port{b}"));
-            std::os::unix::fs::symlink(peer, port.join("peer")).unwrap();
-        }
-        std::os::unix::fs::symlink(&root, f.root.join("sys/bus/usb/devices/usb3")).unwrap();
-        std::fs::create_dir_all(f.root.join("rules")).unwrap();
+        f.hubs_connector();
         let d = f.daemon(&[]);
-        let hub = "3-8:2109:0815";
+        let (other, hub) = HALVES;
         assert_eq!(d.share(ROOT, hub, &["desk".into()], false), Ok(()));
         let named = || {
             let rules = input::rules_path(&d.cfg.host, SHARED);
@@ -6982,14 +7175,14 @@ mod tests {
         let claims =
             |all: &[&str]| -> Vec<Claim> { all.iter().map(|c| Claim::parse(c).unwrap()).collect() };
         assert_eq!(named(), claims(&[hub]));
-        f.usb("3-7:2109:2815", "09");
+        f.usb(other, "09");
         f.usb(hub, "09");
         // (its own round: every 2 s)
         let until = Instant::now() + Duration::from_secs(5);
         while named().len() < 2 && Instant::now() < until {
             thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(named(), claims(&["3-7:2109:2815", hub]));
+        assert_eq!(named(), claims(&[other, hub]));
     }
 
     /// A seat's thread can be at something else, or at what it was asked for longer than expected. Who
@@ -7108,6 +7301,8 @@ mod tests {
             &[],
         );
         setup.seats[1].outputs = vec!["DP-3".into()];
+        // (that is of what the seats are told: this is for whoever set the setup up)
+        d.memory.lock().unwrap().settings.notices = false;
         let (asked, go) = Drives::provider(&d);
         go.send(()).unwrap();
         d.autostart(setup, "a test");
@@ -7131,6 +7326,28 @@ mod tests {
             ]
         );
         assert!(d.starting.lock().unwrap().is_empty());
+    }
+
+    /// One of its seats runs already, as somebody started it: nothing is left to start, and there is
+    /// nothing to say.
+    #[test]
+    fn a_setup_leaves_a_seat_that_runs_as_it_is() {
+        let f = Drives::new("runsalready");
+        f.keyboard("3-1:046d:c31c", 1);
+        f.keyboard("3-3:046d:c31c", 3);
+        let d = f.daemon(&[]);
+        lets_me_start(&d);
+        let setup = f.setup(&d, &[("desk", "3-1:046d:c31c")], &[]);
+        let runs = d.running_seats();
+        assert_ne!(runs, setup.seats);
+        d.autostart(setup, "a test");
+        let from = Instant::now();
+        while !d.starting.lock().unwrap().is_empty() {
+            assert!(from.elapsed() < STARTS_WITHIN, "it goes on being tried");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(d.notices.of(me().uid).len(), 0);
+        assert_eq!(d.running_seats(), runs);
     }
 
     /// Deleted or changed while its first seat starts, a setup goes no further.
@@ -7227,6 +7444,58 @@ mod tests {
         assert_eq!(d.share(me(), webcam, &[], false), Ok(()));
         d.make(me(), &mut shares, &mut audio, true);
         assert_eq!(shared(), [""; 0]);
+    }
+
+    /// A seat that waits for its screen hears at once of what may give it one, as it asks by itself
+    /// more and more seldom: the login screen, somebody who signs in and can lend it, a screen that
+    /// comes on.
+    #[test]
+    fn a_seat_that_waits_is_woken() {
+        use std::io::Read;
+        let f = Drives::new("woken");
+        let status = "sys/class/drm/card1-HDMI-A-1/status";
+        f.write(status, "disconnected\n");
+        let d = f.daemon(&[]);
+        let (woken, end) = pipe().unwrap();
+        let mut seats = d.seats.lock().unwrap();
+        let desk = seats.get_mut("seat-hyprseat-desk").unwrap();
+        desk.spec.owner = me().uid;
+        match &mut desk.state {
+            State::Running { wake, .. } => *wake = end,
+            State::Starting => unreachable!(),
+        }
+        drop(seats);
+        let mut woken = std::fs::File::from(woken);
+        let mut hears = |within| {
+            let hears = unix::readable(&woken, Some(within)).unwrap();
+            if hears {
+                woken.read_exact(&mut [0]).unwrap();
+            }
+            hears
+        };
+        let mut lends = |who| {
+            let (ours, theirs) = unix::seqpacket_pair().unwrap();
+            let d = Arc::clone(&d);
+            let client = thread::spawn(move || d.client(ours, me()));
+            let ask = Request {
+                v: api::VERSION,
+                op: Op::Provide,
+            };
+            unix::send(&theirs, &serde_json::to_vec(&ask).unwrap(), &[]).unwrap();
+            assert!(hears(Duration::from_secs(5)), "{who}");
+            client.join().unwrap();
+        };
+        d.policy.write().unwrap().lenders = vec![User::name_of(me().uid).unwrap()];
+        lends("the login screen");
+        lets_me_start(&d);
+        lends("a provider");
+        // (the service looks every 2 s; what it sees first was there before)
+        let screen = ["connected", "disconnected", "connected"];
+        let round = Duration::from_millis(3000);
+        assert!(screen.iter().any(|s| {
+            f.write(status, s);
+            hears(round)
+        }));
     }
 
     /// A screen that comes on wakes the seats that wait; one of a seat's that the main desktop takes

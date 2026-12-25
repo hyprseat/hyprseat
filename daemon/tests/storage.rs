@@ -335,6 +335,31 @@ fn one_that_does_not_open_is_tried_three_times_until_another_comes() {
     assert_eq!(s.round(), [opens("sda1"), opens("sdb")]);
 }
 
+/// It is not tried again for them, and they hear why it does not open: whoever would have it now, and
+/// no longer who had it before.
+#[test]
+fn whoever_signs_in_next_hears_why_one_does_not_open() {
+    let f = Sticks::new("next");
+    f.stick(1, &[Some(&has("ext4", "BROKEN"))]);
+    let s = f.seat();
+    KERNEL.set(|_| libc::EUCLEAN);
+    for user in ["root", "nobody"] {
+        let user = User::by_name(user).unwrap();
+        let door = Door {
+            user: user.clone(),
+            readonly: false,
+        };
+        let wanted = vec![(Claim::parse("3-1").unwrap(), vec![door])];
+        for _ in 0..5 {
+            s.st.reconcile(&wanted);
+        }
+        let told = s.st.media().into_iter().map(|m| (m.problem, m.waiting));
+        let told: Vec<_> = told.collect();
+        assert_eq!(told, [(Some(Problem::Failed), vec![user.uid])]);
+    }
+    assert_eq!(asked().len(), 3 * 2);
+}
+
 /// The kernel forgets a disk of such a filesystem when it does not open alone: whichever comes last, it
 /// opens by the names of all of them.
 #[test]

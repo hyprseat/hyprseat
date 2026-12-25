@@ -103,6 +103,9 @@
 - A restart of the service, or a crash, leaves the seats their sound, what you sent to another seat too:
   it is back in a few seconds. Before, whoever was at one heard nothing until they signed out and in
   again; and while the service had a seat's panel open, it took a minute and a half to come back.
+- A seat locked from its panel can be unlocked after a restart of the service. Before, its lock screen
+  ended with the service, and nobody at the seat could unlock it. The restart of this upgrade still does
+  that: first have the seats unlocked that were locked from their panel.
 - A restart of the service does not wait for a desktop that hangs. Before, each one at a seat held it up
   ten seconds, and after a minute and a half systemd ended the service, and every seat with it.
 - Reloading your desktop's configuration no longer takes back the screens you lent: before, the seats
@@ -199,6 +202,8 @@
 - `hyprseat doctor` and pacman's hook say so when Hyprseat's Hyprland does not start for a lost
   symbol, and when its `hyprctl` does not start, which the login screen lends through. pacman guards
   hyprctl's libraries too (hyprwire, readline).
+- For a desktop started without systemd, `hyprseat doctor` gives the line that Hyprland's configuration
+  takes now. Before, it gave one that kept all of `hyprland.lua` from loading.
 - With `sudo`, `hyprseat doctor` speaks of you, not of root, and a start says to ask without it.
   Before, both said that root is not an admin.
 - Hyprseat works without the stock `hyprland` package: it finds the `hyprctl` its own compositor
@@ -212,6 +217,9 @@
 - A seat's user could have the service open any file of the computer to the account the seats' sound
   runs as, the policy too: the service would then not start again. Now it opens to it that user's
   own PipeWire, and nothing a link leads to.
+- Whoever a stick is no longer shared with, or who ejected it, could keep it open by mounting something
+  of their own over their folder. After a crash of the service, a mount with a name in another encoding
+  left every stick open to who had it before.
 - No account can keep the others from the service, and who has too many connections open is told so.
   Before, one with a thousand of them left it deaf, to admins too, and with every seat's stick closed
   under who was using it; and a home or a program at a seat that never answered, or a line without an
@@ -240,6 +248,10 @@
   there: one column, the buttons under the title, a long question that scrolls between its title and
   its buttons. Before, words and buttons ran out at the right, or over each other. So with the
   launcher of Hyprseat's own desktop, whose last lines were under the screen's edge.
+- **Restart** asks first when somebody is at the seat, since what is open there closes. Before, one press
+  ended their desktop.
+- **Save what runs now** works where a seat's screen has sound, and keeps what you typed when it is
+  refused. Before, it was, unless you unticked the sound of every screen.
 - **Show** (and `hyprseat show`) puts a seat's name on any screen. Before, on many it never came up:
   Full HD at scale 1 is one.
 - Press-a-key (and `hyprseat identify`) hears a device plugged in, or turned on, while it waits.

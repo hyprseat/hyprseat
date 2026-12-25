@@ -20,6 +20,26 @@ class Seats(Interface):
         ui.click("Ask and stop")
         self.assertEqual(ui.will_ask("stop", seat="tv")["grace"], 60)
 
+    def test_restarting_a_seat_somebody_is_at_asks_first(self):
+        ui = self.ui
+        ui.click("Open tv")
+        ui.click("Restart", "push button")
+        ui.see("Restart tv?", "alert message")
+        ui.see(lambda t: t.startswith("giulia is in: what is open there closes."))
+        ui.press("Escape")
+        ui.gone("Restart tv?", "alert message")
+        self.assertEqual(ui.asked("stop"), [])
+        ui.click("Restart", "push button")
+        ui.click("Restart", "push button", within="Restart tv?")
+        ui.will_ask("stop", seat="tv")
+        self.assertEqual(ui.will_ask("start", seat="tv")["user"], "giulia")
+        # nobody is at this one: at once
+        ui.household("signs-out", seat="studio")
+        ui.ipc("window", "seats")
+        ui.click("Open studio")
+        ui.click("Restart", "push button")
+        ui.will_ask("start", seat="studio")
+
     def test_a_seat_that_did_not_start_by_itself_is_told_whatever_the_seats_are(self):
         # (the notices to the seats are off: this one is for who set it up)
         self.ui.household("settings", notices=False)

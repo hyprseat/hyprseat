@@ -160,7 +160,7 @@ Page {
                 text: T.tr("Restart")
                 busy: page.s ? !!Actions.busy[page.s.seat] : false
                 enabled: page.s && page.s.view !== "starting"
-                onClicked: Actions.restart(page.s, null)
+                onClicked: Actions.askRestart(page.s)
             }
             Btn {
                 visible: page.admin && !page.main

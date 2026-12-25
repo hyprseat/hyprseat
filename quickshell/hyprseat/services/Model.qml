@@ -238,8 +238,9 @@ Singleton {
     }
 
     // ---- devices ----
+    // (a hub by its other half too: a seat, or a setup, may have it by that one)
     function device(id: string): var {
-        return Service.devices.find(d => d.id === id) || null;
+        return Service.devices.find(d => d.id === id) || Service.devices.find(d => d.peer === id) || null;
     }
 
     // what to show it as: its first kind (the one the service puts first)
@@ -651,9 +652,10 @@ Singleton {
             return T.f("Open for {users}", { users: T.list(users) });
         if (m.locked)
             return T.tr("Encrypted, locked");
-        if (m.problem)
-            return T.tr("It does not open");
-        return (m.ejected || []).length ? T.tr("Ejected: it can be unplugged") : "";
+        // (one that opens only to be read is so once it is ejected too)
+        if ((m.ejected || []).length)
+            return T.tr("Ejected: it can be unplugged");
+        return m.problem ? T.tr("It does not open") : "";
     }
 
     // which volume of its stick, when the stick has others ("": it is the only one)
